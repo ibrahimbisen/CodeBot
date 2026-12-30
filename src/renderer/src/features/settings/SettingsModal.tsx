@@ -400,6 +400,7 @@ export function SettingsModal(props: SettingsModalProps) {
             onConnectCodex={props.onConnectCodex}
             liveVoiceAccount={props.liveVoiceAccount}
             platform={props.appInfo?.platform}
+            servers={props.servers}
           />
         </Tabs.Content>
 

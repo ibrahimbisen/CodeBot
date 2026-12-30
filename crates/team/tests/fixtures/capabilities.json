@@ -1759,6 +1759,11 @@
    "name": "agent-background-stop-v1",
    "since": 10,
    "bootstrap": false
+  },
+  {
+   "name": "voice-server-v1",
+   "since": 10,
+   "bootstrap": false
   }
  ],
  "limits": {
@@ -3477,7 +3482,8 @@
     "chat-rewind-v1",
     "browser-view-files-v1",
     "provider-account-use-v1",
-    "agent-background-stop-v1"
+    "agent-background-stop-v1",
+    "voice-server-v1"
    ]
   },
   {
@@ -3835,7 +3841,8 @@
     "chat-rewind-v1",
     "browser-view-files-v1",
     "provider-account-use-v1",
-    "agent-background-stop-v1"
+    "agent-background-stop-v1",
+    "voice-server-v1"
    ]
   },
   {
@@ -4193,7 +4200,8 @@
     "chat-rewind-v1",
     "browser-view-files-v1",
     "provider-account-use-v1",
-    "agent-background-stop-v1"
+    "agent-background-stop-v1",
+    "voice-server-v1"
    ]
   },
   {
@@ -4551,7 +4559,8 @@
     "chat-rewind-v1",
     "browser-view-files-v1",
     "provider-account-use-v1",
-    "agent-background-stop-v1"
+    "agent-background-stop-v1",
+    "voice-server-v1"
    ]
   }
  ],

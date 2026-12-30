@@ -199,6 +199,7 @@ import { VAULT_V3_CODECS } from "./vault-v3";
 import { VAULT_V4_CODECS } from "./vault-v4";
 import { VELM_CODECS } from "./velm-v1";
 import { VISITING_AGENTS_CODECS } from "./visiting-agents-v1";
+import { VOICE_SERVER_CODECS } from "./voice-server-v1";
 import { VOICE_TRANSCRIPTION_CODECS } from "./voice-transcription-v1";
 import { WEBHOOK_AGENT_SECRET_CODECS } from "./webhook-agent-secret-v1";
 import { WEBHOOK_SENDER_SECRET_CODECS } from "./webhook-sender-secret-v1";
@@ -413,6 +414,7 @@ const CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   ...LIVE_VOICE_CODECS,
   ...LIVE_VOICE_ACCOUNT_CODECS,
   ...VOICE_TRANSCRIPTION_CODECS,
+  ...VOICE_SERVER_CODECS,
   ...CLIENT_BROWSER_CODECS,
   ...BROWSER_PROFILES_CODECS,
   ...WORKFLOWS_CODECS,

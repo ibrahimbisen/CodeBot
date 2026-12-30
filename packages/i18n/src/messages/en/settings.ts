@@ -729,6 +729,11 @@ export const messages = defineMessages("settings", {
   "settings.voice.server.dialog.subtitle": "OpenAI-compatible /v1/audio",
   "settings.voice.server.address": "Address",
   "settings.voice.server.apiKey": "API key (optional)",
+  "settings.voice.server.place": "Where the voice server is",
+  "settings.voice.server.place.address": "At an address",
+  "settings.voice.server.place.unknownComputer": "Another computer",
+  "settings.voice.server.place.description":
+    "This computer sends the audio and the text over its encrypted connection. Then {name} uses the voice server in its own settings, so this works away from home without Tailscale.",
   "settings.voice.server.apiKeySaved": "Saved",
   "settings.voice.server.useFor": "Use for",
   "settings.voice.server.route.dictation": "Dictation",

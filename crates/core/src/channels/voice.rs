@@ -7,7 +7,7 @@ use codebot_bridge::server::Registry;
 use codebot_voice::{Voice, VoiceConfig};
 use serde_json::Value;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 pub const GROUP: Group = Group {
     name: "voice",
@@ -69,6 +69,19 @@ fn voice_resources(context: &Context) -> PathBuf {
     }
 }
 
+#[derive(Default)]
+pub struct StartedVoice(OnceLock<Arc<Voice>>);
+
+impl StartedVoice {
+    pub fn get(&self) -> Option<Arc<Voice>> {
+        self.0.get().cloned()
+    }
+}
+
+pub fn started(context: &Context) -> Arc<StartedVoice> {
+    context.shared(|_| StartedVoice::default())
+}
+
 fn register(registry: &mut Registry, context: &Context) {
     let windows = context.clone();
     let statuses = super::host_admin::voice_model_statuses(context);
@@ -102,6 +115,7 @@ fn register(registry: &mut Registry, context: &Context) {
     };
     codebot_voice::register(registry, &voice);
     super::host_admin::install_voice(context, &voice);
+    let _ = started(context).0.set(Arc::clone(&voice));
     let live = Arc::clone(&voice);
     context.on_shutdown(LIVE_TEARDOWN_ORDER, "live voice", move || async move { live.live.stop_all().await });
     let transcription = Arc::clone(&voice);

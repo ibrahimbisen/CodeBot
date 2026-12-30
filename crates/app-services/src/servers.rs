@@ -231,6 +231,17 @@ pub trait RemoteServers: Send + Sync {
         not_found()
     }
 
+    async fn exchange_bytes(
+        &self,
+        server_id: &str,
+        path: &str,
+        content_type: &'static str,
+        body: Vec<u8>,
+        timeout_ms: u64,
+    ) -> Result<Vec<u8>, ServiceError> {
+        not_found()
+    }
+
     /// `stageAgentImport(serverId, bytes): AgentImportPreview`.
     async fn stage_agent_import(&self, server_id: &str, bytes: Vec<u8>) -> Result<Value, ServiceError> {
         not_found()

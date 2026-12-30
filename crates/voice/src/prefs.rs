@@ -162,6 +162,7 @@ pub struct StoredServer {
     pub address: String,
     pub routes: VoiceServerRoutes,
     pub routes_json: Value,
+    pub server_id: Option<String>,
 }
 
 pub struct VoiceServerPreferenceStore {
@@ -189,6 +190,11 @@ impl VoiceServerPreferenceStore {
                             address: address.to_owned(),
                             routes,
                             routes_json: server.get("routes").cloned().unwrap_or(Value::Null),
+                            server_id: server
+                                .get("serverId")
+                                .and_then(Value::as_str)
+                                .filter(|id| crate::inputs::is_server_id(id))
+                                .map(str::to_owned),
                         }))
                     }
                     _ => None,
@@ -207,10 +213,30 @@ impl VoiceServerPreferenceStore {
     }
 
     pub async fn set(&self, server: Option<(String, VoiceServerRoutes)>) -> VoiceResult<()> {
+        let stored = server.map(|(address, routes)| StoredServer {
+            routes_json: routes.to_json(),
+            address,
+            routes,
+            server_id: None,
+        });
+        self.store(stored).await
+    }
+
+    pub async fn set_joined(&self, server_id: String, routes: VoiceServerRoutes) -> VoiceResult<()> {
+        let address = String::new();
+        self.store(Some(StoredServer { routes_json: routes.to_json(), address, routes, server_id: Some(server_id) })).await
+    }
+
+    async fn store(&self, stored: Option<StoredServer>) -> VoiceResult<()> {
         let _write = self.writes.lock().await;
-        let stored = server.map(|(address, routes)| StoredServer { routes_json: routes.to_json(), address, routes });
         let server_json = match &stored {
-            Some(server) => json!({ "address": server.address, "routes": server.routes_json }),
+            Some(server) => {
+                let mut saved = json!({ "address": server.address, "routes": server.routes_json });
+                if let Some(server_id) = &server.server_id {
+                    saved["serverId"] = json!(server_id);
+                }
+                saved
+            }
             None => Value::Null,
         };
         let path = self.path.clone();

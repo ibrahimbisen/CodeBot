@@ -138,6 +138,7 @@ pub fn install(
     routes.set_provider_settings(Arc::new(ProviderSettings(context.clone())));
     routes.set_live_pages(Arc::new(LivePageRoutes(crate::channels::cloud_sync::app(context))));
     routes.set_velm(Arc::new(VelmRoutes(Arc::clone(&context.core.velm))));
+    routes.set_voice_server(Arc::new(VoiceServerRoutes(crate::channels::voice::started(context))));
     routes.set_library_folders(crate::channels::storage::team_library_folders(context));
     routes.set_folders(Arc::new(Folders {
         agents: crate::channels::agent_folders::agent_folders(context),
@@ -2651,6 +2652,46 @@ impl codebot_host::api_routes::host_borrow::TeamHostBorrow for HostBorrowRoutes 
         Box::pin(async move {
             let metrics = machine.0.read().await;
             serde_json::to_value(codebot_os::machine::load_reading(&metrics)).unwrap_or(Value::Null)
+        })
+    }
+}
+
+struct VoiceServerRoutes(Arc<crate::channels::voice::StartedVoice>);
+
+fn voice_failure(error: codebot_voice::error::VoiceError) -> ServiceFailure {
+    ServiceFailure::Failed(error.message)
+}
+
+fn no_shared_voice() -> ServiceFailure {
+    ServiceFailure::Conflict(codebot_host::texts::text("error.voice.server.computerNotSetUp"))
+}
+
+impl codebot_host::api_routes::voice_server::TeamVoiceServer for VoiceServerRoutes {
+    fn status(&self) -> Value {
+        match self.0.get() {
+            Some(voice) => voice.server.shared_routes().to_json(),
+            None => json!({ "dictation": false, "speech": false, "transcriptionModel": null, "speechModel": null, "voice": null }),
+        }
+    }
+
+    fn transcribe(&self, wav: Vec<u8>, language: String) -> BoxFuture<'_, Result<Value, ServiceFailure>> {
+        Box::pin(async move {
+            let voice = self.0.get().filter(|voice| voice.server.shared_routes().dictation).ok_or_else(no_shared_voice)?;
+            let wav = codebot_voice::inputs::checked_wav(wav)
+                .map_err(|_| ServiceFailure::Input(codebot_host::texts::text("error.voice.host.invalidRecording")))?;
+            let language = Some(json!(language))
+                .filter(|language| codebot_voice::contract::is_voice_language(Some(language)))
+                .and_then(|language| language.as_str().map(str::to_owned))
+                .unwrap_or_else(|| codebot_voice::contract::AUTOMATIC_VOICE_LANGUAGE.to_owned());
+            voice.server.transcribe(wav, &language).await.map_err(voice_failure)
+        })
+    }
+
+    fn speak(&self, text: String) -> BoxFuture<'_, Result<Vec<u8>, ServiceFailure>> {
+        Box::pin(async move {
+            let voice = self.0.get().filter(|voice| voice.server.shared_routes().speech).ok_or_else(no_shared_voice)?;
+            let (pcm, sample_rate) = voice.server.speak_pcm(&text).await.map_err(voice_failure)?;
+            Ok(codebot_voice::contract::encode_wav(&pcm, sample_rate))
         })
     }
 }

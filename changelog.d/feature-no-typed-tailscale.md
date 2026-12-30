@@ -2,6 +2,9 @@
 
 - My computers shows how this computer reaches each online computer: "Direct", "Tailscale" or "Relay". The stats line of
   a remote desktop also says "Tailscale" when the connection uses it.
+- Settings > Voice > Voice server: you can choose one of your other computers in place of an address. Dictation and
+  spoken replies then use the voice server that is set up on that computer, over the encrypted connection. This works
+  away from home without Tailscale. Both computers need this version.
 
 ### Changed
 

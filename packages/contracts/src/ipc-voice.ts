@@ -654,11 +654,13 @@ export interface VoiceServerSettings {
   address: string;
   hasApiKey: boolean;
   routes: VoiceServerRoutes;
+  serverId?: string;
 }
 
 export interface VoiceServerConnection {
   address: string;
   apiKey: string | null;
+  serverId?: string;
 }
 
 export interface VoiceServerInput extends VoiceServerConnection {
@@ -712,6 +714,7 @@ export function isVoiceServerSettings(value: unknown): value is VoiceServerSetti
     !("apiKey" in value) &&
     isBoundedString(value.address, VOICE_SERVER_LIMITS.address) &&
     isBoolean(value.hasApiKey) &&
+    (value.serverId === undefined || (isBoundedString(value.serverId, 128) && value.serverId.length > 0)) &&
     isVoiceServerRoutes(value.routes)
   );
 }
