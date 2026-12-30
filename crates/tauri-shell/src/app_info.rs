@@ -130,8 +130,19 @@ pub fn draws_on_cpu() -> bool {
     static ANSWER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ANSWER.get_or_init(|| {
         software_rendering(std::env::consts::OS, |name| std::env::var(name).ok())
+            || on_virtual_desktop()
             || (cfg!(target_os = "linux") && !gpu_node_opens(std::path::Path::new("/dev/dri")))
     })
+}
+
+#[cfg(target_os = "linux")]
+fn on_virtual_desktop() -> bool {
+    std::env::args().any(|word| word == codebot_screen_x11::service::WORD)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn on_virtual_desktop() -> bool {
+    false
 }
 
 fn gpu_node_opens(folder: &std::path::Path) -> bool {
@@ -143,13 +154,33 @@ fn gpu_node_opens(folder: &std::path::Path) -> bool {
     })
 }
 
+fn page_draws_on_cpu() -> bool {
+    cfg!(target_os = "linux") && web_process_has_cpu_drawing_threads(std::path::Path::new("/proc"), std::process::id())
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn web_process_has_cpu_drawing_threads(proc: &std::path::Path, parent: u32) -> bool {
+    let name_of = |folder: &std::path::Path| std::fs::read_to_string(folder.join("comm")).unwrap_or_default();
+    let parent_of = |folder: &std::path::Path| {
+        let stat = std::fs::read_to_string(folder.join("stat")).ok()?;
+        stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse::<u32>().ok()
+    };
+    let folders = |folder: &std::path::Path| {
+        std::fs::read_dir(folder).into_iter().flatten().filter_map(Result::ok).map(|entry| entry.path()).collect::<Vec<_>>()
+    };
+    folders(proc)
+        .into_iter()
+        .filter(|process| name_of(process).starts_with("WebKitWebProces") && parent_of(process) == Some(parent))
+        .any(|process| folders(&process.join("task")).iter().any(|thread| name_of(thread).starts_with("llvmpipe")))
+}
+
 /// The facts of this app and system now.
 pub fn facts(app: &AppHandle) -> Result<Facts, String> {
     Ok(Facts {
         version: app.package_info().version.to_string(),
         platform: platform()?,
         variant: crate::features::app_variant(),
-        software_rendering: draws_on_cpu(),
+        software_rendering: draws_on_cpu() || page_draws_on_cpu(),
         hour_cycle: system_hour_cycle(),
         above_apps_support: crate::overlays::above_apps_support(),
         dynamic_island_available: crate::overlays::island_available(),
@@ -182,6 +213,30 @@ mod tests {
         assert!(!gpu_node_opens(folder.path()));
         std::fs::write(folder.path().join("renderD128"), b"").unwrap();
         assert!(gpu_node_opens(folder.path()));
+    }
+
+    #[test]
+    fn only_a_web_process_of_this_app_with_a_cpu_drawing_thread_counts() {
+        let folder = tempfile::tempdir().unwrap();
+        let process = |pid: u32, name: &str, parent: u32, threads: &[&str]| {
+            let process = folder.path().join(pid.to_string());
+            std::fs::create_dir_all(process.join("task")).unwrap();
+            std::fs::write(process.join("comm"), format!("{name}\n")).unwrap();
+            std::fs::write(process.join("stat"), format!("{pid} ({name}) S {parent} 1 1 0")).unwrap();
+            for (index, thread) in threads.iter().enumerate() {
+                let task = process.join("task").join(index.to_string());
+                std::fs::create_dir_all(&task).unwrap();
+                std::fs::write(task.join("comm"), format!("{thread}\n")).unwrap();
+            }
+        };
+        let found = || web_process_has_cpu_drawing_threads(folder.path(), 10);
+        assert!(!web_process_has_cpu_drawing_threads(&folder.path().join("missing"), 10));
+        process(11, "WebKitWebProces", 10, &["WebKitWebProces", "Compositor"]);
+        process(12, "blender", 10, &["llvmpipe-0"]);
+        process(13, "WebKitWebProces", 99, &["llvmpipe-0"]);
+        assert!(!found());
+        process(14, "WebKitWebProces", 10, &["WebKitWebProces", "llvmpipe-0"]);
+        assert!(found());
     }
 
     #[test]
