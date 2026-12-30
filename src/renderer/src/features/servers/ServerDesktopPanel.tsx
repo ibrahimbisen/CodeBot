@@ -18,6 +18,7 @@ import { Show } from "solid-js";
 import { RemoteControlPolicySection } from "./RemoteControlPolicySection";
 import { RemoteDesktopSetup } from "./RemoteDesktopSetup";
 import { RemoteLockedAccessField } from "./RemoteLockedAccessField";
+import { RemoteToolsPolicySection } from "./RemoteToolsPolicySection";
 import { hostIsOlder, serverSupportsCapability } from "./server-capabilities";
 
 const ISSUE_TITLES = {
@@ -153,6 +154,7 @@ export function ServerDesktopPanel(props: {
           activeSessions={props.hostStatus?.remoteDesktopActiveSessions ?? 0}
           menuMount={props.menuMount}
         />
+        <RemoteToolsPolicySection menuMount={props.menuMount} />
       </Show>
     </SettingsSection>
   );

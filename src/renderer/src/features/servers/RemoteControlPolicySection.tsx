@@ -1,8 +1,4 @@
-import {
-  REMOTE_CONTROL_ACCESS_LEVELS,
-  type RemoteControlAccess,
-  type RemoteControlPolicy,
-} from "@codebot/contracts/ipc";
+import type { RemoteControlPolicy } from "@codebot/contracts/ipc";
 import type { AppTextKey } from "@codebot/i18n";
 import {
   Alert,
@@ -15,24 +11,14 @@ import {
   ItemDescription,
   ItemGroup,
   ItemTitle,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   SwitchField,
 } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
 import { createStore, onSettled, Show } from "solid-js";
 import { LockedScreenAccessField } from "./LockedScreenAccessField";
 import { LoginWindowAccessField } from "./LoginWindowAccessField";
+import { RemoteAccessSelectItem } from "./RemoteAccessSelectItem";
 import { serversPort } from "./servers-port";
-
-const ACCESS_LABELS = {
-  owner: "server.desktop.accessOwner",
-  admins: "server.desktop.accessAdmins",
-  members: "server.desktop.accessMembers",
-} as const satisfies Record<RemoteControlAccess, AppTextKey>;
 
 interface PolicyState {
   policy: RemoteControlPolicy | null;
@@ -101,39 +87,15 @@ export function RemoteControlPolicySection(props: { activeSessions: number; menu
         <Show when={state.policy}>
           {(policy) => (
             <>
-              <Item>
-                <ItemContent>
-                  <ItemTitle id="server-settings-remote-control-access-label">
-                    {t("server.desktop.accessLabel")}
-                  </ItemTitle>
-                  <ItemDescription>{t("server.desktop.accessDescription")}</ItemDescription>
-                </ItemContent>
-                <ItemActions>
-                  <Select<RemoteControlAccess>
-                    class="settings-modal-select"
-                    options={[...REMOTE_CONTROL_ACCESS_LEVELS]}
-                    value={policy().access}
-                    disabled={state.busy}
-                    placement="bottom-end"
-                    onChange={(access) => {
-                      if (access && access !== policy().access) save({ access });
-                    }}
-                    itemComponent={(item) => (
-                      <SelectItem item={item.item}>{t(ACCESS_LABELS[item.item.rawValue])}</SelectItem>
-                    )}
-                  >
-                    <SelectTrigger size="sm" aria-labelledby="server-settings-remote-control-access-label">
-                      <SelectValue<RemoteControlAccess>>
-                        {(select) => {
-                          const access = select.selectedOption();
-                          return access ? t(ACCESS_LABELS[access]) : "";
-                        }}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent mount={props.menuMount} />
-                  </Select>
-                </ItemActions>
-              </Item>
+              <RemoteAccessSelectItem
+                labelId="server-settings-remote-control-access-label"
+                label={t("server.desktop.accessLabel")}
+                description={t("server.desktop.accessDescription")}
+                access={policy().access}
+                disabled={state.busy}
+                menuMount={props.menuMount}
+                onChange={(access) => save({ access })}
+              />
               <SwitchField
                 checked={policy().askOnHost}
                 disabled={state.busy}

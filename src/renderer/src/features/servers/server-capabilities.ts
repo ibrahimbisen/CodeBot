@@ -90,6 +90,8 @@ export function serverSupportsCapability(
       capability === "agent-checker-v1" ||
       capability === "chat-rewind-v1" ||
       capability === "agent-background-stop-v1" ||
+      capability === "remote-terminals-v1" ||
+      capability === "remote-dev-servers-v1" ||
       capability === "provider-account-order-v1" ||
       capability === "provider-account-use-v1" ||
       capability === "skills-admin-v1" ||
