@@ -52,6 +52,12 @@ After the update:
 - Windows and Linux: GitHub adds them to the same release afterwards (next section). Until a build finishes, those
   apps see no update. `latest-linux.yml` stays the carried file of the old Electron apps and the Linux server script:
   the Linux build does not write it, because the desktop app has no server mode.
+- The commit must contain the commit of the newest release. If not, the script stops before the build, because users
+  would lose changes that they have. `--rollback` permits it.
+- The script prints one warning when GitHub has no successful full test run of the commit. The release goes on. A full
+  run is a run of the test workflow for all crates ("full" in the name of the test branch), with the line
+  `Full test of <commit>` in its commit message.
+- `bun scripts/mac-release-checks-e2e.ts` tests these two checks on a Mac with a test repository. It builds nothing.
 - The script does not run while a GitHub Release run is active, or when `release.yml` starts on a push to `main`.
 
 To let GitHub build the releases again, restore the `push` trigger in `release.yml` and raise the minor version in
@@ -61,15 +67,16 @@ To let GitHub build the releases again, restore the `push` trigger in `release.y
 
 `.github/workflows/platform-builds.yml` starts when the Mac release is published. It builds the Windows x64 installer
 (NSIS, `windows-latest`) and the Linux x64 AppImage and `.deb` (`ubuntu-22.04`) on free runners and adds them to that
-release, each with its entry (`windows-x86_64`, `linux-x86_64`) in `tauri-latest.json`. Rules:
+release, each with its entries (`windows-x86_64`, `linux-x86_64`, `linux-x86_64-deb`) in `tauri-latest.json`. Rules:
 
 - The Mac release never waits for it, and it never removes, unpublishes or fails the Mac release. No required checks.
 - Newest wins: each platform has its own concurrency group with cancel-in-progress. A newer release cancels the older
   build of that platform; Windows and Linux do not wait for each other. Users get the newest version that finished.
 - `tauri-feed.ts publish` merges entries, in any order, and reads back (5 attempts). The files are uploaded before the
   feed entry; a failed or cancelled build deletes its own files of that version when its entry is not in the feed.
-- Skipped: an older release, a release whose feed has the entry already, and a release with only docs changes since the
-  one before. Start it by hand in the Actions tab (`tag`, `platforms`, `force`) to build again.
+- Skipped: an older release and a release whose feed has the entry already. A release with only docs changes is built
+  too: the apps read the feed of the newest release only, so without a build a user who did not install the release
+  before it sees no update. Start it by hand in the Actions tab (`tag`, `platforms`, `force`) to build again.
 - The release event only dispatches the workflow on `main`, so all builds share the Rust and Bun caches of `main`.
 - Not code-signed. The release text gets one line: SmartScreen may warn, More info > Run anyway.
 - `scripts/release/prepare-appimage.sh` runs before the Linux build. The AppImage sets variables such as
@@ -140,7 +147,7 @@ newer than `0.79.12`.
 | --- | --- |
 | macOS (Apple silicon) | `CodeBot-<version>-arm64.dmg`, `CodeBot-<version>-arm64.zip`, their `.blockmap` files, `latest-mac.yml` |
 | Windows (x64) | `CodeBot-<version>-x64.exe` (Tauri NSIS installer, per user), its `.sig`, `latest.yml` (download page), entry `windows-x86_64` in `tauri-latest.json` |
-| Linux (x64) | `CodeBot-<version>-x86_64.AppImage` and its `.sig` (Tauri, entry `linux-x86_64`), `CodeBot-<version>-amd64.deb`; `latest-linux.yml` is carried |
+| Linux (x64) | `CodeBot-<version>-x86_64.AppImage` and its `.sig` (Tauri, entry `linux-x86_64`), `CodeBot-<version>-amd64.deb` (entry `linux-x86_64-deb`); `latest-linux.yml` is carried |
 
 Each build contains the remote desktop runtime (Sunshine and Moonlight Web) in
 `resources/remote-desktop-runtime/` when `native-runtime.lock.json` pins one: the programs for that system,

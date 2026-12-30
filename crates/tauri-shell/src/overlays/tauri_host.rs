@@ -486,6 +486,7 @@ impl Host for TauriHost<'_> {
         if !pip || cfg!(target_os = "macos") {
             builder = builder.visible_on_all_workspaces(true);
         }
+        builder = crate::app_info::tell_page_about_cpu_drawing(builder);
         // Rendering test mode only (`test_render`): no background throttling, as for the app windows.
         builder = crate::test_render::builder_options(builder);
         let window = builder.build().map_err(|error| error.to_string())?;

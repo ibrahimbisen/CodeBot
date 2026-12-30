@@ -116,3 +116,23 @@ fn the_instructions_name_only_the_tools_of_the_agent() {
         }
     }
 }
+
+#[test]
+fn an_app_with_routines_off_does_not_send_its_agents_to_missing_tools() {
+    let all = fixture("developer.json");
+    let mut args = all["developer"][0]["args"].clone();
+    args["agent"]["allowAutomation"] = serde_json::json!(true);
+    let service = RuntimeService::new();
+    let with = service.call("runtime:text.developerInstructions", &args).expect("call");
+    assert!(with.as_str().unwrap().contains("create a routine with codebot.create_routine"));
+    let mut gate = codebot_runtime::tool_catalog::Gate { browser: true, ..Default::default() };
+    gate.hidden.insert("await_event".into());
+    args["env"]["missingTools"] = serde_json::json!(codebot_runtime::tool_catalog::missing_tools(&gate));
+    let without = service.call("runtime:text.developerInstructions", &args).expect("call");
+    let without = without.as_str().unwrap();
+    assert!(without.contains("turn on Routines in Settings > Advanced features"));
+    assert!(without.contains("never with provider scheduling"));
+    for tool in ["codebot.create_routine", "codebot.await_event", "create_webhook_routine", "update_routine"] {
+        assert!(!without.contains(tool), "{tool}");
+    }
+}

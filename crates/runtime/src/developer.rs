@@ -91,7 +91,7 @@ const WITHOUT_TOOL: [(&str, &str, &str); 21] = [
     (
         "await_event",
         " For longer waits, open one with codebot.await_event, say what you wait for, and end your turn.",
-        "",
+        " For longer waits, say what you wait for, and end your turn.",
     ),
     (
         "create_webhook_routine",
@@ -101,7 +101,7 @@ const WITHOUT_TOOL: [(&str, &str, &str); 21] = [
     (
         "create_routine",
         ", create a routine with codebot.create_routine; when you are not sure, or a handoff repeats, offer one in one sentence.",
-        ", say that routines are off in the settings of this CodeBot.",
+        ", tell the user that they can turn on Routines in Settings > Advanced features; look for the tools again after that.",
     ),
     (
         "create_routine",

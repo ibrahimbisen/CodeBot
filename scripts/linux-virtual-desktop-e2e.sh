@@ -31,4 +31,17 @@ if DISPLAY="$display" XAUTHORITY=/dev/null xwininfo -root >/dev/null 2>&1; then
   exit 1
 fi
 echo "PASS a program without the cookie is refused"
+sleep 35
+page="$(pgrep -n WebKitWebProces || true)"
+[ -n "$page" ] || { echo "FAIL no web page process"; exit 1; }
+used_ticks() { sed 's/.*) //' "/proc/$page/stat" | awk '{ print $12 + $13 }'; }
+before="$(used_ticks)"
+sleep 10
+after="$(used_ticks)"
+percent=$(((after - before) * 10 / $(getconf CLK_TCK) ))
+if [ "$percent" -gt 100 ]; then
+  echo "FAIL the page of an unused window uses $percent % of a processor core"
+  exit 1
+fi
+echo "PASS the page of an unused window uses $percent % of a processor core"
 [ "$(stat -c %a "$cookie")" = 600 ] && echo "PASS the cookie file is for the user only"

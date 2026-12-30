@@ -384,7 +384,7 @@ pub(crate) async fn people_changed(host: &Arc<AgentHost>, channel: &Value, added
         event["alsoTo"] = json!(removed);
     }
     host.emit(event);
-    super::guests::people_left(host, &channel_id, removed);
+    super::guests::people_left(host, &channel_id, removed).await;
     super::visiting::people_left(host, &channel_id, removed);
     // The app adds the member names from the team store when it writes the audit entry.
     let name = |id: &String| json!({ "id": id });
