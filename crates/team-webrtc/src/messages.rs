@@ -482,6 +482,7 @@ pub enum BridgeEvent {
     Incoming { peer_id: String, connection: IncomingConnection },
     Connected { peer_id: String, binding: Option<Binding> },
     Disconnected { peer_id: String },
+    Heard { peer_id: String },
     PathLost { peer_id: String },
     PathRestored { peer_id: String },
     Data { peer_id: String, channel: Channel, data: Payload },
@@ -509,6 +510,7 @@ impl BridgeEvent {
             BridgeEvent::Incoming { .. } => "incoming",
             BridgeEvent::Connected { .. } => "connected",
             BridgeEvent::Disconnected { .. } => "disconnected",
+            BridgeEvent::Heard { .. } => "heard",
             BridgeEvent::PathLost { .. } => "pathLost",
             BridgeEvent::PathRestored { .. } => "pathRestored",
             BridgeEvent::Data { .. } => "data",
@@ -536,6 +538,7 @@ impl BridgeEvent {
             | BridgeEvent::Incoming { peer_id, .. }
             | BridgeEvent::Connected { peer_id, .. }
             | BridgeEvent::Disconnected { peer_id }
+            | BridgeEvent::Heard { peer_id }
             | BridgeEvent::PathLost { peer_id }
             | BridgeEvent::PathRestored { peer_id }
             | BridgeEvent::Data { peer_id, .. }

@@ -25,17 +25,19 @@ use webrtc::peer_connection::peer_connection_state::RTCPeerConnectionState;
 use webrtc::peer_connection::policy::bundle_policy::RTCBundlePolicy;
 use webrtc::peer_connection::policy::ice_transport_policy::RTCIceTransportPolicy;
 use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
+use webrtc::peer_connection::signaling_state::RTCSignalingState;
 use webrtc::stats::StatsReportType;
 
 use crate::channel::{Channel, Done, NOT_OPEN};
 use crate::framing::{self, Decoder};
 use crate::network;
+use crate::repair::{self, Next, Repair, Restarts};
 use crate::signal::{self, ServerMessage, Socket, SocketEvent};
 
 const LOG: &str = "team-webrtc-host";
 const TURN_REFRESH: Duration = Duration::from_secs(45 * 60);
-const SIGNAL_RENEW_DELAY: Duration = Duration::from_secs(8);
-const DISCONNECT_GRACE: Duration = Duration::from_secs(15);
+const SIGNAL_OPEN_PATIENCE: Duration = Duration::from_secs(10);
+const PART_REPORT_PAUSE: Duration = Duration::from_secs(1);
 const SIGNAL_READY_DEADLINE: Duration = Duration::from_secs(30);
 const SIGNAL_PROBE_INTERVAL: Duration = Duration::from_secs(45);
 const SIGNAL_PROBE_DEADLINE: Duration = Duration::from_secs(15);
@@ -44,10 +46,8 @@ const SIGNAL_RETRY_LIMIT_MS: u64 = 30_000;
 const SIGNAL_RENEW_PAUSE: Duration = Duration::from_secs(3);
 const SIGNAL_RATE_HOLD: Duration = Duration::from_secs(60);
 const PATH_CHECK_DELAYS: [Duration; 2] = [Duration::from_secs(3), Duration::from_secs(10)];
-const ICE_RESTART_COUNT: Duration = Duration::from_secs(10 * 60);
 const RELAYED_FRAME_DEADLINE: Duration = Duration::from_secs(30);
 const GATHERING_DEADLINE: Duration = Duration::from_secs(10);
-const MAXIMUM_ICE_RESTARTS: u32 = 10;
 const FAILED_LINK_PAUSE_LIMIT: Duration = Duration::from_secs(5 * 60);
 const DATA_CHANNEL_QUEUE_BYTES: usize = 256 * 1024;
 const EGRESS_QUEUE_BYTES: usize = 4 * 1024 * 1024;
@@ -105,7 +105,7 @@ impl Kind {
 pub enum Timer {
     Reconnect,
     TurnRefresh,
-    SignalRenew,
+    Repair,
     SignalReady,
     SignalProbe,
     Disconnected,
@@ -190,8 +190,12 @@ struct Peer {
     reconnect_attempt: u32,
     turn_refresh_due: Instant,
     ice_restart_pending: bool,
-    ice_restarts: u32,
-    ice_restarted_at: Option<Instant>,
+    repair: Option<Repair>,
+    restarts: Restarts,
+    connected_at: Option<Instant>,
+    signal_started_at: Option<Instant>,
+    signal_heard_at: Option<Instant>,
+    part_reported_at: Option<Instant>,
     restart_ice_on_ready: bool,
     path_lost: bool,
     interrupted_at: Option<Instant>,
@@ -228,8 +232,12 @@ impl Peer {
             reconnect_attempt: 0,
             turn_refresh_due: Instant::now(),
             ice_restart_pending: false,
-            ice_restarts: 0,
-            ice_restarted_at: None,
+            repair: None,
+            restarts: Restarts::default(),
+            connected_at: None,
+            signal_started_at: None,
+            signal_heard_at: None,
+            part_reported_at: None,
             restart_ice_on_ready: false,
             path_lost: false,
             interrupted_at: None,
@@ -252,6 +260,17 @@ impl Peer {
         if let Some((_, task)) = self.timers.remove(&timer) {
             task.abort();
         }
+    }
+
+    fn end_repair(&mut self) {
+        self.repair = None;
+        self.clear(Timer::Repair);
+        self.clear(Timer::Disconnected);
+    }
+
+    fn count_restart(&mut self) -> bool {
+        let connected = self.connection.as_ref().is_some_and(|connection| connection.state == RTCPeerConnectionState::Connected);
+        self.restarts.count(Instant::now(), self.connected_at.filter(|_| connected))
     }
 
     fn usable_ice_servers(&self) -> Vec<IceServer> {
@@ -547,8 +566,18 @@ impl Actor {
         let roots: Vec<String> =
             self.peers.values().filter(|state| state.parent.is_none()).map(|state| state.id.clone()).collect();
         for peer in roots {
+            self.restart_repair(&peer);
             self.replace_signal(&peer);
         }
+    }
+
+    fn restart_repair(&mut self, peer: &str) {
+        let now = Instant::now();
+        let Some(repair) = self.peers.get_mut(peer).and_then(|state| state.repair.as_mut()) else { return };
+        repair.start_again(now);
+        let delay = repair.delay(now, random_fraction());
+        self.report_path_lost(peer);
+        self.set_timer(peer, Timer::Repair, delay);
     }
 
     fn replace_signal(&mut self, peer: &str) {
@@ -598,6 +627,7 @@ impl Actor {
         let socket = Socket::open(state.signal_url.clone(), move |event| {
             let _ = events.send(Event::Socket { peer: owner.clone(), generation, event });
         });
+        state.signal_started_at = Some(Instant::now());
         state.socket = Some(SignalSocket { generation, socket, open: false, refusal: None });
     }
 
@@ -695,11 +725,7 @@ impl Actor {
                     self.set_timer(peer, Timer::TurnRefresh, TURN_REFRESH);
                 }
             }
-            Timer::SignalRenew => {
-                if self.lost(peer) {
-                    self.replace_signal(peer);
-                }
-            }
+            Timer::Repair => self.run_repair(peer).await,
             Timer::Disconnected => {
                 if self.lost(peer) {
                     self.disconnect(peer, "no-path");
@@ -739,6 +765,7 @@ impl Actor {
                 self.send_hello(peer);
             }
             SocketEvent::Text(text) => {
+                state.signal_heard_at = Some(Instant::now());
                 if let Some(code) = signal::error_code(&text) {
                     socket.refusal = Some(code);
                 }
@@ -998,6 +1025,10 @@ impl Actor {
         if let Some(connection) = self.peers.get_mut(peer).and_then(|state| state.connection.as_mut()) {
             connection.local_sdp = Some(sdp.clone());
         }
+        self.post_offer(peer, connection_id, &sdp)
+    }
+
+    fn post_offer(&self, peer: &str, connection_id: &str, sdp: &str) -> Result<(), Failure> {
         let message = json!({
             "type": "offer",
             "version": signal::PROTOCOL_VERSION,
@@ -1131,7 +1162,8 @@ impl Actor {
             remote_sdp: None,
             state: RTCPeerConnectionState::New,
         });
-        state.ice_restarts = 0;
+        state.restarts = Restarts::default();
+        state.connected_at = None;
         state.interrupted_at = None;
         state.relay_found = false;
         state.open_channels.clear();
@@ -1147,7 +1179,6 @@ impl Actor {
                     self.disconnect(peer, "other-side");
                     return Ok(());
                 }
-                self.clear_path_recovery(peer);
                 self.close_connection(peer);
                 self.dropped(peer, "other-side");
                 Ok(())
@@ -1157,13 +1188,9 @@ impl Actor {
             {
                 let current = state.connection.as_ref().and_then(|connection| connection.remote_sdp.as_deref());
                 let restarts = current.is_some_and(|current| network::ice_ufrag(current) != network::ice_ufrag(&sdp));
-                if restarts {
-                    forget_old_restarts(state);
-                    state.ice_restarts += 1;
-                    if state.ice_restarts > MAXIMUM_ICE_RESTARTS {
-                        self.drop_connection(peer, "ice-restarts");
-                        return Ok(());
-                    }
+                if restarts && !state.count_restart() {
+                    self.drop_connection(peer, "ice-restarts");
+                    return Ok(());
                 }
                 let private = state.private_network;
                 let offered = if private { network::private_sdp(&sdp) } else { sdp };
@@ -1206,9 +1233,15 @@ impl Actor {
                     return Ok(());
                 }
                 let Some(connection) = state.connection.as_mut() else { return Ok(()) };
+                if connection.pc.signaling_state() != RTCSignalingState::HaveLocalOffer {
+                    return Ok(());
+                }
                 let description = RTCSessionDescription::answer(sdp.clone()).map_err(|error| error.to_string())?;
                 connection.pc.set_remote_description(description).await.map_err(|error| error.to_string())?;
                 connection.remote_sdp = Some(sdp);
+                if let Some(repair) = state.repair.as_mut() {
+                    repair.answered(Instant::now());
+                }
                 self.post(json!({ "type": "peer-answered", "peerId": peer }));
                 Ok(())
             }
@@ -1247,11 +1280,13 @@ impl Actor {
             state.ice_restart_pending = true;
             return Ok(());
         }
-        forget_old_restarts(state);
-        state.ice_restarts += 1;
-        if state.ice_restarts > MAXIMUM_ICE_RESTARTS {
+        let unanswered = pc.signaling_state() == RTCSignalingState::HaveLocalOffer;
+        if !state.count_restart() {
             self.drop_connection(peer, "ice-restarts");
             return Ok(());
+        }
+        if unanswered && let Some(offer) = pc.local_description().await {
+            return self.post_offer(peer, &connection_id, &offer.sdp);
         }
         let options = RTCOfferOptions { ice_restart: true, ..RTCOfferOptions::default() };
         let offer = pc.create_offer(Some(options)).await.map_err(|error| error.to_string())?;
@@ -1334,12 +1369,13 @@ impl Actor {
     async fn state_changed(&mut self, peer: &str, connection_state: RTCPeerConnectionState) {
         let Some(state) = self.peers.get_mut(peer) else { return };
         let Some(connection) = state.connection.as_mut() else { return };
-        connection.state = connection_state;
+        let before = std::mem::replace(&mut connection.state, connection_state);
         let child = state.parent.is_some();
         match connection_state {
             RTCPeerConnectionState::Connected => {
-                let restored = child && std::mem::replace(&mut state.path_lost, false);
-                self.clear_path_recovery(peer);
+                let restored = std::mem::replace(&mut state.path_lost, false);
+                state.connected_at = Some(Instant::now());
+                state.end_repair();
                 self.report_path(peer, true).await;
                 for (index, delay) in PATH_CHECK_DELAYS.into_iter().enumerate() {
                     self.set_timer(peer, Timer::PathCheck(index), delay);
@@ -1349,41 +1385,93 @@ impl Actor {
                 }
             }
             RTCPeerConnectionState::Disconnected | RTCPeerConnectionState::Failed => {
+                if before == RTCPeerConnectionState::Connected {
+                    state.restarts.settle(Instant::now(), state.connected_at);
+                }
                 state.interrupted_at.get_or_insert_with(Instant::now);
-                self.recover_path(peer);
-                if connection_state != RTCPeerConnectionState::Failed {
+                let failed = connection_state == RTCPeerConnectionState::Failed;
+                if !child {
+                    self.repair_path(peer, failed).await;
                     return;
                 }
-                let Some(state) = self.peers.get_mut(peer) else { return };
-                state.ice_restart_pending = true;
-                let lost = child && !std::mem::replace(&mut state.path_lost, true);
-                self.retry_ice_restart(peer).await;
-                if lost {
-                    self.post(json!({ "type": "peer-path-lost", "peerId": peer }));
+                if !failed {
+                    return;
                 }
-                if child {
-                    self.set_timer(peer, Timer::Disconnected, Duration::from_secs(60));
+                if !state.path_lost {
+                    self.report_path_lost(peer);
                 }
+                self.set_timer(peer, Timer::Disconnected, Duration::from_secs(60));
             }
             RTCPeerConnectionState::Closed => self.dropped(peer, "connection-closed"),
             _ => {}
         }
     }
 
-    fn recover_path(&mut self, peer: &str) {
-        let Some(state) = self.peers.get(peer) else { return };
-        if state.role != Role::Client || state.timers.contains_key(&Timer::Disconnected) {
+    async fn repair_path(&mut self, peer: &str, failed: bool) {
+        let now = Instant::now();
+        let Some(state) = self.peers.get_mut(peer) else { return };
+        if state.role != Role::Client {
             return;
         }
-        self.set_timer(peer, Timer::SignalRenew, SIGNAL_RENEW_DELAY);
-        self.set_timer(peer, Timer::Disconnected, DISCONNECT_GRACE);
+        if state.repair.is_none() {
+            let repair = Repair::new(now, state.connected_at.is_some());
+            let delay = repair.delay(now, random_fraction());
+            state.repair = Some(repair);
+            self.report_path_lost(peer);
+            self.set_timer(peer, Timer::Repair, delay);
+        } else if failed && state.restarts.last_at().is_none_or(|at| now.duration_since(at) >= repair::OFFER_GAP) {
+            self.run_repair(peer).await;
+        }
     }
 
-    fn clear_path_recovery(&mut self, peer: &str) {
-        if let Some(state) = self.peers.get_mut(peer) {
-            state.clear(Timer::SignalRenew);
-            state.clear(Timer::Disconnected);
+    fn report_path_lost(&mut self, peer: &str) {
+        let Some(state) = self.peers.get_mut(peer).filter(|state| state.connected_at.is_some()) else { return };
+        state.path_lost = true;
+        self.post(json!({ "type": "peer-path-lost", "peerId": peer }));
+    }
+
+    async fn run_repair(&mut self, peer: &str) {
+        if !self.lost(peer) {
+            return;
         }
+        let now = Instant::now();
+        let Some(state) = self.peers.get_mut(peer) else { return };
+        let offered_at = state.restarts.last_at();
+        let Some(repair) = state.repair.as_mut() else { return };
+        match repair.next(now, offered_at) {
+            Next::GiveUp => {
+                self.disconnect(peer, "no-path");
+                self.dropped(peer, "no-path");
+            }
+            Next::Wait(delay) => self.set_timer(peer, Timer::Repair, delay),
+            Next::Try => {
+                let delay = repair.delay(now, random_fraction());
+                self.set_timer(peer, Timer::Repair, delay);
+                self.try_repair(peer, now).await;
+            }
+        }
+    }
+
+    async fn try_repair(&mut self, peer: &str, now: Instant) {
+        if self.signal_retry_at.is_some_and(|at| at > now) {
+            return;
+        }
+        let Some(state) = self.peers.get_mut(peer) else { return };
+        if state.host_waiting && state.signal_up {
+            return;
+        }
+        let opening = state.socket.is_some() && !state.signal_up;
+        if opening && state.signal_started_at.is_some_and(|at| now.duration_since(at) < SIGNAL_OPEN_PATIENCE) {
+            return;
+        }
+        let first = state.repair.as_ref().is_some_and(Repair::is_first_try);
+        let signal_answers = first || state.signal_heard_at > state.restarts.last_at();
+        if state.socket.is_none() || !state.signal_up || !signal_answers {
+            self.replace_signal(peer);
+            return;
+        }
+        state.ice_restart_pending = true;
+        self.retry_ice_restart(peer).await;
     }
 
     async fn report_path(&mut self, peer: &str, always: bool) {
@@ -1490,7 +1578,15 @@ impl Actor {
                 };
                 let payload = match payload {
                     Ok(Some(payload)) => payload,
-                    Ok(None) => return,
+                    Ok(None) => {
+                        let now = Instant::now();
+                        let quiet = state.part_reported_at.is_none_or(|at| now.duration_since(at) >= PART_REPORT_PAUSE);
+                        if state.role == Role::Client && quiet {
+                            state.part_reported_at = Some(now);
+                            self.post(json!({ "type": "peer-heard", "peerId": peer }));
+                        }
+                        return;
+                    }
                     Err(error) => {
                         self.fail_peer(peer, error);
                         self.disconnect_connection(peer);
@@ -1539,7 +1635,6 @@ impl Actor {
         if state.parent.is_some() {
             return self.disconnect(peer, reason);
         }
-        self.clear_path_recovery(peer);
         self.disconnect_connection(peer);
         self.dropped(peer, reason);
     }
@@ -1561,6 +1656,7 @@ impl Actor {
         for index in 0..PATH_CHECK_DELAYS.len() {
             state.clear(Timer::PathCheck(index));
         }
+        state.end_repair();
         if let Some(connection) = state.connection.take() {
             tokio::spawn(async move {
                 let _ = connection.pc.close().await;
@@ -1610,13 +1706,6 @@ async fn finish_gathering(pc: &RTCPeerConnection) {
     while pc.ice_gathering_state() == RTCIceGatheringState::Gathering && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-}
-
-fn forget_old_restarts(state: &mut Peer) {
-    if state.ice_restarted_at.is_none_or(|at| at.elapsed() > ICE_RESTART_COUNT) {
-        state.ice_restarts = 0;
-    }
-    state.ice_restarted_at = Some(Instant::now());
 }
 
 fn listen(

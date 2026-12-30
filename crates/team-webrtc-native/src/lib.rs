@@ -2,6 +2,7 @@ mod channel;
 mod framing;
 mod network;
 mod peer;
+mod repair;
 mod signal;
 
 use std::sync::Arc;

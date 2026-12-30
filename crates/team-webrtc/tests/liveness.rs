@@ -121,3 +121,21 @@ async fn the_answer_of_the_host_is_an_event() {
     page.post(json!({ "type": "peer-answered", "peerId": "peer-1" }), None);
     assert_eq!(within("the event of the answer", events.recv()).await, Some(BridgeEvent::Answered { peer_id: "peer-1".into() }));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_part_of_a_large_answer_and_a_broken_path_are_events() {
+    let (bridge, page) = open().await;
+    let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+    bridge.on(std::sync::Arc::new(move |event| {
+        let _ = sender.send(event.clone());
+    }));
+    let peer_id = || "peer-1".to_string();
+    for (kind, expected) in [
+        ("peer-heard", BridgeEvent::Heard { peer_id: peer_id() }),
+        ("peer-path-lost", BridgeEvent::PathLost { peer_id: peer_id() }),
+        ("peer-path-restored", BridgeEvent::PathRestored { peer_id: peer_id() }),
+    ] {
+        page.post(json!({ "type": kind, "peerId": "peer-1" }), None);
+        assert_eq!(within("the event of the page", events.recv()).await, Some(expected));
+    }
+}

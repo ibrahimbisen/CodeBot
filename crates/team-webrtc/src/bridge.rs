@@ -682,6 +682,7 @@ impl Bridge {
                 self.log_drop(&peer_id, message.reason.as_deref().unwrap_or_default(), message.stalled_ms);
                 BridgeEvent::Disconnected { peer_id }
             }
+            Some("peer-heard") => BridgeEvent::Heard { peer_id },
             Some("peer-path-lost") => BridgeEvent::PathLost { peer_id },
             Some("peer-path-restored") => BridgeEvent::PathRestored { peer_id },
             Some("ice-path") => match message.path {

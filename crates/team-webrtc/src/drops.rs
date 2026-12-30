@@ -7,7 +7,7 @@ pub(crate) fn now_ms() -> u64 {
 
 fn cause(code: &str) -> &'static str {
     match code {
-        "no-path" => "the network path did not come back in 15 s",
+        "no-path" => "the network path did not come back",
         "ice-restarts" => "the network path failed too many times",
         "signal-replaced" => "another connection took its place",
         "signal-refused" => "the connection service ended it",
@@ -111,7 +111,7 @@ mod tests {
         assert_eq!(drops.connected("server-secret", 2_000), None, "one of its other channels");
         assert_eq!(
             drops.dropped("server-secret", "no-path", Some(16_700.0), 61_500).unwrap(),
-            "client connection 1 dropped: the network path did not come back in 15 s. It was up for 60.5 s. Just before, \
+            "client connection 1 dropped: the network path did not come back. It was up for 60.5 s. Just before, \
              this computer slept or was too busy for 16.7 s."
         );
         assert_eq!(drops.dropped("server-secret", "this-side", None, 62_000), None, "it is down already");

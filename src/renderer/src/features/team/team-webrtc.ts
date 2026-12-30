@@ -105,6 +105,16 @@ interface MainBridgeMessage {
   stalledMs?: number;
 }
 
+interface PathRepair {
+  startedAt: number;
+  step: number;
+  timer: number;
+  dueAt: number;
+  stalls: number;
+  answers: number;
+  answeredAt: number;
+}
+
 interface PeerState {
   id: string;
   signalHost: PeerState | null;
@@ -139,13 +149,17 @@ interface PeerState {
   reconnectTimer: number | null;
   turnRefreshTimer: number | null;
   turnRefreshDueAt: number;
-  signalRenewTimer: number | null;
   signalReadyTimer: number | null;
   signalProbeTimer: number | null;
-  disconnectedTimer: number | null;
+  signalStartedAt: number;
+  signalHeardAt: number;
+  repair: PathRepair | null;
+  connectedAt: number;
+  partReportedAt: number;
   iceRestartPending: boolean;
   iceRestarting: boolean;
   iceRestarts: number;
+  iceRestartsInAll: number;
   iceRestartedAt: number;
   restartIceOnReady: boolean;
   pathLost: boolean;
@@ -155,8 +169,17 @@ interface PeerState {
   closed: boolean;
 }
 
-const SIGNAL_RENEW_DELAY_MS = 8_000;
-const DISCONNECT_GRACE_MS = 15_000;
+const REPAIR_DELAYS_MS = [1_500, 5_000, 8_000, 12_000, 15_000];
+const REPAIR_SPREAD = 0.1;
+const REPAIR_LIMIT_MS = 60_000;
+const FIRST_PATH_LIMIT_MS = 15_000;
+const REPAIR_OFFER_GAP_MS = 4_500;
+const REPAIR_STALL_MS = 5_000;
+const MAXIMUM_REPAIR_STALLS = 3;
+const ANSWERED_REPAIRS_LIMIT = 2;
+const ANSWERED_REPAIR_WAIT_MS = 6_000;
+const SIGNAL_OPEN_PATIENCE_MS = 10_000;
+const PART_REPORT_PAUSE_MS = 1_000;
 const SIGNAL_READY_DEADLINE_MS = 30_000;
 const SIGNAL_PROBE_INTERVAL_MS = 45_000;
 const SIGNAL_PROBE_DEADLINE_MS = 15_000;
@@ -165,7 +188,7 @@ const SIGNAL_RETRY_LIMIT_MS = 30_000;
 const SIGNAL_RENEW_PAUSE_MS = 3_000;
 const SIGNAL_REVIVE_SPREAD_MS = 1_000;
 const PATH_CHECK_DELAYS_MS = [3_000, 10_000];
-const ICE_RESTART_COUNT_MS = 10 * 60_000;
+const STABLE_PATH_MS = 60_000;
 const RELAYED_FRAME_DEADLINE_MS = 30_000;
 const SIGNAL_HOLD_SPREAD_MS = 5_000;
 
@@ -215,7 +238,8 @@ const INPUT_READY_MARKER = "codebot-input-ready";
 const DATA_CHANNEL_QUEUE_BYTES = 256 * 1024;
 const DATA_CHANNEL_LOW_BYTES = 64 * 1024;
 const EGRESS_QUEUE_BYTES = 4 * 1024 * 1024;
-const maximumIceRestarts = 10;
+const maximumIceRestarts = 20;
+const maximumIceRestartsInAll = 30;
 let mainPort: MessagePort;
 
 const receiveMainPort = (event: MessageEvent): void => {
@@ -238,7 +262,11 @@ function renewSignals(): void {
   const now = Date.now();
   if (now - signalsRenewedAt < SIGNAL_RENEW_PAUSE_MS) return;
   signalsRenewedAt = now;
-  for (const state of peers.values()) if (!state.signalHost) replaceSignal(state);
+  for (const state of peers.values()) {
+    if (state.signalHost) continue;
+    if (state.repair) restartRepair(state, state.repair);
+    else replaceSignal(state);
+  }
 }
 
 async function handleCommand(command: BridgeCommand): Promise<void> {
@@ -286,13 +314,17 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
         reconnectTimer: null,
         turnRefreshTimer: null,
         turnRefreshDueAt: 0,
-        signalRenewTimer: null,
         signalReadyTimer: null,
         signalProbeTimer: null,
-        disconnectedTimer: null,
+        signalStartedAt: 0,
+        signalHeardAt: 0,
+        repair: null,
+        connectedAt: 0,
+        partReportedAt: 0,
         iceRestartPending: false,
         iceRestarting: false,
         iceRestarts: 0,
+        iceRestartsInAll: 0,
         iceRestartedAt: 0,
         restartIceOnReady: false,
         pathLost: false,
@@ -446,6 +478,7 @@ function connectSignal(state: PeerState, prepared: WebSocket | null = null): voi
   }
   const socket = prepared ?? new WebSocket(state.signalUrl);
   state.socket = socket;
+  state.signalStartedAt = Date.now();
   if (state.role === "host") state.signalChain = Promise.resolve();
   const sendHello = () => {
     const hello: SignalClientMessage = {
@@ -468,6 +501,7 @@ function connectSignal(state: PeerState, prepared: WebSocket | null = null): voi
   let refusal: string | null = null;
   socket.addEventListener("message", (event) => {
     if (!isString(event.data)) return;
+    if (state.socket === socket) state.signalHeardAt = Date.now();
     refusal = signalErrorCode(event.data) ?? refusal;
     state.signalChain = state.signalChain
       .then(async () => {
@@ -648,10 +682,11 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
         reconnectTimer: null,
         turnRefreshTimer: null,
         turnRefreshDueAt: 0,
-        signalRenewTimer: null,
         signalReadyTimer: null,
         signalProbeTimer: null,
-        disconnectedTimer: null,
+        repair: null,
+        connectedAt: 0,
+        partReportedAt: 0,
         pathLost: false,
         interruptedAt: null,
         relayFound: false,
@@ -701,7 +736,7 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
       disconnect(state.id, "other-side");
       return;
     }
-    clearPathRecovery(state);
+    endRepair(state);
     state.peerConnection?.close();
     state.peerConnection = null;
     state.connectionId = null;
@@ -724,8 +759,7 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
   if (message.channel !== "team" || message.connectionId !== state.connectionId) return;
   if (message.type === "offer") {
     const connection = state.peerConnection ?? createPeerConnection(state, state.iceServers);
-    if (restartsIce(connection, message.sdp)) forgetOldIceRestarts(state);
-    if (restartsIce(connection, message.sdp) && ++state.iceRestarts > maximumIceRestarts) {
+    if (restartsIce(connection, message.sdp) && !countIceRestart(state, connection)) {
       dropConnection(state, "ice-restarts");
       return;
     }
@@ -759,6 +793,11 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
     }
     state.otherSideTakesVideoTrack = announcesRemoteVideoTrack(message.sdp);
     post({ type: "peer-answered", peerId: state.id });
+    if (state.peerConnection?.signalingState !== "have-local-offer") return;
+    if (state.repair) {
+      state.repair.answers += 1;
+      state.repair.answeredAt = Date.now();
+    }
     await state.peerConnection?.setRemoteDescription({ type: "answer", sdp: message.sdp });
   } else if (message.type === "ice-candidate") {
     if (state.privateNetwork && !isPrivateNetworkCandidate(message.candidate)) return;
@@ -780,6 +819,9 @@ function createPeerConnection(state: PeerState, iceServers: RTCIceServer[]): RTC
   });
   state.peerConnection = connection;
   state.iceRestarts = 0;
+  state.iceRestartsInAll = 0;
+  state.iceRestartedAt = 0;
+  state.connectedAt = 0;
   state.interruptedAt = null;
   state.relayFound = false;
   connection.onicegatheringstatechange = () => {
@@ -833,25 +875,23 @@ function createPeerConnection(state: PeerState, iceServers: RTCIceServer[]): RTC
   connection.onconnectionstatechange = () => {
     if (state.peerConnection !== connection) return;
     if (connection.connectionState === "connected") {
-      clearPathRecovery(state);
+      endRepair(state);
+      state.connectedAt = Date.now();
       void reportSelectedPath(state, connection).catch(() => undefined);
       recheckSelectedPath(state, connection);
-      if (state.signalHost && state.pathLost) {
+      if (state.pathLost) {
         state.pathLost = false;
         post({ type: "peer-path-restored", peerId: state.id });
       }
     }
     if (connection.connectionState === "disconnected" || connection.connectionState === "failed") {
+      forgetSettledIceRestarts(state);
       state.interruptedAt ??= Date.now();
-      recoverPath(state, connection);
+      repairPath(state, connection);
     }
-    if (connection.connectionState === "failed") {
-      state.iceRestartPending = true;
-      void retryPendingIceRestart(state);
-      if (state.signalHost && !state.pathLost) {
-        state.pathLost = true;
-        post({ type: "peer-path-lost", peerId: state.id });
-      }
+    if (connection.connectionState === "failed" && state.signalHost && !state.pathLost) {
+      state.pathLost = true;
+      post({ type: "peer-path-lost", peerId: state.id });
     }
     if (connection.connectionState === "closed") postDropped(state.id, "connection-closed");
   };
@@ -901,6 +941,7 @@ function bindDataChannel(state: PeerState, kind: DataChannelKind, channel: RTCDa
     if (state.channels[kind] !== channel) return;
     try {
       const data = decoder.push(event.data);
+      if (data === undefined) reportPart(state);
       if (kind === "input" && state.role === "client" && data === INPUT_READY_MARKER) {
         state.inputReady = true;
         return;
@@ -931,6 +972,13 @@ function bindDataChannel(state: PeerState, kind: DataChannelKind, channel: RTCDa
     if (state.closed || state.channels[kind] !== channel) return;
     dropConnection(state, "channel-closed");
   };
+}
+
+function reportPart(state: PeerState): void {
+  const now = Date.now();
+  if (state.role !== "client" || now - state.partReportedAt < PART_REPORT_PAUSE_MS) return;
+  state.partReportedAt = now;
+  post({ type: "peer-heard", peerId: state.id });
 }
 
 function openVideoTrack(state: PeerState): VideoTrackLink {
@@ -1065,8 +1113,7 @@ function waitForLowBuffer(channel: RTCDataChannel): Promise<void> {
 async function restartIce(state: PeerState): Promise<void> {
   const connection = state.peerConnection;
   if (!connection || !state.connectionId || state.role !== "client") return;
-  forgetOldIceRestarts(state);
-  if (++state.iceRestarts > maximumIceRestarts) return dropConnection(state, "ice-restarts");
+  if (!countIceRestart(state, connection)) return dropConnection(state, "ice-restarts");
   connection.restartIce();
   const offer = await connection.createOffer({ iceRestart: true });
   await connection.setLocalDescription(offer);
@@ -1101,10 +1148,18 @@ async function retryPendingIceRestart(state: PeerState): Promise<void> {
   }
 }
 
-function forgetOldIceRestarts(state: PeerState): void {
-  const now = Date.now();
-  if (now - state.iceRestartedAt > ICE_RESTART_COUNT_MS) state.iceRestarts = 0;
-  state.iceRestartedAt = now;
+function forgetSettledIceRestarts(state: PeerState): void {
+  if (state.interruptedAt !== null || state.connectedAt === 0) return;
+  if (Date.now() - Math.max(state.connectedAt, state.iceRestartedAt) >= STABLE_PATH_MS) state.iceRestarts = 0;
+}
+
+function countIceRestart(state: PeerState, connection: RTCPeerConnection): boolean {
+  forgetSettledIceRestarts(state);
+  state.iceRestartedAt = Date.now();
+  state.iceRestarts += 1;
+  state.iceRestartsInAll += 1;
+  const worn = state.iceRestartsInAll > maximumIceRestartsInAll && connection.connectionState !== "connected";
+  return state.iceRestarts <= maximumIceRestarts && !worn;
 }
 
 function restartsIce(connection: RTCPeerConnection, offer: string): boolean {
@@ -1139,31 +1194,103 @@ function dropConnection(state: PeerState, reason: DropReason): void {
     disconnect(state.id, reason);
     return;
   }
-  clearPathRecovery(state);
   disconnectPeerConnection(state);
   postDropped(state.id, reason);
 }
 
-function recoverPath(state: PeerState, connection: RTCPeerConnection): void {
-  if (state.role !== "client" || state.closed || state.disconnectedTimer !== null) return;
-  const lost = () => !state.closed && state.peerConnection === connection && connection.connectionState !== "connected";
-  state.signalRenewTimer = window.setTimeout(() => {
-    state.signalRenewTimer = null;
-    if (lost()) replaceSignal(state);
-  }, SIGNAL_RENEW_DELAY_MS);
-  state.disconnectedTimer = window.setTimeout(() => {
-    state.disconnectedTimer = null;
-    if (!lost()) return;
-    disconnect(state.id, "no-path");
-    postDropped(state.id, "no-path");
-  }, DISCONNECT_GRACE_MS);
+function repairPath(state: PeerState, connection: RTCPeerConnection): void {
+  if (state.role !== "client" || state.closed) return;
+  if (!state.repair) {
+    state.repair = {
+      startedAt: Date.now(),
+      step: 0,
+      timer: 0,
+      dueAt: 0,
+      stalls: 0,
+      answers: 0,
+      answeredAt: 0,
+    };
+    reportPathLost(state);
+    armRepair(state, state.repair);
+    return;
+  }
+  if (connection.connectionState !== "failed" || Date.now() - state.iceRestartedAt < REPAIR_OFFER_GAP_MS) return;
+  clearTimeout(state.repair.timer);
+  state.repair.dueAt = Date.now();
+  runRepair(state, state.repair);
 }
 
-function clearPathRecovery(state: PeerState): void {
-  if (state.signalRenewTimer !== null) clearTimeout(state.signalRenewTimer);
-  if (state.disconnectedTimer !== null) clearTimeout(state.disconnectedTimer);
-  state.signalRenewTimer = null;
-  state.disconnectedTimer = null;
+function reportPathLost(state: PeerState): void {
+  if (state.connectedAt === 0) return;
+  state.pathLost = true;
+  post({ type: "peer-path-lost", peerId: state.id });
+}
+
+function restartRepair(state: PeerState, repair: PathRepair): void {
+  repair.startedAt = Date.now();
+  repair.step = 1;
+  repair.answers = 0;
+  reportPathLost(state);
+  replaceSignal(state);
+  armRepair(state, repair);
+}
+
+function repairLimit(state: PeerState) {
+  return state.connectedAt === 0 ? FIRST_PATH_LIMIT_MS : REPAIR_LIMIT_MS;
+}
+
+function armRepair(state: PeerState, repair: PathRepair, wait = repairDelay(repair)): void {
+  clearTimeout(repair.timer);
+  const now = Date.now();
+  const delay = Math.max(0, Math.min(wait, repair.startedAt + repairLimit(state) - now));
+  repair.dueAt = now + delay;
+  repair.timer = window.setTimeout(() => runRepair(state, repair), delay);
+}
+
+function repairDelay(repair: PathRepair): number {
+  const delay = REPAIR_DELAYS_MS[repair.step] ?? REPAIR_LIMIT_MS;
+  return delay * (1 - REPAIR_SPREAD + Math.random() * 2 * REPAIR_SPREAD);
+}
+
+function runRepair(state: PeerState, repair: PathRepair): void {
+  if (state.closed || state.repair !== repair) return;
+  const now = Date.now();
+  if (now - repair.dueAt >= REPAIR_STALL_MS && repair.stalls < MAXIMUM_REPAIR_STALLS) {
+    repair.stalls += 1;
+    restartRepair(state, repair);
+    return;
+  }
+  const unhelpful = repair.answers >= ANSWERED_REPAIRS_LIMIT && now - repair.answeredAt >= ANSWERED_REPAIR_WAIT_MS;
+  if (unhelpful || now - repair.startedAt >= repairLimit(state)) {
+    disconnect(state.id, "no-path");
+    postDropped(state.id, "no-path");
+    return;
+  }
+  const offerAge = now - state.iceRestartedAt;
+  if (offerAge < REPAIR_OFFER_GAP_MS) {
+    armRepair(state, repair, REPAIR_OFFER_GAP_MS - offerAge);
+    return;
+  }
+  repair.step += 1;
+  armRepair(state, repair);
+  tryRepair(state, repair, now);
+}
+
+function tryRepair(state: PeerState, repair: PathRepair, now: number): void {
+  if (now < signalRetryAt || (state.hostWaiting && state.signalUp)) return;
+  if (state.socket && !state.signalUp && now - state.signalStartedAt < SIGNAL_OPEN_PATIENCE_MS) return;
+  const signalAnswers = repair.step === 1 || state.signalHeardAt > state.iceRestartedAt;
+  if (!state.signalUp || state.socket?.readyState !== WebSocket.OPEN || !signalAnswers) {
+    replaceSignal(state);
+    return;
+  }
+  state.iceRestartPending = true;
+  void retryPendingIceRestart(state);
+}
+
+function endRepair(state: PeerState): void {
+  if (state.repair) clearTimeout(state.repair.timer);
+  state.repair = null;
 }
 
 function requiredDescriptionSdp(description: RTCSessionDescriptionInit): string {
@@ -1372,7 +1499,6 @@ function disconnect(peerId: string, reason: DropReason = "this-side"): void {
   if (state.reconnectTimer !== null) clearTimeout(state.reconnectTimer);
   if (state.turnRefreshTimer !== null) clearTimeout(state.turnRefreshTimer);
   clearSignalLiveness(state);
-  clearPathRecovery(state);
   disconnectPeerConnection(state);
   state.socket?.close(1000, "Peer stopped");
   peers.delete(peerId);
@@ -1380,6 +1506,7 @@ function disconnect(peerId: string, reason: DropReason = "this-side"): void {
 }
 
 function disconnectPeerConnection(state: PeerState): void {
+  endRepair(state);
   const socket = (state.signalHost ?? state).socket;
   if (state.connectionId && socket?.readyState === WebSocket.OPEN) {
     const message: SignalClientMessage = {
