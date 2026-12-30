@@ -4,6 +4,7 @@ import { Button, FileText, FolderOpen, IconButton, Textarea } from "@codebot/ui"
 import { SettingsPanelContent, SettingsPanelHeader } from "@codebot/ui/components/SettingsPanel";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createSignal, onSettled, Show, untrack } from "solid-js";
+import { HAS_FINDER } from "../../file-manager";
 import { useText } from "../../text";
 import { InstructionsLimit, instructionsTooLong } from "../agents/InstructionsLimit";
 import { breakablePath } from "./AgentSettingsPanel";
@@ -115,7 +116,7 @@ export function AgentInstructionsView(props: {
                       <Show when={props.calls.reveal}>
                         {(show) => (
                           <IconButton
-                            label={t("files.action.reveal")}
+                            label={t(HAS_FINDER ? "files.action.reveal" : "files.action.revealInFolder")}
                             variant="ghost"
                             size="icon-sm"
                             onClick={() => reveal(show())}

@@ -40,6 +40,7 @@ pub const SOURCE_TEXTS: &[(&str, &str)] = &[
     ),
     ("dialog.openLinkedFile.open", "Open"),
     ("dialog.openLinkedFile.reveal", "Show in Finder"),
+    ("dialog.openLinkedFile.revealInFolder", "Show in folder"),
     ("dialog.openLinkedFile.cancel", "Cancel"),
     ("error.team.workspaceDirectoryUnsupported", "Showing folders is not supported by this connection."),
     ("error.backend.attachmentNotRegularFile", "Only regular files can be attached: {name}"),
