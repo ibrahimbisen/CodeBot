@@ -79,7 +79,6 @@ fn exported_message(message: &Value, keys: Keys<'_>) -> Value {
     copy
 }
 
-/// `addMessageFiles(resolveFile, messages, folder, files, fileIds, entries)`: the bytes of the files that were found.
 async fn add_message_files(
     agents: &dyn AgentService,
     messages: &[&Value],
@@ -87,31 +86,41 @@ async fn add_message_files(
     files: &mut Vec<Value>,
     seen: &mut HashSet<String>,
     entries: &mut Vec<ZipEntry>,
-) -> u64 {
-    let mut bytes = 0u64;
+) -> (u64, usize) {
+    let (mut bytes, mut missing) = (0u64, 0usize);
     for attachment in messages.iter().flat_map(|message| message_files(message)) {
         let Some(id) = attachment["id"].as_str() else { continue };
         if !seen.insert(id.to_owned()) {
             continue;
         }
-        let Ok(Some(file)) = agents.resolve_transfer_file(id).await else { continue };
+        let Ok(Some(file)) = agents.resolve_transfer_file(id).await else {
+            missing += 1;
+            continue;
+        };
         let path = format!("{folder}{}", files.len() + 1);
         files.push(json!({ "id": id, "path": path, "name": file["name"], "mimeType": file["mimeType"] }));
         bytes += attachment["size"].as_f64().unwrap_or(0.0) as u64;
         let source = file["path"].as_str().unwrap_or_default().to_owned();
         entries.push(ZipEntry { name: path, read: Box::new(move || std::fs::read(source)), executable: None });
     }
-    bytes
+    (bytes, missing)
+}
+
+fn warn_of(warnings: &mut Vec<String>, key: &str, name: &str, count: usize) {
+    if count > 0 {
+        warnings.push(source_text(key, &[("name", name), ("count", &count.to_string())]));
+    }
 }
 
 /// `exportHistory(agents, agentId, prefix, agentKeys, entries)`: the index file of the agent's chats and the bytes
 /// they add, or no index when there are no chats.
 pub async fn export_history(
     agents: &dyn AgentService,
-    agent_id: &str,
+    (agent_id, name): (&str, &str),
     prefix: &str,
     keys: Keys<'_>,
     entries: &mut Vec<ZipEntry>,
+    warnings: &mut Vec<String>,
 ) -> Outcome<(Option<String>, u64)> {
     let threads = match agents.read_transfer_history(agent_id).await {
         Ok(threads) => threads,
@@ -124,6 +133,7 @@ pub async fn export_history(
     }
     let folder = format!("{prefix}history");
     let (mut files, mut seen, mut index_threads, mut bytes) = (Vec::new(), HashSet::new(), Vec::new(), 0u64);
+    let mut missing = 0usize;
     for (thread_index, thread) in threads.iter().enumerate() {
         let messages: Vec<Value> = thread["messages"]
             .as_array()
@@ -132,7 +142,9 @@ pub async fn export_history(
             .map(|message| exported_message(message, keys))
             .collect();
         let refs: Vec<&Value> = messages.iter().collect();
-        bytes += add_message_files(agents, &refs, &format!("{folder}/files/"), &mut files, &mut seen, entries).await;
+        let (added, lost) = add_message_files(agents, &refs, &format!("{folder}/files/"), &mut files, &mut seen, entries).await;
+        bytes += added;
+        missing += lost;
         let mut parts = Vec::new();
         for chunk in messages.chunks(PART_MESSAGES) {
             let name = format!("{folder}/chat-{}-{}.json", thread_index + 1, parts.len() + 1);
@@ -151,6 +163,7 @@ pub async fn export_history(
         }
         index_threads.push(item);
     }
+    warn_of(warnings, "error.import.transferChatFilesSkipped", name, missing);
     let index = format!("{folder}/index.json");
     let data = codebot_services::js::stringify(&json!({ "threads": index_threads, "files": files })).into_bytes();
     bytes += data.len() as u64;
@@ -227,12 +240,11 @@ fn decode_index(value: &Value, folder: &str) -> Option<(Vec<Value>, Vec<Value>)>
     Some((threads, files))
 }
 
-/// `decodePart(bytes)`: the conversation messages of a part.
-fn decode_part(bytes: Option<&Vec<u8>>) -> Vec<Value> {
-    match parsed(bytes) {
-        Some(Value::Array(items)) => items.into_iter().filter(codebot_db::validators::is_conversation_message).collect(),
-        _ => Vec::new(),
-    }
+fn decode_part(bytes: Option<&Vec<u8>>, valid: fn(&Value) -> bool) -> Option<Vec<Value>> {
+    let Some(Value::Array(items)) = parsed(bytes) else { return None };
+    let empty = items.is_empty();
+    let messages: Vec<Value> = items.into_iter().filter(valid).collect();
+    (empty || !messages.is_empty()).then_some(messages)
 }
 
 #[cfg(unix)]
@@ -258,15 +270,15 @@ fn make_private_directory(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// `extractMessageFiles(archive, files, directory)`: the files of the archive written to numbered files; one that
-/// cannot be written is left out. Gives `{ [attachmentId]: { path, name, mimeType } }`.
-async fn extract_message_files(archive: &Archive, files: Vec<Value>, directory: &Path) -> Map<String, Value> {
+async fn extract_message_files(archive: &Archive, files: Vec<Value>, directory: &Path) -> (Map<String, Value>, usize) {
+    let wanted = files.len();
     let (archive, directory) = (archive.clone(), directory.to_owned());
     tokio::task::spawn_blocking(move || {
-        let mut extracted = Map::new();
+        let (mut extracted, mut skipped) = (Map::new(), 0usize);
         for (number, file) in files.iter().enumerate() {
             let path = file["path"].as_str().unwrap_or_default();
             if archive.get(path).is_none() {
+                skipped += 1;
                 continue;
             }
             let target = directory.join((number + 1).to_string());
@@ -279,12 +291,14 @@ async fn extract_message_files(archive: &Archive, files: Vec<Value>, directory: 
                     file["id"].as_str().unwrap_or_default().to_owned(),
                     json!({ "path": target.to_string_lossy(), "name": file["name"], "mimeType": file["mimeType"] }),
                 );
+            } else {
+                skipped += 1;
             }
         }
-        extracted
+        (extracted, skipped)
     })
     .await
-    .unwrap_or_default()
+    .unwrap_or_else(|_| (Map::new(), wanted))
 }
 
 /// What `importHistory` is given.
@@ -333,14 +347,17 @@ async fn import_threads(
     directory: &Path,
     warnings: &mut Vec<String>,
 ) -> Outcome<()> {
-    let extracted = extract_message_files(archive, files, directory).await;
-    let mut failed = 0usize;
+    let (extracted, skipped) = extract_message_files(archive, files, directory).await;
+    let (mut failed, mut damaged) = (0usize, 0usize);
     for thread in threads {
         let one: Outcome<()> = async {
             let mut messages = Vec::new();
             for part in thread["parts"].as_array().into_iter().flatten().filter_map(Value::as_str) {
                 let read = read_entries(archive, [part], PART_MAX_BYTES)?;
-                messages.extend(decode_part(read.get(part)));
+                match decode_part(read.get(part), codebot_db::validators::is_conversation_message) {
+                    Some(part) => messages.extend(part),
+                    None => damaged += 1,
+                }
             }
             if messages.is_empty() {
                 return Ok(());
@@ -359,24 +376,20 @@ async fn import_threads(
             failed += 1;
         }
     }
-    if failed > 0 {
-        warnings.push(source_text(
-            "error.import.transferChatsSkipped",
-            &[("name", input.agent_name), ("count", &failed.to_string())],
-        ));
-    }
+    warn_of(warnings, "error.import.transferChatsSkipped", input.agent_name, failed);
+    warn_of(warnings, "error.import.transferChatPartsSkipped", input.agent_name, damaged);
+    warn_of(warnings, "error.import.transferChatFilesSkipped", input.agent_name, skipped);
     Ok(())
 }
 
-/// `exportChannelMessages(channels, resolveFile, channelId, prefix, agentKeys, entries)`: the part names, the files
-/// and the bytes they add.
 pub async fn export_channel_messages(
     agents: &dyn AgentService,
     store: &dyn ChannelStorePort,
-    channel_id: &str,
+    (channel_id, name): (&str, &str),
     prefix: &str,
     keys: Keys<'_>,
     entries: &mut Vec<ZipEntry>,
+    warnings: &mut Vec<String>,
 ) -> Outcome<(Vec<String>, Vec<Value>, u64)> {
     let stored = store.messages(channel_id, None).await.map_err(|error| plain(error.message))?;
     let mut messages = Vec::new();
@@ -392,7 +405,9 @@ pub async fn export_channel_messages(
     }
     let (mut files, mut seen, mut bytes) = (Vec::new(), HashSet::new(), 0u64);
     let refs: Vec<&Value> = messages.iter().map(|entry| &entry["message"]).collect();
-    bytes += add_message_files(agents, &refs, &format!("{prefix}files/"), &mut files, &mut seen, entries).await;
+    let (added, missing) = add_message_files(agents, &refs, &format!("{prefix}files/"), &mut files, &mut seen, entries).await;
+    bytes += added;
+    warn_of(warnings, "error.import.transferChatFilesSkipped", name, missing);
     let mut parts = Vec::new();
     for chunk in messages.chunks(PART_MESSAGES) {
         let name = format!("{prefix}messages-{}.json", parts.len() + 1);
@@ -461,6 +476,7 @@ pub fn with_routine_copies(
 /// `ImportChannelInput`.
 pub struct ChannelMessagesImport<'a> {
     pub channel_id: &'a str,
+    pub channel_name: &'a str,
     pub parts: &'a [String],
     pub files: Vec<Value>,
     pub prefix: &'a str,
@@ -489,15 +505,15 @@ fn with_message_files(message: &Value, copies: &Map<String, Value>) -> Value {
     copy
 }
 
-/// `importChannelMessages(archive, channels, input)`.
 pub async fn import_channel_messages(
     archive: &Archive,
     store: &dyn ChannelStorePort,
     input: ChannelMessagesImport<'_>,
+    warnings: &mut Vec<String>,
 ) -> Outcome<()> {
     let directory = input.scratch.join(uuid::Uuid::new_v4().to_string());
     make_private_directory(&directory).map_err(|error| io_failure(&error))?;
-    let result = import_channel_parts(archive, store, &input, &directory).await;
+    let result = import_channel_parts(archive, store, &input, &directory, warnings).await;
     let _ = std::fs::remove_dir_all(&directory);
     result
 }
@@ -507,9 +523,11 @@ async fn import_channel_parts(
     store: &dyn ChannelStorePort,
     input: &ChannelMessagesImport<'_>,
     directory: &Path,
+    warnings: &mut Vec<String>,
 ) -> Outcome<()> {
     let own: Vec<Value> = input.files.iter().filter(|file| file["path"].as_str().is_some_and(|path| path.starts_with(input.prefix))).cloned().collect();
-    let files = extract_message_files(archive, own, directory).await;
+    let (files, skipped) = extract_message_files(archive, own, directory).await;
+    let mut damaged = 0usize;
     let mut threads: Map<String, Value> = Map::new();
     let mut ids: Map<String, Value> = Map::new();
     for part in input.parts {
@@ -517,10 +535,11 @@ async fn import_channel_parts(
             continue;
         }
         let read = read_entries(archive, [part.as_str()], PART_MAX_BYTES)?;
-        let entries: Vec<Value> = match parsed(read.get(part.as_str())) {
-            Some(Value::Array(items)) => items.into_iter().filter(codebot_agent_host::channels::contract::is_channel_message).collect(),
-            _ => Vec::new(),
-        };
+        let valid = codebot_agent_host::channels::contract::is_channel_message;
+        let entries: Vec<Value> = decode_part(read.get(part.as_str()), valid).unwrap_or_else(|| {
+            damaged += 1;
+            Vec::new()
+        });
         let mut batch: Vec<Value> = Vec::new();
         for entry in entries {
             let mut author = entry["author"].clone();
@@ -608,5 +627,7 @@ async fn import_channel_parts(
             return Err(error);
         }
     }
+    warn_of(warnings, "error.import.transferChatPartsSkipped", input.channel_name, damaged);
+    warn_of(warnings, "error.import.transferChatFilesSkipped", input.channel_name, skipped);
     Ok(())
 }

@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use base64::Engine;
+use codebot_app_catalog::agent_text::source_text;
 use codebot_app_catalog::import::archive::{read_archive, read_entries};
 use codebot_app_services::{AgentService, AppServices, AvatarImage, HostService, ServiceError, SkillService};
 use codebot_instance_transfer::extras::{ServerIdentity, ServerIdentityPort, TransferExtras};
@@ -305,7 +306,10 @@ async fn exports_match_the_ts_service() {
         let prepared = service.prepare_export(&case["input"], &archive_limits()).await.unwrap();
         let target = folder.path().join(case["result"]["fileName"].as_str().unwrap());
         let result = prepared.write(&target).await.unwrap();
-        assert_eq!(result["warnings"], case["result"]["warnings"], "{name}: warnings");
+        let lost = source_text("error.import.transferChatFilesSkipped", &[("name", "Alpha"), ("count", "1")]);
+        let mut wanted_warnings = vec![json!(lost)];
+        wanted_warnings.extend(case["result"]["warnings"].as_array().unwrap().iter().cloned());
+        assert_eq!(result["warnings"], json!(wanted_warnings), "{name}: warnings");
         let archive = read_archive(&target, &archive_limits()).unwrap();
         let entries = bytes_of(&archive);
         let wanted = case["entries"].as_array().unwrap();
