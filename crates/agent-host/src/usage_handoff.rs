@@ -29,6 +29,7 @@ const MESSAGE_CHARS: usize = 60_000;
 const WAITING_CHARS: usize = 50_000;
 const NOTICE_ITEM_TYPE: &str = "model-switch:usage-limit";
 const EVENT_TYPE: &str = "thread.model-switched";
+const OPEN_FILE: &str = "usage-handoffs.json";
 
 #[derive(Default)]
 struct State {
@@ -526,7 +527,7 @@ enum Delivery {
 }
 
 fn answered(error: &ServiceError) -> bool {
-    error.reference.as_deref().is_some_and(|reference| reference.starts_with("http/") && !reference.starts_with("http/408"))
+    error.reference.as_deref().is_some_and(|reference| reference.starts_with("http/4") && !reference.starts_with("http/408"))
 }
 
 async fn remote_agent_id(servers: &dyn RemoteServers, target: &Handoff, name: &str) -> Result<Option<String>, ()> {
@@ -753,18 +754,94 @@ fn complete(host: &Arc<AgentHost>, agent_id: &str, claimed: &[Waiting], turn_id:
     refresh_chat(host, agent_id);
 }
 
+fn read_open(host: &AgentHost) -> Map<String, Value> {
+    let path = host.user_data().join(OPEN_FILE);
+    std::fs::read(path).ok().and_then(|content| serde_json::from_slice(&content).ok()).unwrap_or_default()
+}
+
+fn change_open(host: &AgentHost, change: impl FnOnce(&mut Map<String, Value>)) -> bool {
+    static CHANGES: Mutex<()> = Mutex::new(());
+    let _one_at_a_time = CHANGES.lock().unwrap_or_else(PoisonError::into_inner);
+    let before = read_open(host);
+    let mut open = before.clone();
+    change(&mut open);
+    if open == before {
+        return true;
+    }
+    let saved = crate::files::write_json_atomically(&host.user_data().join(OPEN_FILE), &Value::Object(open), true);
+    if let Err(error) = &saved {
+        tracing::warn!(%error, "usage handoff: the list of open handoffs was not saved");
+    }
+    saved.is_ok()
+}
+
+fn note_open(host: &AgentHost, agent_id: &str, computer: &str, claimed: &[Waiting]) -> bool {
+    let ids: Vec<&str> = claimed.iter().map(|waiting| waiting.delivery_id.as_str()).collect();
+    change_open(host, |open| {
+        open.insert(agent_id.to_string(), json!({ "computer": computer, "deliveries": ids }));
+    })
+}
+
+fn forget_open(host: &AgentHost, agent_id: &str) {
+    change_open(host, |open| {
+        open.remove(agent_id);
+    });
+}
+
+fn deliveries_of(handoff: &Value) -> impl Iterator<Item = &str> {
+    handoff.get("deliveries").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str)
+}
+
+pub fn handed_over(host: &AgentHost) -> HashSet<String> {
+    read_open(host).values().flat_map(deliveries_of).map(str::to_string).collect()
+}
+
+fn has_no_turn_yet(host: &AgentHost, delivery_id: &str) -> bool {
+    let context = host.mailbox().with(|mailbox| mailbox.get_delivery(delivery_id)).ok().flatten().unwrap_or_default();
+    let delivery = &context["delivery"];
+    delivery["status"] == "starting" && delivery["turnId"].as_str().is_none_or(str::is_empty)
+}
+
+pub fn end_after_restart(host: &Arc<AgentHost>) -> Vec<(String, String)> {
+    let mut ended = Vec::new();
+    for (agent_id, handoff) in read_open(host) {
+        let ids: Vec<&str> = deliveries_of(&handoff).filter(|id| has_no_turn_yet(host, id)).collect();
+        if ids.is_empty() {
+            continue;
+        }
+        let computer = text(&handoff, "computer").unwrap_or_default();
+        let reason = crate::texts::text_with("status.agent.usageHandoffUnfinished", &[("computer", computer.into())]);
+        fail_deliveries(host, &ids, &reason);
+        ended.push((agent_id, reason));
+    }
+    change_open(host, Map::clear);
+    ended
+}
+
+pub fn tell_after_restart(host: &Arc<AgentHost>, ended: Vec<(String, String)>) {
+    for (agent_id, reason) in ended {
+        refresh_chat(host, &agent_id);
+        notice(host, &agent_id, reason);
+    }
+}
+
 fn end_unfinished(host: &Arc<AgentHost>, agent_id: &str, claimed: &[Waiting], reason: &str) {
+    let ids: Vec<&str> = claimed.iter().map(|waiting| waiting.delivery_id.as_str()).collect();
+    fail_deliveries(host, &ids, reason);
+    refresh_chat(host, agent_id);
+}
+
+fn fail_deliveries(host: &AgentHost, ids: &[&str], reason: &str) {
     let turn_id = format!("usage-handoff-{}", uuid::Uuid::new_v4());
-    for waiting in claimed {
+    for id in ids {
         let marked = host.mailbox().with(|mailbox| {
-            mailbox.mark_running(&waiting.delivery_id, &turn_id)?;
-            mailbox.mark_terminal(&waiting.delivery_id, "failed", Some(reason))
+            mailbox.mark_running(id, &turn_id)?;
+            mailbox.mark_terminal(id, "failed", Some(reason))
         });
         if let Err(error) = marked {
             tracing::warn!(error = %error.message, "usage handoff: a message could not be ended");
         }
     }
-    refresh_chat(host, agent_id);
 }
 
 async fn run(host: &Arc<AgentHost>, agent_id: &str) -> Outcome {
@@ -796,6 +873,11 @@ async fn run(host: &Arc<AgentHost>, agent_id: &str) -> Outcome {
         return Outcome::Done;
     };
     let computer = target.name.clone();
+    if !note_open(host, agent_id, &computer, &claimed) {
+        forget_open(host, agent_id);
+        release(host, agent_id, &claimed);
+        return Outcome::NoComputer;
+    }
     let told = |key: &str| crate::texts::text_with(key, &[("computer", computer.as_str().into())]);
     // A repeat try after a failure adds no second "started" notice.
     if state().failures.get(agent_id).copied().unwrap_or(0) == 0 {
@@ -809,6 +891,7 @@ async fn run(host: &Arc<AgentHost>, agent_id: &str) -> Outcome {
                 claimed.into_iter().partition(|waiting| sent.text.contains(js_trim(&waiting.text)));
             claimed = carried;
             if !later.is_empty() {
+                note_open(host, agent_id, &computer, &claimed);
                 release(host, agent_id, &later);
             }
             wait_for_answer(servers.as_ref(), &local_ready, &target, &sent).await
@@ -821,11 +904,13 @@ async fn run(host: &Arc<AgentHost>, agent_id: &str) -> Outcome {
         Wait::Unfinished => {
             let reason = told("status.agent.usageHandoffUnfinished");
             end_unfinished(host, agent_id, &claimed, &reason);
+            forget_open(host, agent_id);
             notice(host, agent_id, reason);
             crate::engine_routes::drain::schedule_drain_following(host, agent_id, false);
             return Outcome::Done;
         }
         Wait::NotRun => {
+            forget_open(host, agent_id);
             release(host, agent_id, &claimed);
             if local_ready() {
                 return Outcome::Done;
@@ -846,6 +931,7 @@ async fn run(host: &Arc<AgentHost>, agent_id: &str) -> Outcome {
     };
     let turn_id = format!("usage-handoff-{}", uuid::Uuid::new_v4());
     complete(host, agent_id, &claimed, &turn_id);
+    forget_open(host, agent_id);
     let provider = crate::providers::drivers::provider_name(&target.provider);
     let marker = crate::texts::text_with(
         "status.agent.usageHandoffAnswered",
@@ -1040,6 +1126,19 @@ mod tests {
             let ids: HashSet<String> = computer.sent("").iter().map(|body| body[key].as_str().unwrap().to_string()).collect();
             assert_eq!(ids.len(), 1);
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_error_of_the_other_computer_is_not_a_refusal() {
+        for status in ["http/500", "http/502", "http/503", "http/408"] {
+            let computer = Computer::new(move |_, body| match body {
+                Some(_) => Err(ServiceError::with_reference("no", status)),
+                None => Ok(json!({ "messages": [] })),
+            });
+            let delivery = deliver(&computer, &target(true), &json!({ "name": "Ada" }), "base", "hello").await;
+            assert!(matches!(delivery, Delivery::Unknown), "{status}");
+        }
+        assert!(answered(&ServiceError::with_reference("no", "http/403")));
     }
 
     #[tokio::test(start_paused = true)]

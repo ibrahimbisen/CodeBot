@@ -86,12 +86,13 @@ fn join_same_chats(mut units: Vec<Unit>) -> Vec<Unit> {
 
 fn delivery_units(host: &Arc<AgentHost>) -> AgentResult<Vec<Unit>> {
     let stopped = host.restart().inner().stopped.clone();
+    let handed_over = crate::usage_handoff::handed_over(host);
     let contexts = host.mailbox().with(|mailbox| mailbox.unresolved_deliveries())?;
     let mut units = Vec::new();
     for context in contexts {
         let delivery = &context["delivery"];
         let (Some(id), Some(agent_id)) = (delivery["id"].as_str(), delivery["recipientAgentId"].as_str()) else { continue };
-        if delivery["turnId"].as_str().is_some_and(|turn| stopped.contains(turn)) {
+        if handed_over.contains(id) || delivery["turnId"].as_str().is_some_and(|turn| stopped.contains(turn)) {
             continue;
         }
         units.push(Unit {

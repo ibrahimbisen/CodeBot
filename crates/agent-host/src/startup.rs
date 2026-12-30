@@ -92,8 +92,10 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
         .map_err(|error| failed("initialize plan continuation")(AgentError::new(error.message)))?;
     // `recover agent state`: `#boot.recoverPersistedTurns()`; the routines' `pauseForAgentsHiddenBeforeWork` and
     // `skipMissed` are REV-BD's.
+    let handoffs = crate::usage_handoff::end_after_restart(host);
     crate::restart_resume::before_recovery(host);
     crate::engine_routes::boot::recover_persisted_turns(host).await.map_err(failed("recover agent state"))?;
+    crate::usage_handoff::tell_after_restart(host, handoffs);
     if let Err(error) = crate::cut_turns::tell(host) {
         tracing::error!(error = %error.message, "The chats could not say which turns ended with the app.");
     }
