@@ -39,7 +39,20 @@ pub fn read_text(path: &Path) -> Text {
     }
 }
 
+fn is_kept_already(path: &Path) -> bool {
+    let (Some(folder), Some(name), Ok(damaged)) = (path.parent(), path.file_name().and_then(|name| name.to_str()), std::fs::read(path)) else {
+        return false;
+    };
+    let start = format!("{name}.corrupt-");
+    std::fs::read_dir(folder).into_iter().flatten().flatten().any(|entry| {
+        entry.file_name().to_str().is_some_and(|name| name.starts_with(&start)) && std::fs::read(entry.path()).is_ok_and(|kept| kept == damaged)
+    })
+}
+
 pub fn keep_damaged_file(path: &Path) -> Result<(), Failure> {
+    if is_kept_already(path) {
+        return Ok(());
+    }
     let mut kept = path.as_os_str().to_owned();
     kept.push(format!(".corrupt-{}", codebot_db::schema::now_millis()));
     match std::fs::copy(path, &kept) {
@@ -118,7 +131,10 @@ mod tests {
         keep_damaged_file(&path).unwrap();
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
         std::fs::write(&path, "{half").unwrap();
-        keep_damaged_file(&path).unwrap();
+        for _ in 0..3 {
+            keep_damaged_file(&path).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
         let mut texts = Vec::new();
         for entry in std::fs::read_dir(folder.path()).unwrap() {
             texts.push(std::fs::read_to_string(entry.unwrap().path()).unwrap());
