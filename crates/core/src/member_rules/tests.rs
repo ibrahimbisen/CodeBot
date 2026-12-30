@@ -57,6 +57,7 @@ impl World {
         let config = ServicesConfig::with_shared_folders(vec![]).with_user_data(data.path().to_path_buf()).with_app_events(events);
         let services = Services::register_with(config);
         let context = services.context.clone().expect("a context");
+        crate::channels::host::account_applied(&context).await;
         let api = Arc::clone(app_host(&context).team_api());
         let store = api.store();
         let invite = {

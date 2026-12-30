@@ -991,6 +991,7 @@ pub const ENDPOINTS: &[Endpoint] = &[
     Endpoint { channel: "storage:change-library-folders", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "storage:clear", kind: Request, scope: Some(Payload) },
     Endpoint { channel: "storage:delete-file", kind: Request, scope: Some(Payload) },
+    Endpoint { channel: "storage:get-computer-usage", kind: Request, scope: Some(Empty) },
     Endpoint { channel: "storage:get-disk", kind: Request, scope: Some(Empty) },
     Endpoint { channel: "storage:get-library-folders", kind: Request, scope: Some(Empty) },
     Endpoint { channel: "storage:get-machine-load", kind: Request, scope: Some(Empty) },

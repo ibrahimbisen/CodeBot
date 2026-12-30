@@ -98,6 +98,7 @@ struct Host {
 
 async fn host() -> Host {
     let (context, folder) = test_context();
+    super::account_applied(&context).await;
     let app = super::app_host(&context);
     app.team_api().store().lock().configure("Test Server", "owner", "correct horse battery").expect("configure");
     let port = app.team_api().start().await.expect("start").expect("a port");

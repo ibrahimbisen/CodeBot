@@ -300,6 +300,8 @@ answers or live events.
   of the member's own accounts, signs in an own account and removes it; an owner or admin reads the overview, changes
   the rule and stops the members' turns. The machine load (`machine-load-v1`) answers an owner or admin, and a member
   while the rule lends this computer to the member (`crates/host/src/api_routes/host_borrow.rs`).
+- The use of this computer by agent (`machine-usage-v1`) answers each member. A member gets no program names, and only
+  the names of agents that this member can see (`crates/host/src/api_routes/machine_usage.rs`).
 - The sign-in relay of the provider accounts (`provider-account-relay-v2`, and `-v1` for Codex and Claude): the
   sign-in runs on the Mac in the account's own CLI home, but its page opens on the device of the person (computer or
   phone). The client catches the answer of the page on its own loopback address and sends it back; the Mac gives it
