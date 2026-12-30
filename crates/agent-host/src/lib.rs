@@ -64,6 +64,8 @@ pub mod idle_sessions;
 pub mod images;
 pub mod instructions;
 pub mod lifecycle;
+#[cfg(any(target_os = "linux", test))]
+pub mod listeners;
 // VOICE-B: `#liveVoiceRelayed` and its port `hooks.liveVoiceRelayed`.
 pub mod live_voice;
 pub mod local_scripts;

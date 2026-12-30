@@ -295,6 +295,7 @@
       "answer": {
         "platform": "darwin",
         "browserAllowed": true,
+        "routinesOff": true,
         "project": null,
         "sharedRoot": null,
         "folders": ["$ROOT/extra"],
@@ -635,6 +636,7 @@
       "answer": {
         "platform": "darwin",
         "browserAllowed": true,
+        "routinesOff": true,
         "project": null,
         "sharedRoot": null,
         "folders": ["$ROOT/chan", "$ROOT/extra"],
@@ -948,6 +950,7 @@
       "answer": {
         "platform": "darwin",
         "browserAllowed": true,
+        "routinesOff": true,
         "project": null,
         "sharedRoot": null,
         "folders": [],
@@ -1252,6 +1255,7 @@
       "answer": {
         "platform": "darwin",
         "browserAllowed": true,
+        "routinesOff": true,
         "project": null,
         "sharedRoot": null,
         "folders": ["$ROOT/chan"],

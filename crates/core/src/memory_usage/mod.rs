@@ -19,6 +19,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const HOUR: i64 = 3_600;
 const SHOWN_PROGRAMS: usize = 5;
+const RETURN_SECONDS: i64 = 600;
+const LOGGED_RETURN_MB: u64 = 100;
 
 pub type WebSource = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Option<WebProcesses>> + Send>> + Send + Sync>;
 
@@ -27,6 +29,7 @@ struct State {
     history: Option<History>,
     leaks: LeakWatch,
     places: Places,
+    returned_at: i64,
 }
 
 pub struct MemoryUsage {
@@ -130,6 +133,10 @@ impl MemoryUsage {
         let working = agent_processes::busy_agent_ids(&self.host);
         let user_away = codebot_os::idle::idle_seconds().is_ok_and(|seconds| seconds >= USER_AWAY_SECONDS);
         let sampled = self.read_with(move |state, reading| {
+            if working.is_empty() && reading.at - state.returned_at >= RETURN_SECONDS {
+                state.returned_at = reading.at;
+                return_unused_memory();
+            }
             let sizes: Vec<(String, u32)> =
                 reading.usage.iter().map(|(part, usage)| (part.id(), kib(usage.total.bytes))).collect();
             let watched: Vec<(Part, Sizes)> = reading
@@ -224,6 +231,14 @@ impl MemoryUsage {
     pub async fn report(&self) -> Result<String, String> {
         let app = report::App { version: self.app_version.clone(), started_at: self.started_at };
         self.read_with(move |state, reading| report::write(&app, &reading, state.history.as_ref(), &state.leaks)).await
+    }
+}
+
+fn return_unused_memory() {
+    let Some(returned) = codebot_os::heap::return_unused_memory() else { return };
+    let (before_mb, after_mb) = (returned.before_kib / 1_024, returned.after_kib / 1_024);
+    if before_mb.saturating_sub(after_mb) >= LOGGED_RETURN_MB {
+        tracing::info!(before_mb, after_mb, "The app gave unused memory back to the system.");
     }
 }
 

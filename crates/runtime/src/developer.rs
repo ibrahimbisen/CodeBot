@@ -185,6 +185,9 @@ fn long_job_start(platform: &str) -> &'static str {
     }
 }
 
+const WITH_ROUTINES: &str = "For longer waits, open one with codebot.await_event, say what you wait for, and end your turn. For a repeated or timed request, such as every morning or remind me, create a routine with codebot.create_routine, or codebot.create_webhook_routine for events from another system; when you are not sure, or a handoff repeats, offer one in one sentence. Schedule only in CodeBot, never with provider scheduling such as Claude routines, /schedule, /loop, cron tools, or cloud agents: the user cannot see or stop that work. When an CodeBot routine tool fails, report it; do not schedule another way. When the user corrects a fact that one of your routines uses, such as a path, update that routine with codebot.update_routine and say so: its runs miss older chat. Give times in the user's timezone.";
+const WITHOUT_ROUTINES: &str = "For longer waits, say what you wait for, and end your turn. Routines are off in this app, so codebot.create_routine and the other routine tools are missing in all your turns. For a repeated or timed request, such as every morning or remind me, tell the user that they can turn on Routines in Settings > Advanced features; look for the tools again after that. Schedule only in CodeBot, never with provider scheduling such as Claude routines, /schedule, /loop, cron tools, or cloud agents: the user cannot see or stop that work. Give times in the user's timezone.";
+
 fn automation_instructions(command: &str) -> String {
     format!(
         "The user lets local scripts wake you through one of your routines. Use this instead of polling when a command must run after your turn ends, such as a long build, a download, or a worker CLI. Create a paused routine (active false) with codebot.create_routine whose instruction says what to do with the result, or reuse one that list_routines shows. Start the long command in its own process group, as for any long job, so that it continues after your turn, and run this command after it in the same detached process, also when the long command fails (join them with \";\", not \"&&\"), with a short payload such as the exit status and the log path: {command} Before you end your turn, open a wait with codebot.await_event and put its waitId in the command, so that the run continues the user's request; leave out waitId when no request waits for the result. Then end your turn. CodeBot runs the routine and adds the payload to its task. The command reads a secret token from a file: never print, copy, or send the token, and do not use this for work that ends within your turn."
@@ -284,6 +287,7 @@ pub fn developer_instructions(p: &Value) -> String {
     let working_style = list(options, "workingStyle");
     let has_working_style = !working_style.is_empty();
     let browser_allowed = flag(env, "browserAllowed");
+    let routines_off = flag(env, "routinesOff");
     let logins_in_prompt = options.get("passwordVault").and_then(Value::as_bool) == Some(true)
         && !flag(options, "savedLoginsInTurns");
     let jstr = |text: &str| serde_json::to_string(text).unwrap_or_default();
@@ -386,7 +390,7 @@ pub fn developer_instructions(p: &Value) -> String {
     if flag(options, "httpMcpServers") {
         out.push("When an MCP server's tools are missing or fail with an authorization, sign-in, or client registration error, describe and call codebot.test_mcp_server with the server name: CodeBot then shows a Sign in card in this chat. Do not send the user to /mcp or Server settings to sign in.".into());
     }
-    out.push(format!("{} a build, deploy, or other job of up to ~15 minutes in {} turn at growing intervals; {}. For longer waits, open one with codebot.await_event, say what you wait for, and end your turn. For a repeated or timed request, such as every morning or remind me, create a routine with codebot.create_routine, or codebot.create_webhook_routine for events from another system; when you are not sure, or a handoff repeats, offer one in one sentence. Schedule only in CodeBot, never with provider scheduling such as Claude routines, /schedule, /loop, cron tools, or cloud agents: the user cannot see or stop that work. When an CodeBot routine tool fails, report it; do not schedule another way. When the user corrects a fact that one of your routines uses, such as a path, update that routine with codebot.update_routine and say so: its runs miss older chat. Give times in the user's timezone.", if has_working_style { "In a background subagent or task, check" } else { "Check" }, if has_working_style { "its" } else { "this" }, long_job_start(platform)));
+    out.push(format!("{} a build, deploy, or other job of up to ~15 minutes in {} turn at growing intervals; {}. {}", if has_working_style { "In a background subagent or task, check" } else { "Check" }, if has_working_style { "its" } else { "this" }, long_job_start(platform), if routines_off { WITHOUT_ROUTINES } else { WITH_ROUTINES }));
     out.push("To run a dev server or another command that keeps running, such as npm run dev, bun dev or vite, call codebot.dev_server_start (describe it first): it runs in the background, survives your turn, and the user sees it with its ports and output. Never start one with a shell command that blocks your turn, and do not use & or nohup for it. Check it with codebot.dev_server_list and codebot.dev_server_logs, pass path (the page, e.g. /server-plan/) when the page is not the root, open its url to test the page, and reuse a running server instead of starting another. codebot.project_scripts lists the project's named scripts (Setup, Dev, Test, Build).".into());
     if provider == "claude" {
         out.push(format!("When a background-job wake has nothing new for the user, such as one check that ended and the next that started, call codebot.{ROUTINE_NO_UPDATE_TOOL}, not a text answer; a result they wait for is a report."));
@@ -494,7 +498,7 @@ pub fn developer_instructions(p: &Value) -> String {
         .and_then(Value::as_bool)
         .or_else(|| defaults.get("allowAutomation").and_then(Value::as_bool))
         .unwrap_or(false);
-    if automation {
+    if automation && !routines_off {
         out.push(automation_instructions(
             s(env, "automationCommand").unwrap_or("undefined"),
         ));

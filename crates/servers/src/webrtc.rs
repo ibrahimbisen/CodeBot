@@ -913,7 +913,7 @@ impl TInner {
                 }
                 (report, ours_cancelled || closed)
             };
-            self.trace.fail(&host_id, trace_id, if cancelled { "cancelled" } else { "error" });
+            self.trace.fail(&host_id, trace_id, if cancelled { "cancelled" } else { "error" }, failure.reference().as_deref());
             if report {
                 self.emit(TransportEvent::ConnectFailed(host_id, failure.clone()));
             }
