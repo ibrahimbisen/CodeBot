@@ -67,7 +67,7 @@ import { deviceSendShortcut, sendShortcutAriaKey, sendShortcutHintKey } from "..
 import { isCloudFilesError, readableAgentError } from "../agents/agent-error-text";
 import { folderAccessError, folderPrivacyPane } from "../agents/folder-access";
 import { customProviderRestartMessage } from "../custom-providers/custom-provider-restart";
-import { devServersPort, loadProjectScripts, projectScriptsOf } from "../dev-servers/dev-servers-store";
+import { loadProjectScripts, projectScriptsOf, usesDevServers } from "../dev-servers/dev-servers-store";
 import { ProjectScriptsDialog } from "../dev-servers/ProjectScriptsDialog";
 import { MemberWorkNotice } from "../servers/MemberWorkNotice";
 import { createAgentGoal, goalCommand, goalCommandEntry, withGoalCommand } from "../slash-commands/goal-command";
@@ -82,6 +82,7 @@ import { createSlashCommandsFor } from "../slash-commands/slash-commands-source"
 import { speechReading } from "../speech/speech-playback";
 import { stopSpokenReply } from "../speech/speech-replies";
 import { useConversationTerminal } from "../terminal/terminal-scope";
+import { serverOfScope } from "../terminal/terminal-sessions";
 import { ConversationBrowserTabNotice } from "./ConversationBrowserTabNotice";
 import { copyComposerSelection, readComposerCopy } from "./composer-clipboard";
 import { createComposerResize } from "./composer-resize";
@@ -240,7 +241,8 @@ export function ConversationComposer() {
   });
   const terminalTarget = useConversationTerminal();
   const scriptsTarget = () => {
-    const target = devServersPort() ? terminalTarget() : null;
+    const target = terminalTarget();
+    if (!usesDevServers(props.server)) return null;
     return target?.cwd ? { scope: target.scope, folder: target.cwd } : null;
   };
   const [editingScripts, setEditingScripts] = createSignal<{ scope: string; folder: string } | null>(null);
@@ -249,7 +251,7 @@ export function ConversationComposer() {
     if (!target || editingDeliveryId() || currentDraft().attachments.length > 0 || !isScriptsCommand(text))
       return false;
     updateCurrentDraft({ text: "" });
-    void loadProjectScripts(target.folder).then(
+    void loadProjectScripts(serverOfScope(target.scope), target.folder).then(
       () => setEditingScripts(target),
       (error) => {
         updateCurrentDraft({ text });
@@ -885,7 +887,7 @@ export function ConversationComposer() {
           <ProjectScriptsDialog
             scope={target.scope}
             folder={target.folder}
-            scripts={projectScriptsOf(target.folder)}
+            scripts={projectScriptsOf(serverOfScope(target.scope), target.folder)}
             onClose={() => setEditingScripts(null)}
           />
         )}

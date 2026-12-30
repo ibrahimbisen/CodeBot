@@ -17,14 +17,14 @@ import {
 } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
-import { createEffect, createSignal, For, onSettled, Show } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import { appPort } from "../../app-port";
-import { terminalScope } from "../terminal/terminal-sessions";
+import { serverOfScope, terminalScope } from "../terminal/terminal-sessions";
 import {
-  connectDevServers,
   devServerLog,
   devServersIn,
   devServerUrl,
+  followDevServers,
   isRunning,
   loadProjectScripts,
   projectScriptsOf,
@@ -67,29 +67,36 @@ function primaryServer(servers: readonly DevServer[]): DevServer | undefined {
  * A chip in the chat header for the dev servers and the scripts of the project.
  * It shows only when a server is in the list, the project has scripts, or the terminal is open.
  */
-export function DevServersChip(props: { scope: string; folder: string; agentId?: string | undefined }): JSX.Element {
+export function DevServersChip(props: {
+  scope: string;
+  folder: string;
+  agentId?: string | undefined;
+  onOpenPage?: ((server: DevServer, port: number) => Promise<void>) | undefined;
+}): JSX.Element {
   const { t, errorMessage } = useText();
   const [open, setOpen] = createSignal(false);
   const [editing, setEditing] = createSignal(false);
   const [expanded, setExpanded] = createSignal<string | null>(null);
   const [error, setError] = createSignal<unknown>(null);
-  const servers = () => devServersIn(props.folder, props.agentId);
-  const scripts = () => projectScriptsOf(props.folder);
+  const serverId = () => serverOfScope(props.scope);
+  const servers = () => devServersIn(serverId(), props.folder, props.agentId);
+  const scripts = () => projectScriptsOf(serverId(), props.folder);
   const terminalOpen = () => terminalScope(props.scope)?.open === true;
   const visible = () => servers().length > 0 || scripts().scripts.length > 0 || terminalOpen();
   const primary = () => primaryServer(servers());
   const others = () => Math.max(0, servers().length - 1);
 
-  onSettled(() => {
-    connectDevServers();
-  });
+  createEffect(serverId, (id) => followDevServers(id, () => untrack(open)));
 
   createEffect(
-    () => props.folder,
-    (folder) => {
-      void loadProjectScripts(folder);
+    () => ({ id: serverId(), folder: props.folder }),
+    ({ id, folder }) => {
+      void loadProjectScripts(id, folder);
     },
   );
+
+  const openPage = (server: DevServer, port: number) =>
+    props.onOpenPage ? props.onOpenPage(server, port) : appPort().openUrl(devServerUrl(server, port));
 
   const act = async (work: () => Promise<unknown>) => {
     setError(null);
@@ -102,9 +109,11 @@ export function DevServersChip(props: { scope: string; folder: string; agentId?:
 
   const closeOutput = () => {
     const current = expanded();
-    if (current) unwatchDevServerLog(current);
+    if (current) unwatchDevServerLog(serverId(), current);
     setExpanded(null);
   };
+
+  onCleanup(() => untrack(closeOutput));
 
   const changeOpen = (next: boolean) => {
     setOpen(next);
@@ -119,7 +128,7 @@ export function DevServersChip(props: { scope: string; folder: string; agentId?:
     closeOutput();
     if (current === server.id) return;
     setExpanded(server.id);
-    void act(() => watchDevServerLog(server.id));
+    void act(() => watchDevServerLog(serverId(), server.id));
   };
 
   const runScript = (script: ProjectScript) => act(() => runProjectScript(props.scope, props.folder, script));
@@ -207,7 +216,7 @@ export function DevServersChip(props: { scope: string; folder: string; agentId?:
                                 class="dev-servers-port"
                                 aria-label={t("panel.devServers.open", { url: devServerUrl(server(), port) })}
                                 title={t("panel.devServers.open", { url: devServerUrl(server(), port) })}
-                                onClick={() => void act(() => appPort().openUrl(devServerUrl(server(), port)))}
+                                onClick={() => void act(() => openPage(server(), port))}
                               >
                                 :{port}
                                 <ExternalLink aria-hidden="true" />
@@ -234,7 +243,7 @@ export function DevServersChip(props: { scope: string; folder: string; agentId?:
                               label={t("panel.devServers.restart")}
                               size="icon-xs"
                               variant="ghost"
-                              onClick={() => void act(() => restartDevServer(server().id))}
+                              onClick={() => void act(() => restartDevServer(serverId(), server().id))}
                             >
                               <RotateCcw />
                             </IconButton>
@@ -248,7 +257,7 @@ export function DevServersChip(props: { scope: string; folder: string; agentId?:
                                   onClick={() => {
                                     const id = server().id;
                                     if (expanded() === id) closeOutput();
-                                    void act(() => removeDevServer(id));
+                                    void act(() => removeDevServer(serverId(), id));
                                   }}
                                 >
                                   <Trash2 />
@@ -259,7 +268,7 @@ export function DevServersChip(props: { scope: string; folder: string; agentId?:
                                 label={t("panel.devServers.stop")}
                                 size="icon-xs"
                                 variant="ghost"
-                                onClick={() => void act(() => stopDevServer(server().id))}
+                                onClick={() => void act(() => stopDevServer(serverId(), server().id))}
                               >
                                 <Square />
                               </IconButton>
@@ -269,9 +278,13 @@ export function DevServersChip(props: { scope: string; folder: string; agentId?:
                         <Show when={expanded() === server().id}>
                           <DevServerPagePath
                             server={server()}
-                            onSave={(path) => act(() => setDevServerPath(server().id, path))}
+                            onSave={(path) => act(() => setDevServerPath(serverId(), server().id, path))}
                           />
-                          <DevServerOutput id={server().id} empty={t("panel.devServers.noOutput")} />
+                          <DevServerOutput
+                            serverId={serverId()}
+                            id={server().id}
+                            empty={t("panel.devServers.noOutput")}
+                          />
                         </Show>
                       </li>
                     )}
@@ -365,10 +378,10 @@ function DevServerPagePath(props: { server: DevServer; onSave: (path: string) =>
   );
 }
 
-function DevServerOutput(props: { id: string; empty: string }): JSX.Element {
+function DevServerOutput(props: { serverId: string; id: string; empty: string }): JSX.Element {
   let view: HTMLPreElement | undefined;
   let pinned = true;
-  const text = () => devServerLog(props.id);
+  const text = () => devServerLog(props.serverId, props.id);
   createEffect(text, () => {
     if (view && pinned) view.scrollTop = view.scrollHeight;
   });

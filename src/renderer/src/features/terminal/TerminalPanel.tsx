@@ -4,6 +4,7 @@ import { onCloseTab } from "@codebot/ui/features/window/close-tab";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createSignal, For, onSettled, Show } from "solid-js";
 import { readPanelWidth, savePanelWidth } from "../../components/panel-width-storage";
+import { setRemoteTerminalTexts } from "./remote-terminal-port";
 import {
   activateTerminalPane,
   activateTerminalTab,
@@ -32,6 +33,11 @@ export function TerminalPanel(props: { scope: string; cwd: string | null }) {
   setTerminalTexts({
     exited: (code) => t("panel.terminal.exited", { code: code === null ? "?" : String(code) }),
     failed: (reason) => `${t("panel.terminal.failed")} ${reason}`,
+  });
+  setRemoteTerminalTexts({
+    gap: t("panel.terminal.outputDropped"),
+    closed: t("panel.terminal.endedOnServer"),
+    forbidden: t("panel.terminal.accessEnded"),
   });
   const [height, setHeight] = createSignal(readPanelWidth(HEIGHT_KEY, HEIGHT_DEFAULT, HEIGHT_MIN, HEIGHT_MAX));
   const state = () => terminalScope(props.scope);

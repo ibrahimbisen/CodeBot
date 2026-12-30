@@ -1,4 +1,10 @@
-import { LOCAL_SERVER_ID, type ProjectSummary, projectAgentWorkspace, projectFolders } from "@codebot/contracts/ipc";
+import {
+  LOCAL_SERVER_ID,
+  type ProjectSummary,
+  projectAgentWorkspace,
+  projectFolders,
+  type ServerSummary,
+} from "@codebot/contracts/ipc";
 import { toast } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
@@ -8,6 +14,7 @@ import { useConversationViewScope } from "../conversation/conversation-scope";
 import { devServersPort, runSetupScript, stopDevServersIn } from "../dev-servers/dev-servers-store";
 import { onNewChat } from "../dev-servers/new-chats";
 import { useProjects } from "../projects/projects-context";
+import { remoteToolsPort, usesRemoteTerminals } from "../servers/remote-tools-access";
 import { useServers } from "../servers/servers-context";
 import {
   closeTerminalScope,
@@ -48,14 +55,15 @@ export function toggleCurrentTerminal(): boolean {
 }
 
 export function useConversationTerminal(): () => TerminalTarget | null {
-  if (!terminalPort()) return () => null;
+  if (!terminalPort() && !remoteToolsPort()) return () => null;
   const platform = usePlatform();
   const { props, channel } = useConversationViewScope();
   const projects = platform.chatWindow ? undefined : useProjects();
   return createMemo((): TerminalTarget | null => {
     const server = props.server;
     const agent = props.agent;
-    if (!projects || channel || !server || server.kind !== "local" || !agent) return null;
+    if (!projects || channel || !server || !agent) return null;
+    if (server.kind === "local" ? !terminalPort() : !usesRemoteTerminals(server)) return null;
     return agentTerminalTarget(server.id, agent, projects.state.projects);
   });
 }
@@ -80,16 +88,20 @@ export function trackCurrentTerminal(target: () => TerminalTarget | null): void 
   });
 }
 
+function serverAnswers(server: ServerSummary | undefined, serverId: string): boolean {
+  return server?.id === serverId && (server.kind === "local" || server.state === "online");
+}
+
 export function closeTerminalsOfRemovedOwners(): void {
-  if (!terminalPort()) return;
-  const { activeServerId } = useServers();
+  if (!terminalPort() && !remoteToolsPort()) return;
+  const { activeServerId, activeServer } = useServers();
   const serverId = untrack(activeServerId);
   const agents = useAgents();
   const projects = useProjects();
   createEffect(
     () => ({
       server: serverId,
-      ready: projects.state.loaded && agents.agentListSettled(),
+      ready: projects.state.loaded && agents.agentListSettled() && serverAnswers(activeServer(), serverId),
       projectIds: projects.visibleProjects().map((project) => project.id),
       agentIds: agents.agentList().map((agent) => agent.id),
     }),

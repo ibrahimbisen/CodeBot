@@ -1,8 +1,9 @@
-import type { CodeBotDesktopApi, TerminalData, TerminalExit } from "@codebot/contracts/ipc";
+import { type CodeBotDesktopApi, LOCAL_SERVER_ID, type TerminalData, type TerminalExit } from "@codebot/contracts/ipc";
 import { FitAddon } from "@xterm/addon-fit";
 import { type ITheme, Terminal } from "@xterm/xterm";
 import { createStore } from "solid-js";
 import { matchesShortcut, shortcutEnvironment } from "../../keyboard-shortcut-preference";
+import { remoteTerminalPort } from "./remote-terminal-port";
 import { clipboardKey, connectClipboard } from "./terminal-clipboard";
 
 export const MAX_SPLIT_PANES = 4;
@@ -60,7 +61,7 @@ const earlyOutput = new Map<string, string[]>();
 const earlyExits = new Map<string, TerminalExit>();
 const killedSessions = new Set<string>();
 let numbers = 0;
-let connected: TerminalPort | null = null;
+const connected = new WeakSet<TerminalPort>();
 let texts: TerminalTexts = { exited: (code) => `[${code ?? "?"}]`, failed: (reason) => reason };
 
 export function projectScopeKey(serverId: string, projectId: string): string {
@@ -69,6 +70,15 @@ export function projectScopeKey(serverId: string, projectId: string): string {
 
 export function terminalPort(): TerminalPort | null {
   return typeof window !== "undefined" && window.codebot?.terminal ? window.codebot.terminal : null;
+}
+
+export function serverOfScope(scope: string): string {
+  return scope.split("\u0000", 1)[0] ?? LOCAL_SERVER_ID;
+}
+
+function scopePort(scope: string): TerminalPort | null {
+  const serverId = serverOfScope(scope);
+  return serverId === LOCAL_SERVER_ID ? terminalPort() : remoteTerminalPort(serverId);
 }
 
 export function terminalScope(scope: string): TerminalScopeState | undefined {
@@ -83,10 +93,10 @@ export function setTerminalTexts(next: TerminalTexts): void {
   texts = next;
 }
 
-function connect(): TerminalPort | null {
-  const port = terminalPort();
-  if (!port || connected === port) return port;
-  connected = port;
+function connect(scope: string): TerminalPort | null {
+  const port = scopePort(scope);
+  if (!port || connected.has(port)) return port;
+  connected.add(port);
   port.onData(receive);
   port.onExit(finish);
   void port.reset().catch(() => undefined);
@@ -100,7 +110,7 @@ function show(runtime: PaneRuntime, id: string, data: string): void {
     if (runtime.shown < SHOWN_STEP) return;
     const length = runtime.shown;
     runtime.shown = 0;
-    void terminalPort()
+    void scopePort(runtime.scope)
       ?.shown({ id, length })
       .catch(() => undefined);
   });
@@ -332,7 +342,7 @@ function createRuntime(scope: string, cwd: string | null, input: string | null):
 }
 
 async function start(key: string, runtime: PaneRuntime): Promise<void> {
-  const port = connect();
+  const port = connect(runtime.scope);
   if (!port) return;
   try {
     const session = await port.open({ cwd: runtime.cwd, cols: runtime.term.cols, rows: runtime.term.rows });
@@ -454,7 +464,7 @@ function disposePane(key: string): void {
   const runtime = runtimes.get(key);
   runtimes.delete(key);
   if (runtime) {
-    const port = terminalPort();
+    const port = scopePort(runtime.scope);
     if (runtime.sessionId) {
       paneOfSession.delete(runtime.sessionId);
       killedSessions.add(runtime.sessionId);
@@ -515,7 +525,7 @@ function resizeSession(runtime: PaneRuntime): void {
   runtime.fit.fit();
   const { cols, rows } = runtime.term;
   if (runtime.sessionId && (cols !== before.cols || rows !== before.rows))
-    void terminalPort()
+    void scopePort(runtime.scope)
       ?.resize({ id: runtime.sessionId, cols, rows })
       .catch(() => undefined);
 }
