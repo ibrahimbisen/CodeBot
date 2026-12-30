@@ -438,6 +438,24 @@ async fn apply_update(host: &Arc<AgentHost>, input: Map<String, Value>, queue_wh
     Box::pin(crate::providers::agent_update::apply_agent_update(host, input, None, None, queue_while_busy)).await
 }
 
+async fn move_back(host: &Arc<AgentHost>, before: &[Value]) {
+    let now = agents(host);
+    for agent in before {
+        let same = |other: &&Value| agent_id(other) == agent_id(agent);
+        let Some(current) = now.iter().find(same) else { continue };
+        if provider_for_agent(current) == provider_for_agent(agent) && agent_model(current) == agent_model(agent) {
+            continue;
+        }
+        let mut own = json!({ "provider": provider_for_agent(agent), "id": agent_model(agent) });
+        if let Some(effort) = agent.get("reasoningEffort").filter(|effort| !effort.is_null()) {
+            own["defaultReasoningEffort"] = effort.clone();
+        }
+        if let Err(error) = apply_update(host, move_input(agent, &own), true).await {
+            host.emit_error("agent_model_fallback_failed", &failure(&error), Some(&agent_id(agent)), None, None);
+        }
+    }
+}
+
 fn harness_fallback(host: &AgentHost, harness: &str, remaining: &[Value]) -> Option<Value> {
     let preference = preference(host);
     new_agent_starting_model(harness, remaining, &preference)
@@ -584,6 +602,7 @@ where
 {
     let endpoints = host.endpoints();
     let harness = endpoint_harness(host, provider_id).unwrap_or_else(|| DEFAULT_HARNESS.to_owned());
+    let before = agents(host);
     let (previous, revision) = endpoints.release(host, provider_id, &harness);
     models_changed(host);
     stop_profile_clients(host);
@@ -600,6 +619,7 @@ where
         Err(error) => {
             endpoints.restore(provider_id, &previous);
             models_changed(host);
+            move_back(host, &before).await;
             Err(error)
         }
     }
@@ -627,15 +647,22 @@ where
         .filter(|agent| provider_for_agent(agent) == "acp" && custom_agent_id_of_model(agent_model(agent)) == Some(custom_agent_id))
         .collect();
     let fallback = if affected.is_empty() { None } else { built_in_fallback(host) };
-    if let Some(fallback) = fallback {
-        if affected.iter().any(|agent| has_work_in_flight(host, agent)) {
-            return Err(AgentError::text("error.provider.customAgentRemoveBusy").into());
-        }
-        for agent in &affected {
-            apply_update(host, move_input(agent, &fallback), false).await?;
-        }
+    if fallback.is_some() && affected.iter().any(|agent| has_work_in_flight(host, agent)) {
+        return Err(AgentError::text("error.provider.customAgentRemoveBusy").into());
     }
-    persist.await
+    let result: Result<T, E> = async {
+        if let Some(fallback) = &fallback {
+            for agent in &affected {
+                apply_update(host, move_input(agent, fallback), false).await?;
+            }
+        }
+        persist.await
+    }
+    .await;
+    if result.is_err() {
+        move_back(host, &affected).await;
+    }
+    result
 }
 
 /// `moveAgentsToHarness(harness)`: the agents of an endpoint that changed its harness move to the same model there.

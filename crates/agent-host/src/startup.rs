@@ -191,9 +191,7 @@ pub async fn stop(host: &Arc<AgentHost>) {
     host.turns().dispose(host).await;
     host.usage_limits().dispose();
     crate::mailbox::queue_controls::dispose(host);
-    for client in &clients {
-        client.client.stop().await;
-    }
+    futures_util::future::join_all(clients.iter().map(|client| client.client.stop())).await;
     crate::service_parts::mcp::close_gateway(host);
     host.images().dispose().await;
     host.providers().mark_stopped();
