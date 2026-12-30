@@ -563,6 +563,7 @@ function SubagentDetails(props: {
 }
 
 const TRANSCRIPT_REFRESH_MS = 2_000;
+const TRANSCRIPT_READ_LIMIT_MS = 30_000;
 
 function SubagentTranscriptView(props: {
   subagent: ConversationSubagent;
@@ -576,18 +577,32 @@ function SubagentTranscriptView(props: {
   const [failure, setFailure] = createSignal("");
   const running = () => props.subagent.status === "running";
   let request = 0;
+  let firstWanted = 1;
+  let readingSince: number | undefined;
+  const forgetReads = () => {
+    firstWanted = request + 1;
+    readingSince = undefined;
+  };
   const load = () => {
+    if (readingSince !== undefined && Date.now() - readingSince < TRANSCRIPT_READ_LIMIT_MS) return;
+    const read = props.read?.(props.subagent);
+    if (!read) return;
     const current = ++request;
-    props
-      .read?.(props.subagent)
-      .then((value) => {
-        if (current !== request) return;
-        setTranscript(value);
-        setFailure("");
-      })
-      .catch((error: unknown) => {
-        if (current === request) setFailure(error instanceof Error ? error.message : String(error));
-      });
+    readingSince = Date.now();
+    const settle = (show: () => void) => {
+      if (current < firstWanted) return;
+      firstWanted = current + 1;
+      if (current === request) readingSince = undefined;
+      show();
+    };
+    read.then(
+      (value) =>
+        settle(() => {
+          setTranscript(value);
+          setFailure("");
+        }),
+      (error: unknown) => settle(() => setFailure(error instanceof Error ? error.message : String(error))),
+    );
   };
   createEffect(
     () => [props.subagent.id, running()] as const,
@@ -595,14 +610,12 @@ function SubagentTranscriptView(props: {
       load();
       const timer = live ? window.setInterval(load, TRANSCRIPT_REFRESH_MS) : undefined;
       return () => {
-        request += 1;
+        forgetReads();
         if (timer !== undefined) window.clearInterval(timer);
       };
     },
   );
-  onCleanup(() => {
-    request += 1;
-  });
+  onCleanup(forgetReads);
   const title = () => props.subagent.title || props.subagent.agentType || props.subagent.id;
   return (
     <section class="background-activity-transcript" aria-label={t("agent.background.transcript")}>
