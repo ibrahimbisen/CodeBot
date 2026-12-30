@@ -240,6 +240,7 @@ export const navItems: ReadonlyArray<SettingsNavItem> = [
         macOS: true,
       },
       { titleKey: "settings.allAccountsUsage.title", descriptionKey: "settings.allAccountsUsage.description" },
+      { titleKey: "settings.computerUsage.title", descriptionKey: "settings.computerUsage.description" },
     ],
   },
   {

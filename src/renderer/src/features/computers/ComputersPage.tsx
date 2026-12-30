@@ -3,8 +3,10 @@ import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, createStore, onSettled, untrack } from "solid-js";
 import { actionToast } from "../../action-toast";
+import { useComputerUsage } from "../../computer-usage-preference";
 import { usePlatform } from "../../platform";
 import { useAdvancedFeatures } from "../advanced/advanced-features-context";
+import { useAgents } from "../agents/agents-context";
 import { useRemoteDesktop } from "../remote-desktop/remote-desktop-context";
 import { remoteStreamSettings } from "../remote-desktop/remote-stream-preference";
 import { isGuestChatServer } from "../servers/server-capabilities";
@@ -15,6 +17,7 @@ import { createPageHeaderFrame } from "../window/page-header-frame";
 import { useWindowPage } from "../window/window-page-context";
 import { ComputersPageView } from "./ComputersPageView";
 import { COMPUTER_UPDATE_FAILURES, computerUpdate, newestVersion, startComputerUpdate } from "./computer-update";
+import { type ComputerUsageReading, computersToMeasure, computerUsageState } from "./computer-usage-model";
 import {
   COMPUTER_STATS_REFRESH_MS,
   type ComputerPlatform,
@@ -54,6 +57,7 @@ export function ComputersPage(): JSX.Element {
   const platform = usePlatform();
   const windowPage = useWindowPage();
   const advanced = useAdvancedFeatures();
+  const { agentList } = useAgents();
   const { servers, activeServer, refreshServers, setServerUsageHandoff } = useServers();
   const {
     openRemoteDesktopWorkspace,
@@ -65,12 +69,16 @@ export function ComputersPage(): JSX.Element {
   const updates = useUpdates();
   const headerFrame = createPageHeaderFrame();
   const [readings, setReadings] = createStore<Record<string, ComputerReading>>({});
+  const [usages, setUsages] = createStore<Record<string, ComputerUsageReading>>({});
+  const usageShown = useComputerUsage();
+  const pendingUsages = new Set<string>();
   const [remoteDesktopAllowed, setRemoteDesktopAllowed] = createStore<Record<string, boolean>>({});
   const [turningOn, setTurningOn] = createSignal(false);
   const [checking, setChecking] = createSignal(false);
   const pending = new Map<string, Promise<void>>();
   // Failed readings in a row, per computer. Old bars stay for a few failures only, then the row says the read failed.
   const failures = new Map<string, number>();
+  const usageFailures = new Map<string, number>();
   const FAILURES_BEFORE_UNAVAILABLE = 3;
   let lastRefreshAt = 0;
 
@@ -81,6 +89,27 @@ export function ComputersPage(): JSX.Element {
       .filter(computerStatsReadable)
       .map((server) => server.id),
   );
+
+  const usageIds = createMemo(() => computersToMeasure(servers(), usageShown()));
+
+  function readUsage(serverId: string): void {
+    if (pendingUsages.has(serverId)) return;
+    pendingUsages.add(serverId);
+    void withTimeout(computersPort().storage.getComputerUsage(serverId))
+      .then(
+        (usage) => usage ?? "none",
+        () => null,
+      )
+      .then((next) => {
+        pendingUsages.delete(serverId);
+        const failed = next === null ? (usageFailures.get(serverId) ?? 0) + 1 : 0;
+        usageFailures.set(serverId, failed);
+        if (next === null && failed < FAILURES_BEFORE_UNAVAILABLE) return;
+        setUsages((state) => {
+          state[serverId] = next ?? "none";
+        });
+      });
+  }
 
   function read(serverId: string): Promise<void> {
     const running = pending.get(serverId);
@@ -116,6 +145,7 @@ export function ComputersPage(): JSX.Element {
     if (document.hidden) return;
     lastRefreshAt = Date.now();
     for (const serverId of untrack(readableIds)) void read(serverId);
+    for (const serverId of untrack(usageIds)) readUsage(serverId);
   }
 
   async function askAgain(unreachable: boolean): Promise<void> {
@@ -149,6 +179,11 @@ export function ComputersPage(): JSX.Element {
 
   createEffect(readableIds, (ids) => {
     for (const serverId of ids) if (untrack(() => readings[serverId]) === undefined) void read(serverId);
+  });
+
+  createEffect(usageIds, (ids) => {
+    if (document.hidden) return;
+    for (const serverId of ids) readUsage(serverId);
   });
 
   onSettled(() => {
@@ -191,6 +226,7 @@ export function ComputersPage(): JSX.Element {
             thisComputer,
             platform: thisComputer ? localPlatform() : (server.platform ?? null),
             stats: computerStats(server, readings[server.id]),
+            usage: computerUsageState(server, usageShown(), usages[server.id]),
             block: remoteDesktopBlock(server, remoteDesktopOn()),
             settings: computerSettings(server, remoteDesktopAllowed[server.id], remoteDesktopOn()),
             update: computerUpdate(server, newest(), ownVersion()),
@@ -263,6 +299,9 @@ export function ComputersPage(): JSX.Element {
       onCheckAgain={() => void checkAgain()}
       opening={remoteDesktopConnectingServerId()}
       frame={headerFrame()}
+      agentPicture={(serverId, agentId) =>
+        serverId === activeServer()?.id ? (agentList().find((agent) => agent.id === agentId)?.avatarUrl ?? null) : null
+      }
       onBack={windowPage.closeComputers}
       onOpen={(serverId, trigger) => void openRemoteDesktopWorkspace(serverId, trigger)}
       onOpenWindow={openRemoteDesktopWindow ? (serverId) => void openRemoteDesktopWindow(serverId) : undefined}

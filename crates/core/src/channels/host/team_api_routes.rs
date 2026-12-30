@@ -139,6 +139,7 @@ pub fn install(
     routes.set_live_pages(Arc::new(LivePageRoutes(crate::channels::cloud_sync::app(context))));
     routes.set_velm(Arc::new(VelmRoutes(Arc::clone(&context.core.velm))));
     routes.set_voice_server(Arc::new(VoiceServerRoutes(crate::channels::voice::started(context))));
+    routes.set_machine_usage(crate::computer_usage::shared(context));
     routes.set_library_folders(crate::channels::storage::team_library_folders(context));
     routes.set_folders(Arc::new(Folders {
         agents: crate::channels::agent_folders::agent_folders(context),

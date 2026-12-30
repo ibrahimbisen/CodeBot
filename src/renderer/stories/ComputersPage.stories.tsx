@@ -12,6 +12,7 @@ import {
   orderComputers,
   remoteDesktopBlock,
 } from "../src/features/computers/computers-model";
+import { computerUsageFixture, memberUsageFixture } from "./computer-usage-fixtures";
 
 const GB = 1024 ** 3;
 
@@ -145,6 +146,15 @@ function rows(featureOn: boolean): ComputerRow[] {
   );
 }
 
+function withUsage(agents: number): ComputerRow[] {
+  return rows(true).map((row) => {
+    if (row.server.state !== "online" || row.server.id === "mini-3") return row;
+    if (row.server.role === "member") return { ...row, usage: { kind: "reading", usage: memberUsageFixture() } };
+    if (row.server.id === "desk-2") return { ...row, usage: { kind: "loading" } };
+    return { ...row, usage: { kind: "reading", usage: computerUsageFixture(agents) } };
+  });
+}
+
 function Preview(props: Partial<ComputersPageViewProps>) {
   const on = props.remoteDesktopOn ?? true;
   return (
@@ -188,4 +198,7 @@ export const Checking: Story = { args: { checking: true } };
 export const Opening: Story = { args: { opening: "mini-1" } };
 export const FeatureOff: Story = { args: { remoteDesktopOn: false } };
 export const FeatureOffMember: Story = { args: { remoteDesktopOn: false, canTurnOn: false } };
+export const UsageByOneAgent: Story = { args: { computers: withUsage(1) } };
+export const UsageByFiveAgents: Story = { args: { computers: withUsage(5) } };
+export const UsageByThirtyAgents: Story = { args: { computers: withUsage(30) } };
 export const OnlyThisComputer: Story = { args: { computers: rows(true).slice(0, 1) } };

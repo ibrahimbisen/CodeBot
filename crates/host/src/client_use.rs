@@ -140,6 +140,7 @@ const PASSIVE_ROUTES: &[&str] = &[
     "/v1/host/browser-switch",
     "/v1/host/browser-tab-limit",
     "/v1/host/machine/load",
+    "/v1/host/machine/usage",
     "/v1/host/personality",
     "/v1/host/release/status",
     "/v1/host/update/status",

@@ -355,6 +355,9 @@ export const messages = defineMessages("settings", {
   "settings.allAccountsUsage.title": "Show all accounts on all servers",
   "settings.allAccountsUsage.description":
     "The Usage page lists each account on each of your servers, with how much of its limits is used.",
+  "settings.computerUsage.title": "Show what uses each computer",
+  "settings.computerUsage.description":
+    "My computers divides the CPU and memory of each computer by agent. CodeBot measures this only while the page is open.",
   "settings.appBehavior.startTitle": "Start and quit",
   "settings.appBehavior.backgroundTitle": "Background",
   "settings.sections.group.account": "Account",
