@@ -1194,7 +1194,8 @@ impl Host {
                     None => p["clear"] == json!(true),
                 };
                 let target = Target::from_params(&p, "target")?;
-                Ok(outcome(self.tab(&p).await?.type_with(target.as_ref(), need(&p, "text")?, replace, p["submit"] == json!(true)).await?))
+                let text = p["text"].as_str().ok_or("missing parameter: text")?;
+                Ok(outcome(self.tab(&p).await?.type_with(target.as_ref(), text, replace, p["submit"] == json!(true)).await?))
             } }).await,
             "press" => arm(move || async move { Ok(outcome(self.tab(&p).await?.press_target(need(&p, "key")?, Target::from_params(&p, "target")?.as_ref()).await?)) }).await,
             "scroll" => arm(move || async move { {

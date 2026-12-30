@@ -329,7 +329,11 @@ pub async fn type_element(s: &Sess, node: i64, chain: Vec<Link>, text: &str, rep
         guard.check_focus(FOCUS_MOVED).await?;
         assert_before(deadline)?;
     }
-    if !pasted {
+    if text.is_empty() {
+        if replace {
+            input::shortcut(s, "Delete").await?;
+        }
+    } else if !pasted {
         dispatch_text(s, text, Some(&guard)).await?;
     }
     if submit {

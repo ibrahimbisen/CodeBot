@@ -699,6 +699,15 @@ async fn the_values_of_secret_fields_stay_hidden_and_other_fields_are_readable()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_empty_text_clears_a_field() {
+    let Some(agent) = Agent::start("agent-clear").await else { return };
+    let (tab, _) = agent.open("/form").await;
+    agent.ok("type", json!({ "tabId": tab, "target": css("#city"), "text": "", "mode": "replace" })).await;
+    assert_eq!(agent.value(&tab, "city.value").await, "");
+    agent.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_saved_password_is_not_filled_after_a_later_script() {
     let Some(agent) = Agent::start("agent-later-script").await else { return };
     let (tab, _) = agent.open("/login").await;
