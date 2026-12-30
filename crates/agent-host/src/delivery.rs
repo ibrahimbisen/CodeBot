@@ -107,7 +107,7 @@ pub struct Delivery {
 #[derive(Default)]
 struct State {
     /// `#pendingUserSends`: the callers that wait for a send with the same idempotency key.
-    pending_user_sends: HashMap<String, Vec<oneshot::Sender<AgentResult<Value>>>>,
+    pending_user_sends: SendWaiters,
     /// `#stoppedTurns`: the main-chat turn that a stop ended, by agent.
     stopped_turns: HashMap<String, String>,
     /// `#failedStops`: the turn whose stop failed, by `stopKey(agentId, taskId)`.
@@ -624,6 +624,18 @@ fn now_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |since| since.as_millis() as f64)
 }
 
+type SendWaiters = HashMap<String, Vec<oneshot::Sender<AgentResult<Value>>>>;
+
+fn join_or_start(sends: &mut SendWaiters, key: &str) -> Option<oneshot::Receiver<AgentResult<Value>>> {
+    let Some(waiters) = sends.get_mut(key) else {
+        sends.insert(key.to_string(), Vec::new());
+        return None;
+    };
+    let (sender, receiver) = oneshot::channel();
+    waiters.push(sender);
+    Some(receiver)
+}
+
 /// `#sendMessageOnce(input, sender, timezone)`: a client message id sends once; a second send with the same id (while
 /// the first runs, or within a day) gets the first receipt.
 async fn send_message_once(
@@ -636,23 +648,19 @@ async fn send_message_once(
         return send_user_message(host, &input, sender.as_ref(), timezone.as_deref(), None).await;
     };
     let key = user_send_key(sender.as_ref(), &input.agent_id, &client_message_id);
-    let stored = host.mailbox().with(|mailbox| {
-        mailbox.forget_idempotency_keys("user-send:", now_ms() - USER_SEND_RETRY_WINDOW_MS);
-        mailbox.receipt_for_key(&key)
-    })?;
-    if let Some(stored) = stored {
-        return Ok(stored);
-    }
-    let waiting = host.delivery().state().pending_user_sends.get_mut(&key).map(|waiters| {
-        let (sender, receiver) = oneshot::channel();
-        waiters.push(sender);
-        receiver
-    });
+    let waiting = join_or_start(&mut host.delivery().state().pending_user_sends, &key);
     if let Some(receiver) = waiting {
         return receiver.await.unwrap_or_else(|_| Err(AgentError::text("error.app.notReady")));
     }
-    host.delivery().state().pending_user_sends.insert(key.clone(), Vec::new());
-    let result = send_user_message(host, &input, sender.as_ref(), timezone.as_deref(), Some(&key)).await;
+    let stored = host.mailbox().with(|mailbox| {
+        mailbox.forget_idempotency_keys("user-send:", now_ms() - USER_SEND_RETRY_WINDOW_MS);
+        mailbox.receipt_for_key(&key)
+    });
+    let result = match stored {
+        Ok(Some(stored)) => Ok(stored),
+        Ok(None) => send_user_message(host, &input, sender.as_ref(), timezone.as_deref(), Some(&key)).await,
+        Err(error) => Err(error),
+    };
     let waiters = host.delivery().state().pending_user_sends.remove(&key).unwrap_or_default();
     for waiter in waiters {
         let _ = waiter.send(result.clone());

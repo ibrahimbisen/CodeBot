@@ -394,6 +394,32 @@ async fn a_message_runs_a_turn_on_the_fake_codex_and_the_answer_is_in_the_conver
     assert_eq!(turns, 1);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_same_message_sent_many_times_at_once_is_one_message() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let sends = (0..12).map(|_| {
+        let host = host.clone();
+        tokio::spawn(async move {
+            let input = codebot_agent_host::delivery::SendMessageInput {
+                agent_id: "agent-1".into(),
+                text: "book the hotel".into(),
+                client_message_id: Some("client-1".into()),
+                ..Default::default()
+            };
+            codebot_agent_host::delivery::send_message(&host, input, None, None, false).await.expect("the receipt")
+        })
+    });
+    let mut message_ids = std::collections::BTreeSet::new();
+    for send in sends.collect::<Vec<_>>() {
+        message_ids.insert(send.await.expect("the send")["messageId"].as_str().expect("the message id").to_string());
+    }
+    assert_eq!(message_ids.len(), 1, "a repeated send made a second message");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let turns = lock(&factory.requests).iter().filter(|method| *method == "turn/start").count();
+    assert!(turns <= 1, "a repeated send started a second turn");
+}
+
 fn message_ids(chat: &Value) -> Vec<String> {
     chat["messages"].as_array().into_iter().flatten().map(|message| message["id"].as_str().unwrap_or_default().to_string()).collect()
 }

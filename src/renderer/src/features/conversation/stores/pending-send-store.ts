@@ -1,3 +1,4 @@
+import { hostChatCommand } from "@codebot/contracts/ipc";
 import type { AgentMessage } from "@codebot/ui/data";
 import { currentText } from "@codebot/ui/text";
 import { createStore } from "solid-js";
@@ -24,6 +25,8 @@ export interface PendingSend {
   channel: boolean;
   late: boolean;
   starting: boolean;
+  interrupted: boolean;
+  resent: boolean;
   previewUrls: Readonly<Record<string, string>>;
 }
 
@@ -39,6 +42,8 @@ const START_GRACE_MS = 3000;
 
 const QUEUED_REVEAL_MS = 400;
 
+const RESEND_WAIT_MS = 60_000;
+
 export function pendingSendRetrySafe(send: PendingSend, now = Date.now()): boolean {
   return send.retrySafe && now - Date.parse(send.createdAt) < RETRY_WINDOW_MS;
 }
@@ -47,6 +52,8 @@ export function createPendingSendStore() {
   const queues = new Map<string, PendingSend[]>();
   const [sends, setSends] = createStore<Record<string, PendingSend[]>>({});
   const deliverers = new Map<string, DeliverPendingSend>();
+  const connections = new Map<string, number>();
+  const routes = new Map<string, { serverId: string; connection: number | undefined }>();
 
   function publish(key: string): void {
     const queue = (queues.get(key) ?? []).map((send) => ({ ...send }));
@@ -63,7 +70,9 @@ export function createPendingSendStore() {
     if (queue.some((send) => send.state === "sending")) return;
     const next = queue.find((send) => send.state !== "sent");
     const deliver = next ? deliverers.get(next.clientMessageId) : undefined;
-    if (next?.state !== "waiting" || !deliver) return;
+    if (next?.state !== "waiting" || next.interrupted || !deliver) return;
+    const route = routes.get(next.clientMessageId);
+    if (route) route.connection = connections.get(route.serverId);
     next.state = "sending";
     next.error = null;
     next.errorReference = null;
@@ -79,6 +88,7 @@ export function createPendingSendStore() {
         if (find(key, next.clientMessageId) !== next) return;
         if ("messageId" in result) {
           deliverers.delete(next.clientMessageId);
+          routes.delete(next.clientMessageId);
           next.state = "sent";
           next.messageId = result.messageId;
           next.starting = !next.queued;
@@ -89,13 +99,57 @@ export function createPendingSendStore() {
               publish(key);
             }, START_GRACE_MS);
         } else {
-          next.state = "failed";
           next.error = result.error;
           next.errorReference = result.reference ?? null;
+          if ("interrupted" in result && result.interrupted && resendsAlone(next)) waitForConnection(key, next);
+          else next.state = "failed";
         }
         publish(key);
         pump(key);
       });
+  }
+
+  function resendsAlone(send: PendingSend): boolean {
+    const route = routes.get(send.clientMessageId);
+    return (
+      route !== undefined &&
+      connections.has(route.serverId) &&
+      !send.channel &&
+      !send.resent &&
+      pendingSendRetrySafe(send) &&
+      hostChatCommand(send.text) === null
+    );
+  }
+
+  function waitForConnection(key: string, send: PendingSend): void {
+    send.state = "waiting";
+    send.interrupted = true;
+    send.resent = true;
+    const route = routes.get(send.clientMessageId);
+    if (route && connections.get(route.serverId) !== route.connection) {
+      send.interrupted = false;
+      return;
+    }
+    window.setTimeout(() => {
+      if (find(key, send.clientMessageId) !== send || !send.interrupted) return;
+      send.interrupted = false;
+      send.state = "failed";
+      publish(key);
+    }, RESEND_WAIT_MS);
+  }
+
+  function connected(serverId: string, connection: number): void {
+    if (connections.get(serverId) === connection) return;
+    connections.set(serverId, connection);
+    for (const [key, queue] of queues) {
+      const waiting = queue.filter(
+        (send) => send.interrupted && routes.get(send.clientMessageId)?.serverId === serverId,
+      );
+      if (waiting.length === 0) continue;
+      for (const send of waiting) send.interrupted = false;
+      publish(key);
+      pump(key);
+    }
   }
 
   function add(
@@ -112,6 +166,8 @@ export function createPendingSendStore() {
       ...input,
       starting: false,
       late: false,
+      interrupted: false,
+      resent: false,
       previewUrls: {},
       clientMessageId: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
@@ -121,6 +177,7 @@ export function createPendingSendStore() {
       errorReference: null,
     };
     deliverers.set(send.clientMessageId, deliver);
+    routes.set(send.clientMessageId, { serverId: target.serverId, connection: undefined });
     queues.set(key, [...(queues.get(key) ?? []), send]);
     if (send.queued)
       window.setTimeout(() => {
@@ -153,6 +210,7 @@ export function createPendingSendStore() {
     const send = find(key, clientMessageId);
     if (send?.state !== "failed") return undefined;
     deliverers.delete(clientMessageId);
+    routes.delete(clientMessageId);
     revokePreviews(send);
     queues.set(
       key,
@@ -210,6 +268,7 @@ export function createPendingSendStore() {
     unsentChannelTexts: () => unsentTexts(true),
     unsettled: () => Object.values(sends).some((queue) => queue.some((send) => send.state !== "sent")),
     add,
+    connected,
     retry,
     remove,
     settle,

@@ -287,7 +287,9 @@ export interface ConversationProps {
   onStop: () => void;
 }
 
-export type SendMessageResult = { messageId: string } | { error: string; reference?: string | null };
+export type SendMessageResult =
+  | { messageId: string }
+  | { error: string; reference?: string | null; interrupted?: boolean };
 
 export interface ComposerDraft {
   text: string;

@@ -27,6 +27,7 @@ import {
 } from "./features/conversation/conversation-controller";
 import { ConversationControllerProvider } from "./features/conversation/conversation-controller-context";
 import { DirectMessagesProvider } from "./features/conversation/direct-messages-context";
+import { PendingSendBridge } from "./features/conversation/PendingSendBridge";
 import { CustomAgentsProvider } from "./features/custom-agents/custom-agents-context";
 import { CustomProvidersProvider } from "./features/custom-providers/custom-providers-context";
 import { ProviderDetectionProvider } from "./features/custom-providers/provider-detection-context";
@@ -191,6 +192,7 @@ function ScopedProviders(props: ParentProps<ScopedConversationProps>): JSX.Eleme
                                   <AgentActionsProvider>
                                     <ServerScopeProvider>
                                       <AgentEventBridge />
+                                      <PendingSendBridge />
                                       <Show when={!platform.chatWindow}>
                                         <DynamicIslandBridge />
                                         <HiddenReloadBridge />

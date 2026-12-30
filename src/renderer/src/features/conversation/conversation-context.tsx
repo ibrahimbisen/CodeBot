@@ -8,6 +8,7 @@ import {
   openExchangesOutside,
 } from "@codebot/contracts/ipc";
 import { THREAD_MESSAGE_SEARCH_PAGE_LIMIT } from "@codebot/contracts/team-protocol/thread-message-search-v1";
+import { sourceText } from "@codebot/i18n/source";
 import { cleanAgentMessageText } from "@codebot/team-client/agent-message-text";
 import type { AgentMessage, ComposerThreadMessageMatch } from "@codebot/ui/data";
 import { currentText } from "@codebot/ui/text";
@@ -1095,7 +1096,9 @@ const Conversation = createSimpleContext({
           failure_code: "send_failed",
         });
         const { t, errorMessage } = currentText();
-        return { error: errorMessage(error, t("chat.errorStatus.send")) };
+        const interrupted =
+          error instanceof Error && error.message.endsWith(sourceText("error.remote.hostDisconnected"));
+        return { error: errorMessage(error, t("chat.errorStatus.send")), interrupted };
       }
     }
 
