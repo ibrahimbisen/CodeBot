@@ -14,6 +14,7 @@ use codebot_messaging::host::MessagingHost;
 use codebot_messaging::relay::ingress::RelayIngress;
 use codebot_messaging::service::engine::{MessagingService, ServiceOptions};
 use codebot_messaging::service::ports::{Activity, Approval, LoopStore, PortResult};
+use codebot_messaging::service::inbox::INBOX_FOLDER;
 use codebot_messaging::service::status_posts::StatusPosts;
 use codebot_messaging::store::{AllowedRole, ConnectionChanges, ConnectionRecord, Link, MessagingStore, Ping, PingInput};
 use codebot_messaging::types::{ConnectionState, IngressAnswer, IngressState, Platform};
@@ -154,6 +155,7 @@ impl MessagingApp {
                 drivers: Arc::clone(host.drivers()),
                 vault: Some(host.vault()),
                 downloads_root: user_data.join(DOWNLOADS_FOLDER),
+                inbox: Some(user_data.join(INBOX_FOLDER)),
                 status_path: Some(user_data.join(LOOP_STATUS_FILE)),
                 import_path: Some(user_data.join(SERVICE_STATUS_FILE)),
                 on_live: Box::new(|_| {}),

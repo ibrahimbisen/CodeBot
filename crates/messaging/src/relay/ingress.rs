@@ -46,6 +46,9 @@ pub const TELEGRAM_READY_TIMEOUT: Duration = Duration::from_secs(10);
 pub const TELEGRAM_CALL_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long a closing socket waits for the server's close frame before it lets go.
 const CLOSE_WAIT: Duration = Duration::from_secs(5);
+pub const DELIVERY_RETRY_START: Duration = Duration::from_secs(5);
+pub const DELIVERY_RETRY_LIMIT: Duration = Duration::from_secs(60);
+pub const DELIVERY_RETRY_TIME: Duration = Duration::from_secs(10 * 60);
 
 /// The delays of the ingress. The default is the TypeScript's; tests use short ones.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +62,9 @@ pub struct RelayTimings {
     pub discord_call_timeout: Duration,
     pub telegram_ready_timeout: Duration,
     pub telegram_call_timeout: Duration,
+    pub delivery_retry_start: Duration,
+    pub delivery_retry_limit: Duration,
+    pub delivery_retry_time: Duration,
 }
 
 impl Default for RelayTimings {
@@ -73,6 +79,9 @@ impl Default for RelayTimings {
             discord_call_timeout: DISCORD_CALL_TIMEOUT,
             telegram_ready_timeout: TELEGRAM_READY_TIMEOUT,
             telegram_call_timeout: TELEGRAM_CALL_TIMEOUT,
+            delivery_retry_start: DELIVERY_RETRY_START,
+            delivery_retry_limit: DELIVERY_RETRY_LIMIT,
+            delivery_retry_time: DELIVERY_RETRY_TIME,
         }
     }
 }
@@ -225,6 +234,7 @@ pub(super) struct Shared {
     pub(super) telegram_calls: HashMap<String, oneshot::Sender<TelegramAnswer>>,
     queue_key: Option<String>,
     queued_routes: HashMap<String, (u64, watch::Receiver<bool>)>,
+    queued_ids: HashSet<String>,
     direct_next: bool,
     webhook_holders: usize,
     webhook_handler: Option<WebhookHandler>,
@@ -1001,6 +1011,9 @@ impl Inner {
             Ok(Some(message)) => message,
         };
         if let ServerMessage::QueuedDelivery { id, sealed } = message {
+            if !self.lock().queued_ids.insert(id.clone()) {
+                return;
+            }
             let _ = self.queued_jobs.send(QueuedJob {
                 socket: Arc::clone(socket),
                 host_id: host_id.to_string(),
@@ -1012,9 +1025,49 @@ impl Inner {
         if !self.lock().is_current(socket) {
             return;
         }
-        if let Some(work) = self.dispatch(socket, message, false) {
-            self.spawn(work);
+        let again = matches!(
+            message,
+            ServerMessage::DiscordDelivery { .. } | ServerMessage::TelegramDelivery { .. }
+        )
+        .then(|| message.clone());
+        let Some(work) = self.dispatch(socket, message, false) else {
+            return;
+        };
+        let me = Arc::clone(self);
+        let socket = Arc::clone(socket);
+        self.spawn(async move {
+            let status = work.await;
+            if let Some(message) = again {
+                me.deliver_again(&socket, message, false, status).await;
+            }
+        });
+    }
+
+    async fn deliver_again(
+        self: &Arc<Self>,
+        socket: &Arc<Socket>,
+        message: ServerMessage,
+        queued: bool,
+        mut status: u16,
+    ) -> bool {
+        let until = tokio::time::Instant::now() + self.timings.delivery_retry_time;
+        let mut wait = self.timings.delivery_retry_start;
+        while status >= 500 {
+            if tokio::time::Instant::now() + wait > until {
+                tracing::warn!("A chat delivery was not taken in time.");
+                return false;
+            }
+            tokio::time::sleep(wait).await;
+            if self.lock().disposing {
+                return false;
+            }
+            wait = (wait * 2).min(self.timings.delivery_retry_limit);
+            status = match self.dispatch(socket, message.clone(), queued) {
+                Some(work) => work.await,
+                None => return true,
+            };
         }
+        true
     }
 
     /// The part of `#receive` under `#queuedOrder`: opens a kept delivery with the queue key and puts it behind the
@@ -1061,10 +1114,16 @@ impl Inner {
                 if let Some(mut previous) = previous {
                     let _ = previous.wait_for(|finished| *finished).await;
                 }
-                if let Some(work) = self.dispatch(&job.socket, message, true) {
-                    work.await;
+                let taken = match self.dispatch(&job.socket, message.clone(), true) {
+                    Some(work) => {
+                        let status = work.await;
+                        self.deliver_again(&job.socket, message, true, status).await
+                    }
+                    None => true,
+                };
+                if taken {
+                    self.ack(&job.id);
                 }
-                self.ack(&job.id);
                 drop(turn);
             }
             None => {
@@ -1072,6 +1131,7 @@ impl Inner {
                 self.ack(&job.id);
             }
         }
+        self.lock().queued_ids.remove(&job.id);
     }
 
     fn ack(&self, id: &str) {
@@ -1099,7 +1159,7 @@ impl Inner {
         socket: &Arc<Socket>,
         message: ServerMessage,
         queued: bool,
-    ) -> Option<BoxFuture<'static, ()>> {
+    ) -> Option<BoxFuture<'static, u16>> {
         match message {
             ServerMessage::Ready { capabilities } => {
                 self.ready(socket, capabilities);
@@ -1123,7 +1183,13 @@ impl Inner {
                 };
                 self.tell(&[IngressChange::GithubReady]);
                 match (lost_at, handler) {
-                    (Some(from), Some(handler)) => Some(handler.offline(from, now_ms())),
+                    (Some(from), Some(handler)) => {
+                        let work = handler.offline(from, now_ms());
+                        Some(Box::pin(async move {
+                            work.await;
+                            200
+                        }))
+                    }
                     _ => None,
                 }
             }
@@ -1156,6 +1222,7 @@ impl Inner {
                     if socket.is_open() {
                         socket.send(protocol::route_result("webhook", &request_id, status));
                     }
+                    status
                 }))
             }
             ServerMessage::GithubDelivery {
@@ -1181,6 +1248,7 @@ impl Inner {
                     if socket.is_open() {
                         socket.send(protocol::route_result("github", &request_id, status));
                     }
+                    status
                 }))
             }
             ServerMessage::Error { code } => {
@@ -1203,11 +1271,11 @@ impl Inner {
                 None
             }
             ServerMessage::DiscordDelivery { guild_id, delivery } => {
-                let handler = self.handler()?;
+                let Some(handler) = self.handler() else {
+                    return Some(Box::pin(std::future::ready(503)));
+                };
                 let work = handler(guild_id, IngressDelivery::Discord(*delivery), queued);
-                Some(Box::pin(async move {
-                    work.await;
-                }))
+                Some(Box::pin(async move { work.await.status }))
             }
             ServerMessage::TelegramCallResult { request_id, answer } => {
                 let call = self.lock().telegram_calls.remove(&request_id);
@@ -1225,16 +1293,16 @@ impl Inner {
                 if linked && let Some(chats) = self.lock().linked.telegram.as_mut() {
                     chats.insert(chat_id.clone());
                 }
-                let handler = self.handler()?;
+                let Some(handler) = self.handler() else {
+                    return Some(Box::pin(std::future::ready(503)));
+                };
                 let delivery = IngressDelivery::Telegram {
                     bot_id,
                     body,
                     linked,
                 };
                 let work = handler(chat_id, delivery, queued);
-                Some(Box::pin(async move {
-                    work.await;
-                }))
+                Some(Box::pin(async move { work.await.status }))
             }
             ServerMessage::SlackDelivery {
                 request_id,
@@ -1258,7 +1326,7 @@ impl Inner {
                         None => IngressAnswer::status(503),
                     };
                     if queued || !socket.is_open() {
-                        return;
+                        return answer.status;
                     }
                     socket.send(protocol::slack_result(
                         &request_id,
@@ -1266,6 +1334,7 @@ impl Inner {
                         answer.content_type.as_deref(),
                         answer.body.as_deref(),
                     ));
+                    answer.status
                 }))
             }
             ServerMessage::QueuedDelivery { .. } | ServerMessage::Other => None,
@@ -1478,6 +1547,7 @@ impl RelayIngress {
                     telegram_calls: HashMap::new(),
                     queue_key: None,
                     queued_routes: HashMap::new(),
+                    queued_ids: HashSet::new(),
                     direct_next: false,
                     webhook_holders: 0,
                     webhook_handler: None,

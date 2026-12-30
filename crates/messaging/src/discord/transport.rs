@@ -127,10 +127,14 @@ impl MessagingTransport for DiscordTransport {
                 }
             }
             DiscordDelivery::Message { message } => {
-                if self.remember(format!("message:{}", message.id)) {
+                let key = format!("message:{}", message.id);
+                if self.remember(key.clone()) {
                     return IngressAnswer::OK;
                 }
-                sink.message(discord_inbound_message(&message));
+                if !sink.take(discord_inbound_message(&message)).await {
+                    self.inner.parts.lock().unwrap().seen.forget(&key);
+                    return IngressAnswer::status(503);
+                }
             }
         }
         IngressAnswer::OK

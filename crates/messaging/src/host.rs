@@ -651,6 +651,10 @@ impl MessagingHost {
             drivers: Arc::clone(&self.registry),
             vault: Some(Arc::clone(&self.vault)),
             downloads_root: settings.downloads_root,
+            inbox: settings
+                .status_path
+                .as_ref()
+                .map(|path| path.with_file_name(crate::service::inbox::INBOX_FOLDER)),
             status_path: settings.status_path,
             import_path: settings.import_path,
             on_live: Box::new(move |update| live_ports.live(update)),

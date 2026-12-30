@@ -5,6 +5,7 @@ use super::{
 };
 use crate::js::{now_iso, prefix_utf16};
 use crate::mentions::{mention_names, with_mention_names};
+use crate::service::inbox;
 use crate::service::outcome::adapter_too_large;
 use crate::service::ports::{
     AgentInfo, DiscordMention, Mention, MentionResult, Origin, ReceiveInput, ReceiveResult,
@@ -18,13 +19,62 @@ use crate::types::{
     StatusReaction,
 };
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::oneshot;
 
 /// `INPUT_LIMITS.attachments` and `ATTACHMENT_LIMITS` of the contracts.
 const ATTACHMENTS: usize = 10;
 const FILE_BYTES: u64 = 100 * 1024 * 1024;
 const TOTAL_BYTES: u64 = 250 * 1024 * 1024;
+static RECEIVE_RETRIES: [Duration; 4] = [
+    Duration::from_millis(500),
+    Duration::from_secs(2),
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+];
+const ANSWERED_RETRIES: usize = 2;
+
+#[derive(Default)]
+pub(crate) struct Intake {
+    answer: Option<oneshot::Sender<bool>>,
+    kept: Option<PathBuf>,
+    held: bool,
+    duplicate: bool,
+}
+
+impl Intake {
+    pub(crate) fn answering(answer: oneshot::Sender<bool>) -> Self {
+        Self {
+            answer: Some(answer),
+            ..Self::default()
+        }
+    }
+
+    fn kept(path: PathBuf) -> Self {
+        Self {
+            kept: Some(path),
+            ..Self::default()
+        }
+    }
+
+    fn answer(&mut self, taken: bool) {
+        if let Some(answer) = self.answer.take() {
+            let _ = answer.send(taken);
+        }
+    }
+
+    async fn discard(&mut self) {
+        if let Some(path) = self.kept.take() {
+            inbox::remove(path).await;
+        }
+    }
+}
+
+fn sight_key(live: &Live, message: &InboundMessage) -> String {
+    format!("{}:{}", live.connection_id, message.dedup_key)
+}
 
 /// `CANCEL_TEXT` (`/^(cancel|stop)$/i`, ASCII case only, like a JavaScript regex without the `u` flag).
 fn is_cancel(text: &str) -> bool {
@@ -113,11 +163,124 @@ impl MessagingService {
         })
     }
 
-    /// `#receive`.
-    pub(crate) async fn receive(
+    pub(crate) async fn take_waiting(&self, live: &Arc<Live>) {
+        let Some(folder) = &self.0.inbox else { return };
+        for kept in inbox::waiting(folder, &live.connection_id, live.platform).await {
+            let me = self.clone();
+            let live = Arc::clone(live);
+            self.dispatch(async move {
+                me.take_in(&live, &kept.message, Intake::kept(kept.path))
+                    .await;
+                Ok(())
+            });
+        }
+    }
+
+    pub(crate) async fn take_in(
         &self,
         live: &Arc<Live>,
-        message: InboundMessage,
+        message: &InboundMessage,
+        mut intake: Intake,
+    ) {
+        let key = sight_key(live, message);
+        let conversation = format!(
+            "{}:{}:{}",
+            live.connection_id, message.platform_channel_id, message.thread_key
+        );
+        let cancel = self.cancel_token();
+        for attempt in 0.. {
+            let Err(error) = self.receive(live, message, &mut intake).await else {
+                if intake.held {
+                    self.state().untaken.remove(&conversation);
+                }
+                if !intake.duplicate {
+                    intake.discard().await;
+                }
+                intake.answer(true);
+                return;
+            };
+            warn(&error, "A chat message was not handed to its agent.");
+            let waits = if intake.answer.is_some() {
+                &RECEIVE_RETRIES[..ANSWERED_RETRIES]
+            } else {
+                &RECEIVE_RETRIES[..]
+            };
+            let Some(wait) = waits.get(attempt) else {
+                break;
+            };
+            tokio::select! {
+                () = cancel.cancelled() => {
+                    self.release(&key, &intake);
+                    return;
+                }
+                () = tokio::time::sleep(*wait) => {}
+            }
+        }
+        self.release(&key, &intake);
+        if intake.answer.is_some() {
+            intake.answer(false);
+            return;
+        }
+        let accepted = intake.held || intake.kept.is_some();
+        intake.discard().await;
+        if accepted {
+            self.tell_not_taken(live, message, conversation).await;
+        }
+    }
+
+    fn release(&self, key: &str, intake: &Intake) {
+        if intake.held {
+            self.forget_sight(key);
+        }
+    }
+
+    async fn tell_not_taken(
+        &self,
+        live: &Arc<Live>,
+        message: &InboundMessage,
+        conversation: String,
+    ) {
+        self.react(
+            live,
+            &message.target,
+            &message.platform_message_id,
+            StatusReaction::Failed,
+            true,
+        )
+        .await;
+        let silent = live.hooks.without_status_post(&live.connection_id)
+            || live
+                .hooks
+                .quiet_end(&live.connection_id, &message.target.platform_channel_id)
+            || (live.platform == Platform::Whatsapp
+                && live
+                    .identity()
+                    .is_none_or(|identity| identity.bot_user_id != message.author_id));
+        if silent || !self.state().untaken.insert(conversation) {
+            return;
+        }
+        self.post_note(live, message, texts::NOT_TAKEN).await;
+    }
+
+    async fn post_note(&self, live: &Arc<Live>, message: &InboundMessage, text: &str) {
+        if let Err(error) = live
+            .adapter
+            .post(&message.target, &MessageBody::text(text))
+            .await
+        {
+            warn(
+                &ServiceError::Adapter(error),
+                "A note about a chat message was not posted.",
+            );
+        }
+    }
+
+    /// `#receive`.
+    async fn receive(
+        &self,
+        live: &Arc<Live>,
+        message: &InboundMessage,
+        intake: &mut Intake,
     ) -> ServiceResult<()> {
         let Some(identity) = live.identity() else {
             return Ok(());
@@ -125,7 +288,7 @@ impl MessagingService {
         let record = live.record();
         let connection_id = live.connection_id.clone();
         let platform = record.platform;
-        if !self.author_allowed(&connection_id, &message).await? {
+        if !self.author_allowed(&connection_id, message).await? {
             return Ok(());
         }
         let store = Arc::clone(&self.0.store);
@@ -174,8 +337,20 @@ impl MessagingService {
         {
             return Ok(());
         }
-        if !self.first_sight(format!("{connection_id}:{}", message.dedup_key)) {
-            return Ok(());
+        if !intake.held {
+            if !self.first_sight(sight_key(live, message)) {
+                intake.duplicate = true;
+                return Ok(());
+            }
+            intake.held = true;
+            if intake.kept.is_none()
+                && let Some(folder) = &self.0.inbox
+            {
+                intake.kept = inbox::keep(folder, &connection_id, message).await;
+            }
+            if intake.kept.is_some() {
+                intake.answer(true);
+            }
         }
         if let Some(link) = &existing
             && is_cancel(&message.text)
@@ -365,9 +540,7 @@ impl MessagingService {
                 Platform::Whatsapp => texts::WHATSAPP_NO_AGENT,
                 Platform::Slack => texts::NO_AGENT,
             };
-            adapter
-                .post(&message.target, &MessageBody::text(text))
-                .await?;
+            self.post_note(live, message, text).await;
             return Ok(());
         };
         let staging = self.0.downloads_root.join(uuid::Uuid::new_v4().to_string());
@@ -375,7 +548,7 @@ impl MessagingService {
             .hand_over(
                 live,
                 &identity,
-                &message,
+                message,
                 Handover {
                     existing: existing.is_some(),
                     agent_id,
@@ -537,9 +710,7 @@ impl MessagingService {
             ReceiveResult::Duplicate => Ok(()),
             ReceiveResult::Busy { .. } => {
                 if !quiet && !without_status_post {
-                    live.adapter
-                        .post(&message.target, &MessageBody::text(texts::BUSY))
-                        .await?;
+                    self.post_note(live, message, texts::BUSY).await;
                 }
                 self.react(
                     live,

@@ -36,6 +36,9 @@ fn timings() -> RelayTimings {
         discord_call_timeout: Duration::from_secs(5),
         telegram_ready_timeout: Duration::from_secs(3),
         telegram_call_timeout: Duration::from_secs(3),
+        delivery_retry_start: Duration::from_millis(50),
+        delivery_retry_limit: Duration::from_millis(100),
+        delivery_retry_time: Duration::from_millis(1_000),
     }
 }
 
@@ -954,6 +957,66 @@ async fn queued_deliveries_open_in_order_and_are_acknowledged() {
         && *queued));
     assert_eq!(seen.len(), 3);
     assert!(account.log().contains(&"open host-1 unknown".to_string()));
+}
+
+struct QueuedCase {
+    peer: relay_support::Peer,
+    seen: Seen,
+    ingress: RelayIngress,
+    _hold: codebot_messaging::ingress::Release,
+    _signal: Signal,
+}
+
+async fn one_queued_delivery(answers: Vec<u16>) -> QueuedCase {
+    let mut signal = Signal::plain().await;
+    let account = Account::new(&signal.url);
+    *account.queue_key.lock().unwrap() = Some("public-key".into());
+    account.sealed.lock().unwrap().insert(
+        "sealed1".into(),
+        (Duration::ZERO, slack_delivery("x1", "T1", "one")),
+    );
+    let ingress = RelayIngress::with_timings(account, timings());
+    let seen: Seen = Arc::default();
+    let log = Arc::clone(&seen);
+    ingress.handle(Some(Arc::new(move |route, delivery, queued| {
+        let mut log = log.lock().unwrap();
+        let status = answers[log.len().min(answers.len() - 1)];
+        log.push((route, delivery, queued));
+        Box::pin(async move { IngressAnswer::status(status) })
+    })));
+    let hold = ingress.acquire(Platform::Slack);
+    let mut peer = signal.peer().await;
+    peer.frame().await;
+    peer.ready(&["ingress-queue"]).await;
+    online(&ingress).await;
+    peer.send(json!({"type": "queued-delivery", "version": 1, "id": "q1", "sealed": "sealed1"}))
+        .await;
+    QueuedCase {
+        peer,
+        seen,
+        ingress,
+        _hold: hold,
+        _signal: signal,
+    }
+}
+
+#[tokio::test]
+async fn a_queued_delivery_is_acknowledged_after_a_later_try_took_it() {
+    let mut case = one_queued_delivery(vec![503, 503, 200]).await;
+    assert_eq!(case.peer.frame().await["id"], json!("q1"));
+    assert_eq!(case.seen.lock().unwrap().len(), 3);
+    case.ingress.dispose();
+}
+
+#[tokio::test]
+async fn a_queued_delivery_that_nothing_takes_is_not_acknowledged() {
+    let mut case = one_queued_delivery(vec![503]).await;
+    case.peer.send(json!({"type": "queued-delivery", "version": 1, "id": "q1", "sealed": "sealed1"}))
+        .await;
+    assert!(case.peer.silent(Duration::from_millis(1_500)).await);
+    let tries = case.seen.lock().unwrap().len();
+    assert!((2..20).contains(&tries), "{tries}");
+    case.ingress.dispose();
 }
 
 #[tokio::test]

@@ -1,6 +1,7 @@
 //! Shared types and the adapter and transport traits (`messaging-types.ts`).
 //! JSON field names follow the TypeScript objects (camelCase), so values cross the bridge unchanged.
 use async_trait::async_trait;
+use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -363,6 +364,10 @@ pub enum SlackDeliveryKind {
 pub trait TransportSink: Send + Sync {
     fn state(&self, state: ConnectionState, retry_at: Option<String>);
     fn message(&self, message: InboundMessage);
+    fn take(&self, message: InboundMessage) -> BoxFuture<'static, bool> {
+        self.message(message);
+        Box::pin(std::future::ready(true))
+    }
     fn action(&self, action: InboundAction);
     fn place_created(&self, _platform_channel_id: &str) {}
     fn renamed(&self, _workspace_name: &str) {}

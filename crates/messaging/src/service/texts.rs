@@ -6,6 +6,7 @@ use super::outcome::{TEXT_FAILED, TEXT_NO_ANSWER, TEXT_STOPPED};
 pub const WORKING: &str = "Working on it…";
 pub const QUEUED: &str = "Waiting for an earlier request to finish. The answer comes here.";
 pub const BUSY: &str = "Too many requests are waiting. Try again later.";
+pub const NOT_TAKEN: &str = "I could not take this message. Send it again.";
 pub const FAILED: &str = TEXT_FAILED;
 pub const NO_ANSWER: &str = TEXT_NO_ANSWER;
 pub const STOPPED: &str = TEXT_STOPPED;
@@ -35,6 +36,8 @@ pub const HOST_ONLY: &str = "Only the CodeBot host can answer this request.";
 const FILES_SKIPPED: &str = "Some files were not sent: {names}.";
 pub const WHATSAPP_NOT_DELIVERED: &str =
     "WhatsApp did not accept this answer, so the person did not get it.";
+pub const WHATSAPP_NOT_CONFIRMED: &str =
+    "WhatsApp did not confirm this answer. It can be in the chat already: check the chat.";
 pub const WHATSAPP_PARTLY_DELIVERED: &str =
     "WhatsApp did not accept all of this answer, so the person got only a part of it.";
 

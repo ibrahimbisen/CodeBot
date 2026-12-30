@@ -6,6 +6,7 @@
 pub mod bridge;
 pub mod drivers;
 pub mod engine;
+pub mod inbox;
 pub mod orchestrators;
 pub mod outcome;
 pub mod ports;
