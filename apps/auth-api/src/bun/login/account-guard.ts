@@ -1,6 +1,7 @@
 import { Effect, Result, Schema } from "effect";
 import { authEventStatement } from "../../server/remote-control-plane";
 import type { Logger } from "../logging";
+import { endAccessStatements } from "./end-access";
 import { type IdentityRecord, type IdentityStore, OWN_ACCOUNT_ISSUER, tokenContext } from "./identity-store";
 import { type IdentityProvider, ProviderRejected, type ProviderRejection } from "./provider";
 import type { SecretBox } from "./secret-box";
@@ -253,21 +254,7 @@ export class AccountGuard {
              WHERE user_id = ?`,
           )
           .bind(reason, now, now, userId),
-        database
-          .prepare("UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL")
-          .bind(now, userId),
-        database
-          .prepare(
-            `INSERT INTO remote_auth_events(event_id, payload, created_at, attempts, next_attempt_at)
-             SELECT lower(hex(randomblob(16))),
-                    json_object('type', 'remote-session-ended', 'hostId', host_id, 'sessionId', session_id),
-                    ?, 0, ?
-               FROM remote_sessions WHERE user_id = ? AND ended_at IS NULL`,
-          )
-          .bind(now, now, userId),
-        database
-          .prepare("UPDATE remote_sessions SET ended_at = ? WHERE user_id = ? AND ended_at IS NULL")
-          .bind(now, userId),
+        ...endAccessStatements(database, { sql: "SELECT ?", binds: [userId] }, now),
         database
           .prepare(
             "UPDATE remote_hosts SET auth_epoch = auth_epoch + 1, updated_at = ? WHERE owner_user_id = ? AND machine_token_hash IS NOT NULL",
@@ -282,20 +269,6 @@ export class AccountGuard {
                FROM remote_hosts WHERE owner_user_id = ? AND machine_token_hash IS NOT NULL`,
           )
           .bind(now, now, userId),
-        database
-          .prepare("UPDATE account_login_codes SET redeemed_at = ? WHERE user_id = ? AND redeemed_at IS NULL")
-          .bind(now, userId),
-        database
-          .prepare(
-            "UPDATE account_device_logins SET status = 'denied', approval_hash = NULL WHERE user_id = ? AND status IN ('waiting', 'approved')",
-          )
-          .bind(userId),
-        database
-          .prepare("UPDATE team_auth_tickets SET consumed_at = ? WHERE user_id = ? AND consumed_at IS NULL")
-          .bind(now, userId),
-        database
-          .prepare("UPDATE mobile_connect_links SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL")
-          .bind(now, userId),
         authEventStatement(database, { type: "account-servers-changed", userId }, now),
       ]),
     );

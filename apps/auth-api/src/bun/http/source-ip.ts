@@ -1,8 +1,9 @@
+export const UNKNOWN_SOURCE_IP = "unknown";
 const IPV4_MAPPED_PREFIX = "::ffff:";
 
 function normalizeSourceIp(address: string | null | undefined): string {
   const value = (address ?? "").trim().toLowerCase();
-  if (!value) return "unknown";
+  if (!value) return UNKNOWN_SOURCE_IP;
   const unmapped =
     value.startsWith(IPV4_MAPPED_PREFIX) && value.includes(".") ? value.slice(IPV4_MAPPED_PREFIX.length) : value;
   return unmapped.includes(":") ? ipv6Network(unmapped) : unmapped;
