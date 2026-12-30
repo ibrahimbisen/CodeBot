@@ -85,6 +85,7 @@ pub mod provider_detection;
 pub mod provider_runtimes;
 pub mod providers;
 pub mod remote_desktop;
+pub mod remote_tools;
 pub mod replies;
 pub mod routine_feed;
 pub mod routine_results;
@@ -179,6 +180,7 @@ pub const GROUPS: &[&Group] = &[
     &replies::GROUP,
     &dev_servers::GROUP,
     &project_scripts::GROUP,
+    &remote_tools::GROUP,
     &claude_settings::GROUP,
     &host_borrow::GROUP,
     &chat_invitations::GROUP,

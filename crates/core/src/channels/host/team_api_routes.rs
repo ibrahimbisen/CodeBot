@@ -138,6 +138,11 @@ pub fn install(
     routes.set_provider_settings(Arc::new(ProviderSettings(context.clone())));
     routes.set_live_pages(Arc::new(LivePageRoutes(crate::channels::cloud_sync::app(context))));
     routes.set_velm(Arc::new(VelmRoutes(Arc::clone(&context.core.velm))));
+    let tools = crate::channels::remote_tools::remote_tools(context);
+    tools.set_members(store.clone());
+    audit_terminals(context, &tools);
+    routes.set_remote_tools(tools);
+    routes.set_dev_servers(Arc::new(crate::channels::remote_tools::AppDevServers));
     routes.set_library_folders(crate::channels::storage::team_library_folders(context));
     routes.set_folders(Arc::new(Folders {
         agents: crate::channels::agent_folders::agent_folders(context),
@@ -292,6 +297,21 @@ fn audit_chat_people(context: &Context, host: &Arc<codebot_agent_host::host::Age
             });
         })
         .keep();
+}
+
+fn audit_terminals(context: &Context, tools: &codebot_host::remote_tools::RemoteTools) {
+    let admin = crate::channels::host_admin::host_admin(context);
+    let services = context.services.clone();
+    let runtime = tokio::runtime::Handle::current();
+    tools.set_recorder(Box::new(move |record| {
+        let (admin, services) = (Arc::clone(&admin), services.clone());
+        runtime.spawn(async move {
+            let Some(server_id) = services.host().team_server_id().await else { return };
+            let member = json!({ "id": record.member_id, "name": record.member_name });
+            let kind = if record.opened { "terminal-opened" } else { "terminal-closed" };
+            admin.audit().record(&server_id, &member, vec![(json!({ "kind": kind, "member": member }), None)]);
+        });
+    }));
 }
 
 struct SharedPush {
