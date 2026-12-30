@@ -161,6 +161,8 @@ pub trait TeamApi: Send + Sync {
     fn session_path_changed(&self, _session_id: &str, _lost: bool) {}
     /// `closeSession(sessionId)`: the session ended for good.
     fn session_closed(&self, _session_id: &str) {}
+    fn end_member_tools(&self, _member_id: &str) {}
+    fn end_session_tools(&self, _session_id: &str) {}
     /// `api.setLocalTyping(agentId, typing)`; true when the presence changed.
     fn set_local_typing(&self, _agent_id: Option<String>, _typing: bool) -> bool {
         false

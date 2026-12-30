@@ -1658,6 +1658,7 @@ impl HostService {
         }
         let role_changed = before.iter().any(|known| known.id == member.id && known.role != member.role);
         if member.disabled || role_changed {
+            self.ports.api.end_member_tools(&member.id);
             self.ports.screen.revoke_member(member.id.clone()).await?;
         }
         if member.disabled {
@@ -1700,6 +1701,7 @@ impl HostService {
         }
         let before = self.stored_members();
         self.store.lock().remove_member(member_id)?;
+        self.ports.api.end_member_tools(member_id);
         if let Some(host_id) = &host_id {
             self.audit_members(host_id, &before, Some(&by));
         }
@@ -1740,6 +1742,7 @@ impl HostService {
     }
 
     async fn revoke_member_sessions(&self, member_id: &str) -> HostResult<()> {
+        self.ports.api.end_member_tools(member_id);
         let sessions = self.store.lock().list_sessions()?;
         for session in sessions.iter().filter(|session| session.member_id == member_id) {
             self.close_local_session(&session.id).await?;
@@ -1761,6 +1764,7 @@ impl HostService {
 
     /// The remote desktop, the live views and the browser tab that a session holds end with it.
     async fn end_session_work(&self, session_id: &str) -> HostResult<()> {
+        self.ports.api.end_session_tools(session_id);
         self.ports.screen.revoke_team_session(session_id.to_string()).await?;
         self.ports.browser.revoke_view_session(session_id.to_string()).await?;
         self.ports.browser.release_user_control_held_by(ControlHolder::Session(session_id.to_string()));

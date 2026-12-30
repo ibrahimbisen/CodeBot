@@ -56,6 +56,7 @@ pub mod provider_accounts;
 pub mod provider_settings;
 pub mod push;
 pub mod providers;
+pub mod remote_tools;
 pub mod routines;
 pub mod scope_gate;
 pub mod sign_in_relay;
@@ -254,6 +255,8 @@ pub struct RouteServices {
     library: OnceLock<Arc<dyn folders::TeamLibraryFolders>>,
     live_pages: OnceLock<Arc<dyn live_pages::TeamLivePages>>,
     velm: OnceLock<Arc<dyn velm::TeamVelm>>,
+    remote_tools: OnceLock<Arc<crate::remote_tools::RemoteTools>>,
+    dev_servers: OnceLock<Arc<dyn remote_tools::TeamDevServers>>,
     screen: OnceLock<Arc<crate::remote_screen::RemoteScreenGateway>>,
     mcp_sign_ins: Arc<host_sign_in::HostSignInPages>,
     host_sign_ins: OnceLock<Arc<dyn host_sign_in::TeamHostSignIns>>,
@@ -497,6 +500,18 @@ impl RouteServices {
         let _ = self.velm.set(velm);
     }
 
+    pub fn set_remote_tools(&self, tools: Arc<crate::remote_tools::RemoteTools>) {
+        let _ = self.remote_tools.set(tools);
+    }
+
+    pub fn set_dev_servers(&self, servers: Arc<dyn remote_tools::TeamDevServers>) {
+        let _ = self.dev_servers.set(servers);
+    }
+
+    pub fn remote_tools(&self) -> Option<&Arc<crate::remote_tools::RemoteTools>> {
+        self.remote_tools.get()
+    }
+
     /// `options.libraryFolders`.
     pub fn set_library_folders(&self, library: Arc<dyn folders::TeamLibraryFolders>) {
         let _ = self.library.set(library);
@@ -694,6 +709,12 @@ impl RouteServices {
         }
         if self.velm.get().is_some() {
             served.insert(velm::CAPABILITY.to_string());
+        }
+        if self.remote_tools.get().is_some() {
+            served.insert(remote_tools::TERMINALS_CAPABILITY.to_string());
+            if self.dev_servers.get().is_some() {
+                served.insert(remote_tools::DEV_SERVERS_CAPABILITY.to_string());
+            }
         }
         if self.member_prefs.get().is_some() {
             served.insert(member_prefs::LEVELS_CAPABILITY.to_string());
@@ -894,6 +915,14 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = velm::route_velm(request, self.velm.get()).await? {
+            return Ok(Some(answer));
+        }
+        let tools = self.remote_tools.get();
+        if let Some(answer) = remote_tools::route_terminals(request, tools).await? {
+            return Ok(Some(answer));
+        }
+        let host_browser = self.browser.get().map(|gateway| gateway.port());
+        if let Some(answer) = remote_tools::route_dev_servers(request, tools, self.dev_servers.get(), host_browser, view).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = slash_commands::route_slash_commands(request, app, view).await? {

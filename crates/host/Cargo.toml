@@ -43,6 +43,7 @@ base64 = "0.22"
 sha2 = "0.10"
 ring = "0.17"
 url = "2"
+portable-pty = "0.9"
 # `localeCompare` of the direct message page cursor order (`chat.rs`), as the TS store sorts.
 icu_collator = "2.4"
 

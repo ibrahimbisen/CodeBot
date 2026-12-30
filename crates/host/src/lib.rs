@@ -21,4 +21,5 @@ pub mod api_routes;
 pub mod client_use;
 pub mod browser_view;
 pub mod remote_screen;
+pub mod remote_tools;
 pub mod webrtc;

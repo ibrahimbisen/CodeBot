@@ -1406,6 +1406,7 @@ dependencies = [
  "codebot-workflows",
  "futures-util",
  "icu_collator",
+ "portable-pty",
  "ring",
  "serde",
  "serde_json",
