@@ -177,3 +177,9 @@ a place in the list above.
   no rule gives access; OpenBot gave members "manage" on every agent by default. A member manages the
   agents, projects and chats that they created, and can create projects only in their own folder on the
   host. Owners and admins still see everything, and roles or Everyone still share an agent with members.
+
+- **D24. A web path as the last backup.** The owner asked on 2026-12-30 for a path that works on strict networks,
+  such as hotels, without Tailscale. Chat, live updates, control and files up to 25 MiB can go as normal secure web
+  traffic through the user's own server, only when a direct path and a relay do not work. The server cannot read or
+  change them. It is off by default, needs no public address for each computer, and never carries remote desktop. See
+  [Web path](../architecture/web-path.md).
