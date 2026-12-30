@@ -24,6 +24,9 @@ use crate::ports::Answer;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::time::Duration;
+
+const PROJECTS_POLL: Duration = Duration::from_millis(25);
 
 /// The source of the agents' project contexts (`setAgentProjectContextSource`).
 pub trait ProjectContextSource: Send + Sync {
@@ -35,6 +38,10 @@ pub trait ProjectContextSource: Send + Sync {
     /// folders of the sessions change only then ([`settle_working_folder`]).
     fn ready(&self) -> bool {
         true
+    }
+
+    fn loading(&self) -> bool {
+        false
     }
 }
 
@@ -121,6 +128,13 @@ pub fn workspace_access_enforced(agent: &Value) -> bool {
 
 fn of_member(host: &AgentHost, agent: &Value) -> bool {
     host.member_of_agent(agent_id(agent)).is_some()
+}
+
+pub async fn wait_for_projects(host: &AgentHost, longest: Duration) {
+    let end = tokio::time::Instant::now() + longest;
+    while project_source(host).is_some_and(|source| source.loading()) && tokio::time::Instant::now() < end {
+        tokio::time::sleep(PROJECTS_POLL).await;
+    }
 }
 
 fn project_unread(host: &AgentHost, agent: &Value) -> bool {

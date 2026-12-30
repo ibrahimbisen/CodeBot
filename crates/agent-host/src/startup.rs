@@ -39,6 +39,8 @@ pub fn is_account_home(path: &Path) -> bool {
 /// `PLAN_CONTINUATION_LIMIT`.
 const PLAN_CONTINUATION_LIMIT: u32 = 5;
 
+const LONGEST_WAIT_FOR_PROJECTS: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// `new AgentLifecycleFailed({ operation, cause })`: the cause is what the app shows (`runCauseEffect`); the
 /// operation goes to the log.
 fn failed(operation: &'static str) -> impl FnOnce(AgentError) -> AgentError {
@@ -108,6 +110,7 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
     if let Err(error) = crate::routines::recover(host) {
         tracing::error!(error = %error.message, "The overdue routines could not be settled at the start.");
     }
+    crate::engine_routes::workspace::wait_for_projects(host, LONGEST_WAIT_FOR_PROJECTS).await;
     host.providers().start().await.map_err(|error| failed("start providers")(AgentError::from(error)))?;
     // `managedSkills.syncAll(store.list())` and the other 2 built-in skills: installs the missing ones for the agents that
     // exist; a skill file that has no ownership marker is kept. A failure is logged inside, the start goes on.
