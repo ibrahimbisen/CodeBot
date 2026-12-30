@@ -18,3 +18,6 @@
 - The number of results and the pages of a search count only the chats and files of agents that the person sees.
 - A server member can change the provider account only of an agent that they made. The sign-in app of an MCP server shows
   only for the member's own servers.
+- Saved API keys of agents stay hidden in chats, activity and logs after a restart. More usual ways to write a password
+  or key are hidden too. A short Vault password no longer hides parts of file names and other words.
+- Claude ends its turn when it gives the result of a channel task, as the other providers do.

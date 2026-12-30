@@ -49,6 +49,11 @@ struct Rules {
     post_token_char: Regex,
     post_token_tail: Regex,
     sentence_dots: Regex,
+    short_label: Regex,
+    secret_flag: Regex,
+    token_flag: Regex,
+    user_flag: Regex,
+    named_value: Regex,
 }
 
 fn rules() -> &'static Rules {
@@ -61,7 +66,7 @@ fn rules() -> &'static Rules {
             auth_header: iu(r#"(authorization["']?\s*[=:]+\s*)[A-Za-z][A-Za-z0-9_-]{0,31}\s+[A-Za-z0-9._~+/=-]{8,}"#),
             credential: iu(&format!(r#"(["']?(?:{SECRET_LABEL})["']?\s*[=:]+\s*)(\[redacted\]|"[^"]*"|'[^']*'|[^\s,;)}}\]]+)"#)),
             known_prefixes: js_regex(
-                r"(?<![A-Za-z0-9_-])(?:(?:sk-ant|sk-|sk_|xai-|ghp_|gho_|ghu_|ghr_|ghs_|github_pat_|AKIA|xox[abeoprs]-|xapp-|glpat-|rk_live_|rk_test_)[A-Za-z0-9._-]{8,}|whsec_[A-Za-z0-9+/=._-]{8,}|AIza[A-Za-z0-9_-]{30,}|(?:npm|hf|gsk)_[A-Za-z0-9]{30,}|ASIA[A-Z0-9]{16}(?![A-Za-z0-9])|ya29\.[A-Za-z0-9_-]{20,}|GOCSPX-[A-Za-z0-9_-]{20,}|(?:bot)?\d{6,12}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-]))",
+                r"(?<![A-Za-z0-9_-])(?:(?:sk-ant|sk-|sk_|xai-|ghp_|gho_|ghu_|ghr_|ghs_|github_pat_|AKIA|xox[abeoprs]-|xapp-|glpat-|rk_live_|rk_test_)[A-Za-z0-9._-]{8,}|whsec_[A-Za-z0-9+/=._-]{8,}|AIza[A-Za-z0-9_-]{30,}|(?:npm|hf|gsk)_[A-Za-z0-9]{30,}|ASIA[A-Z0-9]{16}(?![A-Za-z0-9])|ya29\.[A-Za-z0-9_-]{20,}|GOCSPX-[A-Za-z0-9_-]{20,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|shp(?:at|ca|pa|ss)_[A-Fa-f0-9]{32}|do[opr]_v1_[a-f0-9]{64}|(?:bot)?\d{6,12}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-]))",
                 false,
                 false,
             ),
@@ -88,6 +93,15 @@ fn rules() -> &'static Rules {
             post_token_char: plain(r"^[\p{L}\p{N}._~+@%-]$"),
             post_token_tail: plain(r"^[\p{L}\p{N}._~+@-]*"),
             sentence_dots: plain(r"^\.*$"),
+            short_label: plain(
+                r#"((?<![A-Za-z0-9_$.-])(?:[A-Z0-9]{1,32}_(?:PASS|PWD)|(?:db|user|root|admin|smtp|ftp|mail|mysql|pg|postgres|redis)_(?:pass|pwd)|pwd|Pwd)["']?\s*[=:]\s*)(?!\[redacted\]|[$/~<])("[^"]*"|'[^']*'|[^\s,;)}\]]+)"#,
+            ),
+            secret_flag: plain(r#"((?<!\S)--(?:password|passwd|passphrase)\s+)(?!\[redacted\]|[-$<])("[^"]*"|'[^']*'|[^\s"']+)"#),
+            token_flag: plain(
+                r#"((?<!\S)--(?:token|api-key|secret|client-secret|access-token|auth-token)\s+)(?!\[redacted\]|[-$<])(?=["']?[^\s"']*\d)("[^"]{8,}"|'[^']{8,}'|[^\s"']{8,})"#,
+            ),
+            user_flag: plain(r#"(\bcurl\b[^\r\n|;]{0,512}?\s(?:-u|--user)[\s=]*["']?[^\s:"'$]{1,128}:)(?!\[redacted\])([^\s"'$][^\s"']{0,255})"#),
+            named_value: iu(&format!(r#"("(?:name|key)"\s*:\s*"(?:{SECRET_LABEL}|keys?)"\s*,\s*"value"\s*:\s*)("(?:[^"\\]|\\.)*")"#)),
         }
     })
 }
@@ -237,11 +251,17 @@ impl Redactor {
     fn mark_registered_secrets(&self, value: &str) -> String {
         let Some(pattern) = &self.pattern else { return value.to_string() };
         let bytes = value.as_bytes();
-        let token_char = |b: u8| b.is_ascii_alphanumeric() || b"._~+/@%-".contains(&b);
+        let token_char = is_token_byte;
         let mut ranges: Vec<(usize, usize)> = Vec::new();
         let mut hosts: Option<Option<Vec<u8>>> = None;
-        for m in pattern.find_iter(value).flatten() {
+        let mut from = 0;
+        while let Some(m) = pattern.find_from_pos(value, from).ok().flatten() {
             let (mut start, mut end) = (m.start(), m.end());
+            if utf16_len(m.as_str()) < MIN_REGISTERED_SECRET_LENGTH && !stands_alone(value, start, end) {
+                from = start + value[start..].chars().next().map_or(1, char::len_utf8);
+                continue;
+            }
+            from = end;
             let flags = hosts.get_or_insert_with(|| if value.contains("://") { Some(url_hosts(value)) } else { None });
             if let Some(f) = flags
                 && f[start..end].iter().all(|x| *x == HOST) {
@@ -322,7 +342,7 @@ impl Redactor {
             let Some(start) = (index..bytes.len()).find(|&i| bytes[i] == b'{' || bytes[i] == b'[') else { break };
             if scans >= MAX_EMBEDDED_SCANS {
                 return match unscanned {
-                    Unscanned::KeepPastScanBound => result + &value[index..],
+                    Unscanned::KeepPastScanBound => result + &rules().named_value.replace_all(&value[index..], redact_assigned),
                     Unscanned::Keep => result + &value[index..start] + &kept_or_unscanned(&value[start..], emails, self),
                     Unscanned::Drop => format!("{}{}{UNSCANNED}", result, &value[index..start]),
                 };
@@ -413,6 +433,23 @@ fn redact_header_strings(v: &Value) -> Value {
         Value::Object(o) => Value::Object(o.iter().map(|(k, e)| (k.clone(), redact_header_strings(e))).collect()),
         other => other.clone(),
     }
+}
+
+fn is_token_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || b"._~+/@%-".contains(&byte)
+}
+
+fn stands_alone(value: &str, start: usize, end: usize) -> bool {
+    let bytes = value.as_bytes();
+    let before = start.checked_sub(1).map(|index| bytes[index]);
+    if bytes.get(end) == Some(&b'@') && matches!(before, Some(b':' | b'/')) {
+        return true;
+    }
+    if before.is_some_and(is_token_byte) && !ends_with_percent_escape(value, start) {
+        return false;
+    }
+    let after = value[end..].trim_start_matches('.');
+    !after.bytes().next().is_some_and(is_token_byte)
 }
 
 fn is_whole_token(value: &str, start: usize, end: usize) -> bool {
@@ -514,6 +551,10 @@ fn apply_text_rules(value: &str, emails: bool) -> String {
     let v = r.credential.replace_all(&v, redact_assigned).into_owned();
     let v = r.json_bare_key.replace_all(&v, redact_assigned).into_owned();
     let v = r.query_secret.replace_all(&v, "${1}[redacted]").into_owned();
+    let v = r.short_label.replace_all(&v, redact_assigned).into_owned();
+    let v = r.secret_flag.replace_all(&v, redact_assigned).into_owned();
+    let v = r.token_flag.replace_all(&v, redact_assigned).into_owned();
+    let v = r.user_flag.replace_all(&v, "${1}[redacted]").into_owned();
     let redacted = redact_key_formats_after_labels(&v);
     if emails { r.email.replace_all(&redacted, "[redacted-email]").into_owned() } else { redacted }
 }

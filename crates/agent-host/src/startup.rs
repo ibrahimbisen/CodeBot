@@ -69,6 +69,7 @@ pub async fn ready(host: &Arc<AgentHost>) {
 /// `AgentService.initialize(options)`. Runs on the agent thread.
 pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
     host.set_stopping(false);
+    crate::tools::api_keys::hide_saved_keys(host);
     let store = host.store().map_err(failed("initialize agent store"))?;
     // `routines.reconcileDelivery` and `routines.stateChanged` for the mailbox sync.
     crate::routines::install(host);

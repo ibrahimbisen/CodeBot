@@ -85,6 +85,19 @@ async fn a_deleted_agent_takes_its_saved_api_keys_with_it() {
     assert!(keys.join(".vault").is_dir());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_saved_api_keys_are_hidden_again_after_a_restart() {
+    let folder = tempfile::tempdir().unwrap();
+    let world = open(folder.path());
+    let keys = folder.path().join("userData").join("agent-api-keys").join(AGENT);
+    std::fs::create_dir_all(&keys).unwrap();
+    std::fs::write(keys.join("SERVICE_KEY"), "plainwordsavedkey7731\n").unwrap();
+    let text = "The answer has plainwordsavedkey7731 in it.";
+    assert_eq!(codebot_runtime::redaction::redact_text(text), text);
+    codebot_agent_host::tools::api_keys::hide_saved_keys(&world.host);
+    assert!(!codebot_runtime::redaction::redact_text(text).contains("plainwordsavedkey7731"));
+}
+
 // RP-020: `browser.clearAgentSession` - the Electron partition `codebot-browser-agent-<agentBrowserSessionKey(id)>`
 // goes; the key is the one TS computes (`sha256(id).slice(0, 32)`). Another agent's partition stays.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
