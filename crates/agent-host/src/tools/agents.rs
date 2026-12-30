@@ -24,9 +24,25 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
+fn may_chat(cx: &Cx<'_>, person: &str, agent_id: &str) -> Res<bool> {
+    Ok(access_rank(&cx.env.person_agent_level(person, agent_id)?) >= access_rank("chat"))
+}
+
+pub fn member_reaches(cx: &Cx<'_>, member: &str, agent_id: &str) -> Res<bool> {
+    Ok(may_chat(cx, member, agent_id)? && share::all_read(cx.env, &[member.to_string()], agent_id, &share::Chat::Main)?)
+}
+
 /// `#reachableAgents(senderAgentId, requesterIds)`: the sender, and each agent that every requester may chat with and
 /// whose main chat every member of the audience reads. The flag tells that the audience rule left an agent out.
-pub fn reachable_agents(cx: &Cx<'_>, sender: &str, requester_ids: &[String], audience: &[String]) -> Res<(Vec<Value>, bool)> {
+pub fn reachable_agents(
+    cx: &Cx<'_>,
+    sender: &str,
+    turn_id: &str,
+    requester_ids: &[String],
+    audience: &[String],
+) -> Res<(Vec<Value>, bool)> {
+    let member = cx.env.agent_member(sender)?;
+    let asking = if member.is_some() { turn::asking_agents(cx.env, sender, turn_id)? } else { Vec::new() };
     let mut reachable = Vec::new();
     let mut left_out = false;
     for agent in cx.env.list_agents()? {
@@ -34,7 +50,7 @@ pub fn reachable_agents(cx: &Cx<'_>, sender: &str, requester_ids: &[String], aud
         let mut allowed = true;
         if id != sender {
             for person in requester_ids {
-                if access_rank(&cx.env.person_agent_level(person, id)?) < access_rank("chat") {
+                if !may_chat(cx, person, id)? {
                     allowed = false;
                     break;
                 }
@@ -42,6 +58,12 @@ pub fn reachable_agents(cx: &Cx<'_>, sender: &str, requester_ids: &[String], aud
             if allowed && !share::all_read(cx.env, audience, id, &share::Chat::Main)? {
                 allowed = false;
                 left_out = true;
+            }
+            if allowed
+                && let Some(member) = &member
+                && !asking.iter().any(|agent_id| agent_id == id)
+            {
+                allowed = member_reaches(cx, member, id)?;
             }
         }
         if allowed {
@@ -53,8 +75,14 @@ pub fn reachable_agents(cx: &Cx<'_>, sender: &str, requester_ids: &[String], aud
 
 const OTHER_SERVERS_NOTE: &str = "The agents of the other servers of your user. Message one with send_message and its whole id. A message to a server that is offline waits there for at most 7 days. A reply arrives in this chat.";
 
-pub fn peers_open(cx: &Cx<'_>, sender: &str, thread_id: &str, turn_id: &str) -> Res<bool> {
+pub fn peers_open(cx: &Cx<'_>, sender: &str, thread_id: &str, turn_id: &str, addresses: &[String]) -> Res<bool> {
     let env = cx.env;
+    if env.agent_member(sender)?.is_some() {
+        let asking = turn::asking_agents(env, sender, turn_id)?;
+        if addresses.is_empty() || addresses.iter().any(|address| !asking.contains(address)) {
+            return Ok(false);
+        }
+    }
     if !turn::member_requesters(cx, sender, turn_id)?.is_empty()
         || !share::audience(env, sender, thread_id, turn_id)?.is_empty()
     {
@@ -83,7 +111,7 @@ pub async fn list_agents(cx: &Cx<'_>, sender: &str, thread_id: &str, turn_id: &s
     let open_waits = env.waits_count_by_agent()?;
     let requester_ids = turn::member_requesters(cx, sender, turn_id)?;
     let audience = share::audience(env, sender, thread_id, turn_id)?;
-    let (reachable, left_out) = reachable_agents(cx, sender, &requester_ids, &audience)?;
+    let (reachable, left_out) = reachable_agents(cx, sender, turn_id, &requester_ids, &audience)?;
     let mut agents = Vec::new();
     for agent in reachable {
         let id = text(&agent, "id");
@@ -135,7 +163,7 @@ pub async fn list_agents(cx: &Cx<'_>, sender: &str, thread_id: &str, turn_id: &s
         }
         agents.push(Value::Object(entry));
     }
-    let servers = if peers_open(cx, sender, thread_id, turn_id)? { env.peer_directory().await? } else { Vec::new() };
+    let servers = if peers_open(cx, sender, thread_id, turn_id, &[])? { env.peer_directory().await? } else { Vec::new() };
     let mut listed = json!({ "agents": agents });
     if !servers.is_empty() {
         listed["otherServers"] = Value::Array(servers);

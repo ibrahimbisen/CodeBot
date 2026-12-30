@@ -2,7 +2,7 @@
 //! recipients must be agents that the turn may reach; a reply names the message that it answers (or the requests of
 //! the recipient in this turn); the message goes to the mailbox with the sender `{ kind: "agent" }`, and each
 //! recipient's queue and drain start.
-use super::agents::{peers_open, reachable_agents, unknown_agent_message};
+use super::agents::{member_reaches, peers_open, reachable_agents, unknown_agent_message};
 use super::call::param;
 use super::dispatch::Cx;
 use super::env::{Res, ToolEnv};
@@ -238,12 +238,12 @@ pub async fn send_message(cx: &Cx<'_>, params: &Value, sender: &str) -> Res<Valu
     if chat_target.is_some() && share::limited_turn(env, sender, &share::askers(env, sender, turn_id)?)? {
         return Err(fail(share::OWN_CHAT_CLOSED_LINE));
     }
-    let (agents, left_out) = reachable_agents(cx, sender, &requester_ids, &audience)?;
+    let (agents, left_out) = reachable_agents(cx, sender, turn_id, &requester_ids, &audience)?;
     let addresses: Vec<String> = recipients.iter().filter(|recipient| is_address(recipient)).cloned().collect();
     let peers = if addresses.is_empty() {
         Vec::new()
     } else {
-        if chat_target.is_some() || !peers_open(cx, sender, thread_id, turn_id)? {
+        if chat_target.is_some() || !peers_open(cx, sender, thread_id, turn_id, &addresses)? {
             return Err(fail(PEERS_CLOSED_ERROR));
         }
         env.peer_recipients(&addresses).await?
@@ -372,6 +372,17 @@ pub async fn send_message(cx: &Cx<'_>, params: &Value, sender: &str) -> Res<Valu
     };
     let messaging = env.answer_return(&answered_request_ids, &recipients)?;
 
+    let mut requester_ids = requester_ids;
+    if let Some(member) = env.agent_member(sender)?
+        && !requester_ids.contains(&member)
+    {
+        for recipient in recipients.iter().filter(|recipient| !is_address(recipient)) {
+            if member_reaches(cx, &member, recipient)? {
+                requester_ids.push(member);
+                break;
+            }
+        }
+    }
     let mut input = Map::new();
     input.insert("sender".into(), json!({ "kind": "agent", "agentId": sender }));
     if !requester_ids.is_empty() {

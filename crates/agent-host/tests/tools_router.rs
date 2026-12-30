@@ -758,6 +758,8 @@ mod sharing {
         enqueued: RefCell<Vec<Value>>,
         families: RefCell<Vec<String>>,
         no_store: bool,
+        member_agents: Vec<(&'static str, &'static str)>,
+        hidden: Vec<(&'static str, &'static str)>,
     }
 
     const THREADS: [(&str, &str, &str, &str); 5] = [
@@ -778,6 +780,8 @@ mod sharing {
                 enqueued: RefCell::default(),
                 families: RefCell::default(),
                 no_store: false,
+                member_agents: Vec::new(),
+                hidden: Vec::new(),
             };
             env.set(BEN, "g1", Scope::Scoped { main: false, tasks: vec!["t1"] });
             env.set(BEN, "g2", Scope::Scoped { main: false, tasks: vec![] });
@@ -919,8 +923,15 @@ mod sharing {
         fn remote_person(&self, person_id: &str) -> Res<bool> {
             Ok(self.plain(person_id))
         }
-        fn person_agent_level(&self, _person_id: &str, _agent_id: &str) -> Res<String> {
-            Ok("chat".to_string())
+        fn person_agent_level(&self, person_id: &str, agent_id: &str) -> Res<String> {
+            let hidden = self.hidden.contains(&(person_id, agent_id));
+            Ok(if hidden { "none" } else { "chat" }.to_string())
+        }
+        fn agent_member(&self, agent_id: &str) -> Res<Option<String>> {
+            Ok(self.member_agents.iter().find(|(agent, _)| *agent == agent_id).map(|(_, member)| (*member).to_string()))
+        }
+        fn peer_directory<'a>(&'a self) -> Fut<'a, Vec<Value>> {
+            ready(Ok(vec![json!({ "server": "Second server", "agents": [{ "id": "g9@second", "name": "Nine" }] })]))
         }
         fn sharing_readers_of(&self, agent_id: &str, chat: SharedChat<'_>) -> Res<Vec<String>> {
             if self.no_store {
@@ -1004,6 +1015,12 @@ mod sharing {
         }
         fn task_id_for_delivery(&self, _delivery_id: &str) -> Res<Option<String>> {
             Ok(None)
+        }
+        fn expects_reply(&self, _message_id: &str) -> Res<bool> {
+            Ok(false)
+        }
+        fn side_thread_waits_for(&self, _agent_id: &str, _message_id: &str) -> Res<bool> {
+            Ok(false)
         }
         fn answer_return(&self, _answered: &[String], _recipients: &[String]) -> Res<Option<Value>> {
             Ok(None)
@@ -1180,6 +1197,49 @@ mod sharing {
         assert!(listed.contains("Two") && !listed.contains(LEFT_OUT_LINE), "{listed}");
         let sent = text_of(&call(&env, "g1-t2", "turn", "send_message", json!({ "recipientAgentIds": ["g2"], "text": "hello" })));
         assert!(sent.contains("m-sent"), "{sent}");
+    }
+
+    fn agent_of_ann(hidden: bool) -> ShareEnv {
+        let mut env = ShareEnv::new();
+        env.member_agents = vec![("g1", ANN)];
+        env.hidden = if hidden { vec![(ANN, "g2")] } else { Vec::new() };
+        env
+    }
+
+    #[test]
+    fn a_routine_of_a_member_agent_reaches_only_the_agents_that_the_member_may_chat_with() {
+        let send = |env: &ShareEnv, recipient: &str| {
+            text_of(&call(env, "g1-main", "turn", "send_message", json!({ "recipientAgentIds": [recipient], "text": "hello" })))
+        };
+        let env = agent_of_ann(true);
+        env.routine_turn("turn", "m1");
+        let listed = text_of(&call(&env, "g1-main", "turn", "list_agents", json!({})));
+        assert!(listed.contains("One") && !listed.contains("Two") && !listed.contains("Second server"), "{listed}");
+        assert!(!send(&env, "g2").contains("m-sent"));
+        assert!(!send(&env, "g9@second").contains("m-sent"));
+        assert!(env.enqueued.borrow().is_empty());
+
+        let shared = agent_of_ann(false);
+        shared.routine_turn("turn", "m1");
+        assert!(send(&shared, "g2").contains("m-sent"));
+        assert_eq!(shared.enqueued.borrow()[0]["requesterIds"], json!([ANN]));
+
+        let owner = ShareEnv::new();
+        owner.routine_turn("turn", "m1");
+        let listed = text_of(&call(&owner, "g1-main", "turn", "list_agents", json!({})));
+        assert!(listed.contains("Two") && listed.contains("Second server"), "{listed}");
+        assert!(send(&owner, "g2").contains("m-sent"));
+        assert_eq!(owner.enqueued.borrow()[0].get("requesterIds"), None);
+    }
+
+    #[test]
+    fn a_member_agent_can_answer_an_agent_that_asked_it() {
+        let env = agent_of_ann(true);
+        env.agent_turn("turn", "m1", "g2");
+        env.carried.borrow_mut().insert("m1".to_string(), Vec::new());
+        let sent = text_of(&call(&env, "g1-main", "turn", "send_message", json!({ "recipientAgentIds": ["g2"], "text": "done", "expectsReply": false })));
+        assert!(sent.contains("m-sent"), "{sent}");
+        assert_eq!(env.enqueued.borrow()[0].get("requesterIds"), None);
     }
 
     #[test]

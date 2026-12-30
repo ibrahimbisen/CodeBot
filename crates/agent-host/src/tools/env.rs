@@ -395,6 +395,9 @@ pub trait ToolEnv {
     fn person_agent_level(&self, person_id: &str, agent_id: &str) -> Res<String> {
         gap("channels.hooks.personAgentLevel")
     }
+    fn agent_member(&self, _agent_id: &str) -> Res<Option<String>> {
+        Ok(None)
+    }
 
     // ------------------------------------------------------------------ project sharing (`SharingAudiencePort`)
     /// `readersOf(agentId, chat)`. With no share store: none.

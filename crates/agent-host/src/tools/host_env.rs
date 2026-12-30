@@ -650,6 +650,10 @@ impl ToolEnv for HostEnv {
         Ok(self.host.services().host().channel_person_agent_level(person_id, agent_id))
     }
 
+    fn agent_member(&self, agent_id: &str) -> Res<Option<String>> {
+        Ok(self.host.member_of_agent(agent_id))
+    }
+
     fn channel_limited_askers(&self, agent_id: &str, delivery_id: &str) -> Res<Vec<String>> {
         crate::channels::askers::limited_askers(&self.host, agent_id, delivery_id).map_err(failed)
     }

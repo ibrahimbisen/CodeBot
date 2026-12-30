@@ -107,6 +107,12 @@ pub fn member_requesters_in(env: &dyn ToolEnv, agent_id: &str, turn_id: &str) ->
     Ok(ids)
 }
 
+pub fn asking_agents(env: &dyn ToolEnv, agent_id: &str, turn_id: &str) -> Res<Vec<String>> {
+    let deliveries = env.find_deliveries_by_turn(agent_id, turn_id)?;
+    let asking = deliveries.iter().filter(|context| sender_kind(context) == "agent");
+    Ok(asking.filter_map(|context| context.pointer("/delivery/sender/agentId")?.as_str()).map(str::to_string).collect())
+}
+
 /// The members whose own message is in the turn (a `user` delivery with a sender member; not the requesters that an
 /// agent message carries). A thread that the turn starts is recorded for the limited ones of them.
 pub fn message_senders_in(env: &dyn ToolEnv, agent_id: &str, turn_id: &str) -> Res<Vec<String>> {
