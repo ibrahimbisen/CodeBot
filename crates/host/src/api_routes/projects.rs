@@ -489,7 +489,7 @@ pub async fn route_projects(
             if !admin {
                 routes.require_claim()?;
             }
-            let detail = projects.call(channel, input).await?;
+            let detail = app.project_call(channel, input, Some(member_id.to_string()), None).await.map_err(failed)?;
             claim(routes, member_id, &detail);
             detail
         }

@@ -226,9 +226,13 @@ pub async fn create_project_agent(host: &Arc<AgentHost>, input: &Map<String, Val
     let mut fields = input.clone();
     fields.insert("description".into(), Value::String(String::new()));
     fields.insert("avatarHue".into(), Value::Null);
+    let member = input.get("ownerId").and_then(Value::as_str).filter(|owner| host.is_member(owner)).map(str::to_string);
     let mut agent = host.store()?.create_agent(&new_agent_input(&fields), None).await?;
     let endpoints = host.endpoints_exclusive().await;
     let result: AgentResult<Agent> = (|| {
+        if let Some(member) = &member {
+            host.claim_agent_for_member(crate::store::agent::id(&agent), member).map_err(AgentError::new)?;
+        }
         prepare_agent_workspace(&agent);
         agent = assign_new_agent_model(host, agent.clone(), &fields, false, true)?;
         let agent_id = crate::store::agent::id(&agent).to_string();

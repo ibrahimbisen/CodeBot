@@ -1034,7 +1034,7 @@ impl ProjectService {
         let mut project = self.store.create(&record, operation_id)?;
         self.set_project(project.clone());
         for agent in &agent_inputs {
-            match self.add_agent_record(&project, agent) {
+            match self.add_agent_record(&project, agent, owner_id) {
                 Ok(next) => project = next,
                 Err(error) => {
                     self.discard(&project);
@@ -1111,7 +1111,7 @@ impl ProjectService {
     }
 
     /// `#addAgent(project, input)`.
-    fn add_agent_record(&mut self, project: &Value, input: &AgentInput) -> Outcome<Value> {
+    fn add_agent_record(&mut self, project: &Value, input: &AgentInput, owner_id: Option<&str>) -> Outcome<Value> {
         let ids = strings(&project["agentIds"]);
         if ids.len() >= project_limits::AGENTS {
             return Err(limit_failure("error.project.agentLimit", project_limits::AGENTS));
@@ -1130,6 +1130,9 @@ impl ProjectService {
             if let Some(account) = runtime.get("providerAccountId") {
                 create["providerAccountId"] = account.clone();
             }
+        }
+        if let Some(owner_id) = owner_id {
+            create["ownerId"] = json!(owner_id);
         }
         let created = self.agents.create_project_agent(&create);
         self.drain_notices();
@@ -1317,12 +1320,12 @@ impl ProjectService {
     }
 
     /// `createAgent(input)`.
-    pub fn create_agent(&mut self, input: &Value) -> Outcome<Value> {
+    pub fn create_agent(&mut self, input: &Value, owner_id: Option<&str>) -> Outcome<Value> {
         let project = self.require_active(str_of(input, "projectId"))?;
         if js::trim(str_of(input, "name")).is_empty() {
             return refuse("error.project.agentNameRequired");
         }
-        let next = self.add_agent_record(&project, &AgentInput::from_json(input))?;
+        let next = self.add_agent_record(&project, &AgentInput::from_json(input), owner_id)?;
         self.changed(Some(next.clone()), None);
         self.detail(&next)
     }

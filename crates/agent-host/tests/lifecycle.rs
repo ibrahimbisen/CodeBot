@@ -462,6 +462,27 @@ async fn the_copy_that_a_member_makes_has_the_limits_of_an_agent_of_a_member() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_project_agent_of_a_member_belongs_to_the_member_when_the_app_first_shows_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let world = open(folder.path());
+    agent(&world).await;
+    world.host.set_member_rules(Arc::new(Owners::default()));
+    for (owner, member) in [(Some("member-1"), Some("member-1")), (Some("owner-1"), None), (None, None)] {
+        let mut input = json!({ "projectId": "project-1", "name": "Ada", "role": "", "avatarSeed": "seed-1" });
+        if let Some(owner) = owner {
+            input["ownerId"] = json!(owner);
+        }
+        let made = world
+            .host
+            .run(move |host| async move { create::create_project_agent(&host, input.as_object().unwrap()).await })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(world.host.member_of_agent(made["id"].as_str().unwrap()).as_deref(), member, "{owner:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_duplicate_request_that_comes_again_gets_the_first_copy() {
     let folder = tempfile::tempdir().unwrap();
     let world = open(folder.path());
@@ -491,6 +512,18 @@ async fn an_unknown_agent_is_not_duplicated() {
 }
 
 // ---------- createAgentProfile ----------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_imported_agent_has_its_owner_before_the_import_can_give_it_routines() {
+    let folder = tempfile::tempdir().unwrap();
+    let world = open(folder.path());
+    agent(&world).await;
+    world.host.set_member_rules(Arc::new(Owners::default()));
+    let profile = json!({ "name": "Ada", "description": "Checks", "avatarSeed": "seed-1", "avatarHue": null, "memberId": "member-1" });
+    let made = create_profile(&world, profile).await.unwrap();
+    assert_eq!(world.host.member_of_agent(made["id"].as_str().unwrap()).as_deref(), Some("member-1"));
+    assert_eq!(made["access"], "workspace");
+}
 
 async fn create_profile(world: &World, input: Value) -> Result<Value, String> {
     world
