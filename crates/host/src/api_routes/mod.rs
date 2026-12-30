@@ -46,6 +46,7 @@ pub mod instance_transfer;
 pub mod live_pages;
 pub mod live_voice;
 pub mod velm;
+pub mod voice_server;
 pub mod host_sign_in;
 pub mod member_prefs;
 pub mod message_cut;
@@ -254,6 +255,7 @@ pub struct RouteServices {
     library: OnceLock<Arc<dyn folders::TeamLibraryFolders>>,
     live_pages: OnceLock<Arc<dyn live_pages::TeamLivePages>>,
     velm: OnceLock<Arc<dyn velm::TeamVelm>>,
+    voice_server: OnceLock<Arc<dyn voice_server::TeamVoiceServer>>,
     screen: OnceLock<Arc<crate::remote_screen::RemoteScreenGateway>>,
     mcp_sign_ins: Arc<host_sign_in::HostSignInPages>,
     host_sign_ins: OnceLock<Arc<dyn host_sign_in::TeamHostSignIns>>,
@@ -497,6 +499,10 @@ impl RouteServices {
         let _ = self.velm.set(velm);
     }
 
+    pub fn set_voice_server(&self, voice: Arc<dyn voice_server::TeamVoiceServer>) {
+        let _ = self.voice_server.set(voice);
+    }
+
     /// `options.libraryFolders`.
     pub fn set_library_folders(&self, library: Arc<dyn folders::TeamLibraryFolders>) {
         let _ = self.library.set(library);
@@ -694,6 +700,9 @@ impl RouteServices {
         }
         if self.velm.get().is_some() {
             served.insert(velm::CAPABILITY.to_string());
+        }
+        if self.voice_server.get().is_some() {
+            served.insert(voice_server::CAPABILITY.to_string());
         }
         if self.member_prefs.get().is_some() {
             served.insert(member_prefs::LEVELS_CAPABILITY.to_string());
@@ -894,6 +903,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = velm::route_velm(request, self.velm.get()).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = voice_server::route_voice_server(request, self.voice_server.get()).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = slash_commands::route_slash_commands(request, app, view).await? {

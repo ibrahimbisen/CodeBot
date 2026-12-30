@@ -32,6 +32,7 @@ import {
 } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
 import { createSignal, createStore, For, onSettled, Show, untrack } from "solid-js";
+import type { VoiceServerComputer } from "./voice-server-computers";
 
 const NO_ROUTES: VoiceServerRoutes = {
   dictation: false,
@@ -41,6 +42,7 @@ const NO_ROUTES: VoiceServerRoutes = {
   voice: null,
 };
 
+const AT_ADDRESS = "";
 const ADDRESS_EXAMPLE = "http://studio.local:8000/v1";
 
 function keyProblem(apiKey: string): AppTextKey | undefined {
@@ -63,6 +65,7 @@ function createServerForm(
   const [form, setForm] = createStore<{
     address: string;
     apiKey: string;
+    serverId: string | null;
     routes: VoiceServerRoutes;
     test: TestState;
     known: VoiceServerModels | null;
@@ -70,6 +73,7 @@ function createServerForm(
   }>({
     address: saved?.address ?? "",
     apiKey: "",
+    serverId: saved?.serverId ?? null,
     routes: { ...(saved?.routes ?? NO_ROUTES) },
     test: { status: "idle" },
     known: null,
@@ -80,15 +84,19 @@ function createServerForm(
     setForm((draft) => {
       draft.test = { status: "failed", field, message };
     });
+  const connection = (): VoiceServerConnection =>
+    form.serverId
+      ? { address: "", apiKey: null, serverId: form.serverId }
+      : { address: form.address.trim(), apiKey: form.apiKey.trim() || null };
   const connect = async () => {
     const current = ++run;
-    const apiKey = form.apiKey.trim();
+    const apiKey = form.serverId ? "" : form.apiKey.trim();
     const problem = keyProblem(apiKey);
     if (problem) return fail("apiKey", t(problem));
     setForm((draft) => {
       draft.test = { status: "loading" };
     });
-    const result = await probe({ address: form.address.trim(), apiKey: apiKey || null }).catch(
+    const result = await probe(connection()).catch(
       (error: unknown): VoiceServerProbe => ({
         ok: false,
         field: "address",
@@ -120,17 +128,22 @@ function createServerForm(
         draft.test = { status: "idle" };
       });
     },
+    choosePlace: (serverId: string | null) => {
+      run += 1;
+      setForm((draft) => {
+        draft.serverId = serverId;
+        draft.test = { status: "idle" };
+        draft.known = null;
+        draft.routes = { ...((saved?.serverId ?? null) === serverId && saved ? saved.routes : NO_ROUTES) };
+      });
+    },
     connect,
     setRoutes: (change: (routes: VoiceServerRoutes) => void) => setForm((draft) => change(draft.routes)),
     setSaving: (saving: boolean) =>
       setForm((draft) => {
         draft.saving = saving;
       }),
-    input: (): VoiceServerInput => ({
-      address: form.address.trim(),
-      apiKey: form.apiKey.trim() || null,
-      routes: { ...form.routes },
-    }),
+    input: (): VoiceServerInput => ({ ...connection(), routes: { ...form.routes } }),
   };
 }
 
@@ -266,6 +279,7 @@ function RouteLines(props: RoutesProps) {
 
 export interface VoiceServerDialogProps {
   saved: VoiceServerSettings | null;
+  computers: readonly VoiceServerComputer[];
   probe: (connection: VoiceServerConnection) => Promise<VoiceServerProbe>;
   onSave: (input: VoiceServerInput) => Promise<boolean>;
   onClose: () => void;
@@ -283,7 +297,18 @@ export function VoiceServerDialog(props: VoiceServerDialogProps) {
   const busy = () => server.testing() || server.form.saving;
   const ariaBusy = () => (busy() ? "true" : undefined);
   const routesLocked = () => !server.connected() || server.form.saving;
-  const submitDisabled = () => !server.form.address.trim() || server.form.saving;
+  const submitDisabled = () => (!server.form.serverId && !server.form.address.trim()) || server.form.saving;
+  const places = () => [AT_ADDRESS, ...props.computers.map((computer) => computer.id)];
+  const placeName = (place: string) =>
+    place === AT_ADDRESS
+      ? t("settings.voice.server.place.address")
+      : (props.computers.find((computer) => computer.id === place)?.name ??
+        t("settings.voice.server.place.unknownComputer"));
+  const placeDescription = () =>
+    server.form.serverId
+      ? t("settings.voice.server.place.description", { name: placeName(server.form.serverId) })
+      : undefined;
+  const placeError = () => (server.form.serverId ? server.error("address") : undefined);
   const submit = async () => {
     if (busy()) return;
     if (!server.connected()) return void server.connect();
@@ -337,26 +362,41 @@ export function VoiceServerDialog(props: VoiceServerDialogProps) {
               }}
             >
               <div class="custom-provider-form">
-                <Field label={t("settings.voice.server.address")} error={server.error("address")}>
-                  <Input
-                    value={server.form.address}
-                    onValueChange={(address) => server.edit({ address })}
-                    placeholder={ADDRESS_EXAMPLE}
-                    inputmode="url"
-                    autocomplete="off"
-                    spellcheck={false}
-                  />
-                </Field>
-                <Field label={t("settings.voice.server.apiKey")} error={server.error("apiKey")}>
-                  <Input
-                    type="password"
-                    value={server.form.apiKey}
-                    onValueChange={(apiKey) => server.edit({ apiKey })}
-                    placeholder={keyPlaceholder()}
-                    autocomplete="off"
-                    spellcheck={false}
-                  />
-                </Field>
+                <Show when={props.computers.length > 0 || server.form.serverId}>
+                  <Field label={t("settings.voice.server.place")} description={placeDescription()} error={placeError()}>
+                    <OptionSelect
+                      label={t("settings.voice.server.place")}
+                      options={places()}
+                      value={server.form.serverId ?? AT_ADDRESS}
+                      disabled={busy()}
+                      mount={mount()}
+                      format={placeName}
+                      onChange={(place) => server.choosePlace(place === AT_ADDRESS ? null : place)}
+                    />
+                  </Field>
+                </Show>
+                <Show when={!server.form.serverId}>
+                  <Field label={t("settings.voice.server.address")} error={server.error("address")}>
+                    <Input
+                      value={server.form.address}
+                      onValueChange={(address) => server.edit({ address })}
+                      placeholder={ADDRESS_EXAMPLE}
+                      inputmode="url"
+                      autocomplete="off"
+                      spellcheck={false}
+                    />
+                  </Field>
+                  <Field label={t("settings.voice.server.apiKey")} error={server.error("apiKey")}>
+                    <Input
+                      type="password"
+                      value={server.form.apiKey}
+                      onValueChange={(apiKey) => server.edit({ apiKey })}
+                      placeholder={keyPlaceholder()}
+                      autocomplete="off"
+                      spellcheck={false}
+                    />
+                  </Field>
+                </Show>
                 <Show when={server.form.known}>
                   {(models) => (
                     <section class="custom-provider-rows" aria-label={t("settings.voice.server.useFor")}>

@@ -19,6 +19,10 @@ pub fn voice_transcription(input: &Value) -> VoiceResult<Vec<u8>> {
     let Some(audio) = record(input).and_then(|record| bytes::decode(record.get("audio"))) else {
         return fail("Voice audio is required.");
     };
+    checked_wav(audio)
+}
+
+pub fn checked_wav(audio: Vec<u8>) -> VoiceResult<Vec<u8>> {
     if audio.len() < 44 || audio.len() > contract::MAXIMUM_WAV_BYTES {
         return fail("Voice audio has an invalid length.");
     }
@@ -245,11 +249,21 @@ pub fn base_url(value: Option<&Value>) -> VoiceResult<String> {
 pub struct ServerConnection {
     pub address: String,
     pub api_key: Option<String>,
+    pub server_id: Option<String>,
+}
+
+pub fn is_server_id(id: &str) -> bool {
+    !id.is_empty() && id != "local" && js::length(id) <= contract::IDENTIFIER_LIMIT
 }
 
 /// `parseVoiceServerConnection(input)`.
 pub fn voice_server_connection(input: &Value) -> VoiceResult<ServerConnection> {
     let Some(record) = record(input) else { return fail("A voice server is required.") };
+    if let Some(server_id) = record.get("serverId").filter(|value| !value.is_null()) {
+        let server_id = js::string(Some(server_id)).filter(|id| is_server_id(id));
+        let Some(server_id) = server_id else { return fail("A voice server needs a valid computer.") };
+        return Ok(ServerConnection { address: String::new(), api_key: None, server_id: Some(server_id.to_owned()) });
+    }
     let address = base_url(record.get("address"))?;
     let api_key = match record.get("apiKey") {
         None | Some(Value::Null) => None,
@@ -264,7 +278,7 @@ pub fn voice_server_connection(input: &Value) -> VoiceResult<ServerConnection> {
             return Err(VoiceError::text("error.provider.keyInvalidCharacters"));
         }
     }
-    Ok(ServerConnection { address, api_key })
+    Ok(ServerConnection { address, api_key, server_id: None })
 }
 
 /// `parseVoiceServerSave(input)`: the server to save, or `None` to remove it.

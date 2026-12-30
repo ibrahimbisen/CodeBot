@@ -281,6 +281,10 @@ Each path line and drop line in the log has the number of the connection. The ho
 computer opens the input lane, a phone or the web app does not. The path tells how this side reaches its relay
 (UDP, TCP or TLS). The lines have no address and no name. The Linux host also logs when data still arrives on a
 path that counts as lost: then the two sides use different paths.
+`ServerSummary.connectionPath` has the path in the words of the app: `relay` when one side uses a relay, `tailscale`
+when a side has a Tailscale address (`100.64.0.0/10` or `fd7a:115c:a1e0::/48`) and the other side shows no other
+address, else `direct`. The page and the native engine send it as `tailscale` in the `ice-path` message. A side with a
+hidden address (mDNS) on both ends shows as `direct`. My computers and the remote desktop stats line show it.
 A message to an agent that the break interrupted is sent again one time with the same `clientMessageId` after
 the next connection, when the host has the `message-client-id-v1` capability. The host stores that ID together
 with the message, so it gives the first receipt and does not add a second message.

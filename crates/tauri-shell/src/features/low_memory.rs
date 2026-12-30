@@ -9,10 +9,6 @@ use super::text;
 const LOW_PERCENT: u64 = 7;
 const TELL_AGAIN_AFTER: Duration = Duration::from_secs(60 * 60);
 
-pub fn free_percent(available: u64, total: u64) -> Option<u64> {
-    (total > 0).then(|| available.saturating_mul(100) / total)
-}
-
 #[derive(Default)]
 pub struct Notice {
     told_at: Option<Instant>,
@@ -97,7 +93,7 @@ mod tests {
 
     #[test]
     fn a_computer_is_short_of_memory_with_little_free_or_one_program_that_fills_the_swap() {
-        assert!(is_short(free_percent(3, 100).unwrap(), false, 0, 24));
+        assert!(is_short(3, false, 0, 24));
         assert!(!is_short(50, false, 40, 24));
         assert!(!is_short(31, true, 8, 24));
         assert!(is_short(31, true, 43, 24));

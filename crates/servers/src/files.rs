@@ -788,6 +788,22 @@ impl RemoteServerManager {
         word.map(str::to_string).ok_or_else(|| Failure::protocol(ProtocolCode::ProtocolError, text("error.remote.unsafeData")))
     }
 
+    pub(crate) async fn exchange_bytes(
+        &self,
+        server_id: &str,
+        path: &str,
+        content_type: &'static str,
+        body: Vec<u8>,
+        timeout_ms: u64,
+    ) -> Outcome<Vec<u8>> {
+        let inner = &self.0;
+        let _operation = inner.owned()?;
+        let server = lock(&inner.store).require(server_id)?;
+        let url = http::resolve_url(server.api_url(), path)?;
+        let init = FetchInit::post(content_type, body);
+        inner.client_fetch(&server, &url, init, true, Some(timeout_ms), BodyRead::All).await?.body
+    }
+
     /// `setAgentAvatar` and `setChannelImage` for a joined computer: the picture goes to the host, or is removed.
     pub async fn set_picture(
         &self,

@@ -261,6 +261,17 @@ impl RemoteServers for RemoteServerManager {
         RemoteServerManager::stage_agent_import_in_parts(self, server_id, path, size).await.map_err(service_error)
     }
 
+    async fn exchange_bytes(
+        &self,
+        server_id: &str,
+        path: &str,
+        content_type: &'static str,
+        body: Vec<u8>,
+        timeout_ms: u64,
+    ) -> Result<Vec<u8>, ServiceError> {
+        RemoteServerManager::exchange_bytes(self, server_id, path, content_type, body, timeout_ms).await.map_err(service_error)
+    }
+
     async fn stage_instance_transfer(&self, server_id: &str, bytes: Vec<u8>) -> Result<Value, ServiceError> {
         RemoteServerManager::stage_instance_transfer(self, server_id, bytes).await.map_err(service_error)
     }

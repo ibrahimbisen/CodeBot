@@ -1619,6 +1619,10 @@ impl Inner {
         self.add_account_fields(&mut servers);
         for server in &mut servers {
             let online = server.get("state").and_then(Value::as_str) == Some("online");
+            let path = server.get("id").and_then(Value::as_str).and_then(|id| self.webrtc.link_path(id));
+            if online && let (Some(path), Some(entry)) = (path, server.as_object_mut()) {
+                entry.insert("connectionPath".into(), json!(path.as_str()));
+            }
             let summary = server.get("id").and_then(Value::as_str).and_then(|id| self.attention_of(id));
             if online && let (Some(summary), Value::Object(entry)) = (summary, server) {
                 entry.insert("attention".into(), summary);

@@ -365,21 +365,8 @@ fn kill_now(pid: u32) {
         let Ok(pid) = i32::try_from(pid) else { return };
         let _ = nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), nix::sys::signal::Signal::SIGKILL);
     }
-    // Node ends the process itself (TerminateProcess): System32's taskkill by its full path, without a console window
-    // and without waiting for it.
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
-        let taskkill = std::path::Path::new(&root).join("System32").join("taskkill.exe");
-        let _ = std::process::Command::new(taskkill)
-            .args(["/F", "/PID", &pid.to_string()])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .creation_flags(crate::stdio::CREATE_NO_WINDOW)
-            .spawn();
-    }
+    crate::stdio::end_tree(pid);
 }
 
 /// The tools a server lists (`ListedTools`).

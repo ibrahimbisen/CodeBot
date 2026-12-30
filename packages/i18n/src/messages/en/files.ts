@@ -100,6 +100,7 @@ export const messages = defineMessages("files", {
   "files.drag.onlyAgent": "Can move only in {name}",
   "files.drag.mixedAgents": "Files of more than one agent cannot move together",
   "files.action.reveal": "Show in Finder",
+  "files.action.revealInFolder": "Show in folder",
   "files.action.showInChat": "Show in chat",
   "files.action.moreActions": "More actions for {name}",
   "files.status.missing": "Not found",

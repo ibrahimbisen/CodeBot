@@ -35,6 +35,7 @@ import { holdFlag } from "@codebot/ui/utils";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from "solid-js";
 
+import { HAS_FINDER } from "../../file-manager";
 import { MediaFilePreview } from "./MediaFilePreview";
 
 const PANEL_MIN = SETTINGS_PANEL_DEFAULT;
@@ -277,7 +278,10 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
         </Show>
         <Show when={file() && props.onReveal}>
           {(reveal) => (
-            <HeaderButton label={t("preview.panel.reveal")} onClick={() => reveal()()}>
+            <HeaderButton
+              label={t(HAS_FINDER ? "preview.panel.reveal" : "preview.panel.revealInFolder")}
+              onClick={() => reveal()()}
+            >
               <FolderOpen class="browser-toolbar-icon" />
             </HeaderButton>
           )}

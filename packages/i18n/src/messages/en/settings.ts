@@ -449,7 +449,7 @@ export const messages = defineMessages("settings", {
   "settings.mobileConnect.route.private.title": "Private network",
   "settings.mobileConnect.route.private.tailscale": "Tailscale found",
   "settings.mobileConnect.route.private.description":
-    "Tailscale or this Wi-Fi. Devices still sign in with CodeBot. Chats and files never go through CodeBot servers, and devices connect only on that network.",
+    "Works only at home on this Wi-Fi, or with Tailscale on both devices. On other networks, such as a hotel, devices cannot connect without Tailscale. Chats and files never go through CodeBot servers. Devices still sign in with CodeBot.",
   "settings.mobileConnect.route.error.load": "Could not load how devices connect.",
   "settings.mobileConnect.route.error.save": "Could not change how devices connect.",
   "settings.mobileConnect.disconnectInfo.description":
@@ -729,6 +729,11 @@ export const messages = defineMessages("settings", {
   "settings.voice.server.dialog.subtitle": "OpenAI-compatible /v1/audio",
   "settings.voice.server.address": "Address",
   "settings.voice.server.apiKey": "API key (optional)",
+  "settings.voice.server.place": "Where the voice server is",
+  "settings.voice.server.place.address": "At an address",
+  "settings.voice.server.place.unknownComputer": "Another computer",
+  "settings.voice.server.place.description":
+    "This computer sends the audio and the text over its encrypted connection. Then {name} uses the voice server in its own settings, so this works away from home without Tailscale.",
   "settings.voice.server.apiKeySaved": "Saved",
   "settings.voice.server.useFor": "Use for",
   "settings.voice.server.route.dictation": "Dictation",

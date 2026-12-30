@@ -10,8 +10,10 @@ use crate::error::{VoiceError, VoiceResult};
 use crate::events::{self, Events};
 use crate::http;
 use crate::inputs::{self, ServerConnection};
+use crate::joined;
 use crate::prefs::{ApiKeyStore, KeySaveFailure, VoiceServerPreferenceStore};
 use crate::text;
+use codebot_app_services::AppServices;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -152,6 +154,12 @@ async fn read_json(response: reqwest::Response, host: &str, limit: usize) -> Res
         .map_err(|_| ServerFailure::address(host_text("error.voice.server.invalidAnswer", host)))
 }
 
+fn transcription_timeout(wav_bytes: usize) -> Duration {
+    let timeout_ms = TRANSCRIPTION_TIMEOUT_MS
+        .max(wav_bytes as f64 / WAV_BYTES_PER_SECOND * TRANSCRIPTION_TIMEOUT_PER_AUDIO_SECOND_MS);
+    Duration::from_secs_f64(timeout_ms / 1000.0)
+}
+
 /// `transcribeRecording(fetcher, target, model, wav, language, caller)`: `{ text }` (trimmed).
 pub async fn transcribe_recording(
     target: &ServerTarget,
@@ -169,13 +177,11 @@ pub async fn transcribe_recording(
     }
     let (content_type, body) = form.finish();
     let started = Instant::now();
-    let timeout_ms = TRANSCRIPTION_TIMEOUT_MS
-        .max(wav.len() as f64 / WAV_BYTES_PER_SECOND * TRANSCRIPTION_TIMEOUT_PER_AUDIO_SECOND_MS);
     let answer = exchange(
         target,
         "audio/transcriptions",
         Body::Form(content_type, body),
-        Duration::from_secs_f64(timeout_ms / 1000.0),
+        transcription_timeout(wav.len()),
         caller.refused,
         async |response, host| read_json(response, host, LIST_BODY_LIMIT).await,
     )
@@ -235,6 +241,7 @@ pub struct VoiceServerService {
     key: Arc<ApiKeyStore>,
     events: Events,
     secrets: Option<SecretSink>,
+    services: AppServices,
     /// One `set` at a time, so that the key and the preference file change together.
     writes: tokio::sync::Mutex<()>,
 }
@@ -242,7 +249,8 @@ pub struct VoiceServerService {
 impl VoiceServerService {
     /// `preferences`: `voice-server.json`; `key`: the sealed `voice-server-key.json`. The caller loads both.
     pub fn new(preferences: Arc<VoiceServerPreferenceStore>, key: Arc<ApiKeyStore>, events: Events) -> Self {
-        Self { preferences, key, events, secrets: None, writes: tokio::sync::Mutex::new(()) }
+        let services = AppServices::not_ready();
+        Self { preferences, key, events, secrets: None, services, writes: tokio::sync::Mutex::new(()) }
     }
 
     /// The app's log redaction (`registerSecretValue`), for a key that the user types in.
@@ -251,15 +259,45 @@ impl VoiceServerService {
         self
     }
 
+    pub fn with_services(mut self, services: AppServices) -> Self {
+        self.services = services;
+        self
+    }
+
     /// `get(): VoiceServerSettings | null` (`voice:get-server`).
     pub fn get(&self) -> Value {
         match self.preferences.get() {
             None => Value::Null,
-            Some(server) => json!({
-                "address": server.address,
-                "hasApiKey": self.key.get().is_some(),
-                "routes": server.routes_json,
-            }),
+            Some(server) => {
+                let mut settings = json!({
+                    "address": server.address,
+                    "hasApiKey": self.key.get().is_some(),
+                    "routes": server.routes_json,
+                });
+                if let Some(server_id) = &server.server_id {
+                    settings["serverId"] = json!(server_id);
+                }
+                settings
+            }
+        }
+    }
+
+    pub fn shared_routes(&self) -> VoiceServerRoutes {
+        let off = VoiceServerRoutes {
+            dictation: false,
+            speech: false,
+            transcription_model: None,
+            speech_model: None,
+            voice: None,
+        };
+        let Some(server) = self.preferences.get().filter(|server| server.server_id.is_none()) else { return off };
+        let VoiceServerRoutes { dictation, speech, transcription_model, speech_model, voice } = server.routes;
+        VoiceServerRoutes {
+            dictation,
+            speech,
+            transcription_model: transcription_model.filter(|_| dictation),
+            speech_model: speech_model.filter(|_| speech),
+            voice: voice.filter(|_| speech),
         }
     }
 
@@ -276,6 +314,12 @@ impl VoiceServerService {
     /// `voice:probe-server`: `probe(parseVoiceServerConnection(input))`, a `VoiceServerProbe`.
     pub async fn probe(&self, input: &Value) -> VoiceResult<Value> {
         let connection = inputs::voice_server_connection(input)?;
+        if let Some(server_id) = &connection.server_id {
+            return Ok(match joined::models(&self.services, server_id).await {
+                Ok(models) => json!({ "ok": true, "models": models }),
+                Err(failure) => json!({ "ok": false, "field": "address", "message": failure.message }),
+            });
+        }
         let target = ServerTarget { api_key: self.key_for(&connection), address: connection.address };
         Ok(match list_models(&target).await {
             Ok(models) => json!({ "ok": true, "models": models }),
@@ -298,8 +342,13 @@ impl VoiceServerService {
         self.key.set(api_key).await.map_err(|failure| match failure {
             KeySaveFailure::File(error) | KeySaveFailure::Cipher(error) => error,
         })?;
-        let server = save.map(|(connection, routes)| (connection.address, routes));
-        if let Err(error) = self.preferences.set(server).await {
+        let saved = match save {
+            Some((ServerConnection { server_id: Some(server_id), .. }, routes)) => {
+                self.preferences.set_joined(server_id, routes).await
+            }
+            save => self.preferences.set(save.map(|(connection, routes)| (connection.address, routes))).await,
+        };
+        if let Err(error) = saved {
             if self.key.set(previous_key).await.is_err() {
                 let _ = self.key.set(None).await;
             }
@@ -317,6 +366,10 @@ impl VoiceServerService {
             (Some(model), true) => model.clone(),
             _ => return Err(route_off()),
         };
+        if let Some(server_id) = &server.server_id {
+            let timeout = transcription_timeout(wav.len());
+            return joined::transcribe(&self.services, server_id, wav, language, timeout).await;
+        }
         let host = contract::voice_server_host(&server.address);
         let short = contract::short_voice_server_model(&model);
         let refused = move |status: u16| {
@@ -331,21 +384,29 @@ impl VoiceServerService {
 
     /// `speak(text)`: `{ pcm, sampleRate }` (mono 16-bit PCM) from the server's speech model.
     pub async fn speak(&self, text: &str) -> VoiceResult<Value> {
+        let (pcm, sample_rate) = self.speak_pcm(text).await?;
+        Ok(json!({ "pcm": bytes::encode(&pcm), "sampleRate": sample_rate }))
+    }
+
+    pub async fn speak_pcm(&self, text: &str) -> VoiceResult<(Vec<u8>, u32)> {
         let Some(server) = self.preferences.get() else { return Err(route_off()) };
         let routes = &server.routes;
         let (Some(model), Some(voice), true) = (&routes.speech_model, &routes.voice, routes.speech) else {
             return Err(route_off());
         };
+        if let Some(server_id) = &server.server_id {
+            return joined::speak(&self.services, server_id, text, SPEECH_TIMEOUT).await;
+        }
         let body = json!({ "model": model, "input": text, "voice": voice, "response_format": "wav" }).to_string();
         let target = ServerTarget { address: server.address.clone(), api_key: self.key.get() };
-        let (pcm, sample_rate) =
+        let spoken =
             exchange(&target, "audio/speech", Body::Json(body), SPEECH_TIMEOUT, None, async |response, host| {
                 let wav = read_body(response, host, SPEECH_BODY_LIMIT).await?;
                 contract::decode_voice_server_wav(&wav)
                     .ok_or_else(|| ServerFailure::address(host_text("error.voice.server.invalidAudio", host)))
             })
             .await?;
-        Ok(json!({ "pcm": bytes::encode(&pcm), "sampleRate": sample_rate }))
+        Ok(spoken)
     }
 
     /// `#keyFor(connection)`: the typed key, else the saved key when the address has the saved server's origin.

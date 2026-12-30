@@ -501,7 +501,7 @@ async fn generate(
 ) -> Result<String, GenerationFailure> {
     let cwd = crate::live_voice::toolless::make_toolless_directory().map_err(GenerationFailure::Failed)?;
     let Some(mut events) = handle.take_events() else {
-        crate::live_voice::toolless::remove_toolless_directory(&cwd).ok();
+        crate::live_voice::toolless::discard_toolless_directory(cwd);
         return Err(GenerationFailure::failed("error.agent.profileDisconnected"));
     };
     let prepare = async {
@@ -512,9 +512,7 @@ async fn generate(
     };
     let result = turn(handle, &mut events, &cwd, model, ask, prepare, timeout).await;
     crate::live_voice::toolless::stop_toolless(handle.client.as_ref()).await;
-    if let Err(error) = crate::live_voice::toolless::remove_toolless_directory(&cwd) {
-        tracing::warn!(error, "A temporary generation folder was not removed.");
-    }
+    crate::live_voice::toolless::discard_toolless_directory(cwd);
     result
 }
 

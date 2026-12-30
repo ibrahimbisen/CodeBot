@@ -102,6 +102,9 @@ export interface ServerListProblem {
 /** The list was damaged and its good copy is in use, or there was no copy; a newer app wrote it; the read failed. */
 export const SERVER_LIST_PROBLEMS = ["restored", "lost", "newer", "unreadable"] as const;
 
+export const SERVER_CONNECTION_PATHS = ["direct", "tailscale", "relay"] as const;
+export type ServerConnectionPath = (typeof SERVER_CONNECTION_PATHS)[number];
+
 export interface ServerSummary {
   attention?: ServerAttention;
   notificationsMuted: boolean;
@@ -126,6 +129,7 @@ export interface ServerSummary {
   compatibility?: ServerCompatibility | null | undefined;
   issue?: ServerConnectionIssue | null;
   connectionSequence?: number;
+  connectionPath?: ServerConnectionPath;
   capabilitiesPending?: true;
   hostRestart?: { state: Exclude<HostRestartState, "none">; version: string | null } | null;
 }

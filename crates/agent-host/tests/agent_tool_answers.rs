@@ -28,6 +28,8 @@ async fn read_agent_names_the_browser_profiles() {
     let plain = world.tool_json("read_agent", json!({})).await;
     assert_eq!(plain["name"], json!("Ada"));
     assert_eq!(plain.get("browserProfileNames"), None);
+    assert_eq!(plain["computerUseReady"], json!(false));
+    assert!(plain["computerUseOff"].as_str().is_some_and(|text| text.contains("turn it on")), "{plain}");
     set_app_calls(&world.host, Some(Arc::new(BrowserProfiles)));
     let read = world.tool_json("read_agent", json!({})).await;
     assert_eq!(read["browserProfile"], json!({ "kind": "shared" }), "{read}");

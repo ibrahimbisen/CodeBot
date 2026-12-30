@@ -67,7 +67,11 @@ const fleet: { server: ServerSummary; reading?: ComputerReading }[] = [
     reading: metrics(18, 11, 16, 12),
   },
   {
-    server: server("mini-1", "Mac mini (office)", { platform: "darwin", usageHandoff: true }),
+    server: server("mini-1", "Mac mini (office)", {
+      platform: "darwin",
+      usageHandoff: true,
+      connectionPath: "tailscale",
+    }),
     reading: metrics(42, 9, 16),
   },
   {
@@ -86,7 +90,7 @@ const fleet: { server: ServerSummary; reading?: ComputerReading }[] = [
   },
   { server: server("mini-2", "Mac mini (studio)", { platform: "darwin", state: "offline" }) },
   {
-    server: server("desk-1", "Gaming PC", { platform: "win32" }),
+    server: server("desk-1", "Gaming PC", { platform: "win32", connectionPath: "relay" }),
     reading: {
       ...metrics(91, 29, 32, 40),
       gpus: [

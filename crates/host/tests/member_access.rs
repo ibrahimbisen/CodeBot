@@ -13,6 +13,7 @@ use codebot_host::api_routes::agents::{AttachmentOwners, Caller, TeamAgentApi};
 use codebot_host::api_routes::app_calls::TeamAppCalls;
 use codebot_host::api_routes::browser::{ControlEnded, StartedView, TabAction, TabHolder, TeamBrowser, ViewEvent, ViewOptions};
 use codebot_host::api_routes::live_voice::TeamLiveVoice;
+use codebot_host::api_routes::voice_server::TeamVoiceServer;
 use codebot_host::api_server::LoopbackTeamApi;
 use codebot_host::browser_view::TeamBrowserControl;
 use codebot_host::ports::{BoxFuture, IdleRemoteScreen, NoBrowser, NoMemberStores, TeamApi};
@@ -1111,4 +1112,44 @@ async fn a_member_talks_by_voice_to_an_agent_until_the_connection_or_the_access_
         *voice.refuse.lock().unwrap() = Some(failure);
         assert_eq!(json_of(start("viewer", OPEN).await), answer);
     }
+}
+
+#[derive(Default)]
+struct OwnVoiceServer(Mutex<Vec<String>>);
+
+impl TeamVoiceServer for OwnVoiceServer {
+    fn status(&self) -> Value {
+        json!({ "dictation": true, "speech": true, "transcriptionModel": "whisper", "speechModel": "kokoro", "voice": "af" })
+    }
+    fn transcribe(&self, wav: Vec<u8>, language: String) -> BoxFuture<'_, Result<Value, ServiceFailure>> {
+        self.0.lock().unwrap().push(format!("transcribe {} {language}", wav.len()));
+        Box::pin(async { Ok(json!({ "text": "Hello" })) })
+    }
+    fn speak(&self, text: String) -> BoxFuture<'_, Result<Vec<u8>, ServiceFailure>> {
+        self.0.lock().unwrap().push(format!("speak {text}"));
+        Box::pin(async { Ok(b"RIFF".to_vec()) })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_an_owner_or_an_admin_uses_the_voice_server_of_this_computer() {
+    let setup = setup().await;
+    let status = "/v1/voice-server/status";
+    assert_eq!(setup.send("owner", "POST", status, Some(json!({}))).await.0, 400, "no voice server is served");
+    let voice = Arc::new(OwnVoiceServer::default());
+    setup.api.routes().set_voice_server(voice.clone());
+    let speak = json!({ "text": "Good morning", "address": "http://192.168.1.1/" });
+    for who in ["chatter", "viewer", "outsider"] {
+        assert_eq!(setup.send(who, "POST", status, Some(json!({}))).await.0, 403, "{who}");
+        assert_eq!(setup.send(who, "POST", "/v1/voice-server/speak", Some(speak.clone())).await.0, 403, "{who}");
+        assert_eq!(setup.send(who, "POST", "/v1/voice-server/transcribe?language=tr", Some(json!({}))).await.0, 403, "{who}");
+    }
+    assert!(voice.0.lock().unwrap().is_empty(), "a refused request reaches no voice server");
+    let (code, body) = setup.send("owner", "POST", status, Some(json!({}))).await;
+    assert_eq!((code, serde_json::from_str::<Value>(&body).unwrap()), (200, voice.status()));
+    let (code, body) = setup.send("owner", "POST", "/v1/voice-server/transcribe?language=tr", Some(json!({}))).await;
+    assert_eq!((code, serde_json::from_str::<Value>(&body).unwrap()), (200, json!({ "text": "Hello" })));
+    assert_eq!(setup.send("owner", "POST", "/v1/voice-server/speak", Some(speak)).await, (200, "RIFF".to_string()));
+    assert_eq!(setup.send("owner", "POST", "/v1/voice-server/speak", Some(json!({ "text": " " }))).await.0, 400);
+    assert_eq!(*voice.0.lock().unwrap(), ["transcribe 2 tr", "speak Good morning"]);
 }

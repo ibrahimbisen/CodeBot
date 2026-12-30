@@ -29,6 +29,7 @@ the Team API). Server mode uses this path and adds no second one.
 | Reply rule and step details of a reply | `reply-rule-v1`, `turn-step-details-v1` | `route-replies.ts` | `reply-handlers.ts` |
 | Live Pages of the host's Cloud Sync account (read-only: list, folders, pictures, page) | `live-pages-v1` | `crates/host/src/api_routes/live_pages.rs` | none (the phone app) |
 | Velm boards of the host (read-only: state, board list, a picture of one board) | `velm-v1` | `crates/host/src/api_routes/velm.rs` | none (the phone app) |
+| Voice server of the host for dictation and spoken replies of another computer | `voice-server-v1` | `crates/host/src/api_routes/voice_server.rs` | `crates/voice/src/joined.rs` |
 | Working style | `working-style-v1` | `route-working-style.ts` | `reply-handlers.ts` |
 | Folder lock level | `projects-v1` (access level of the project) | enforced by the engine on the server | none needed |
 | Status of the engine and usage | existing `/v1/agents/status` and usage routes | existing | existing |
@@ -36,6 +37,12 @@ the Team API). Server mode uses this path and adds no second one.
 The new routes need an administrator of the server. A member gets 403 and a client without the
 capability gets 400 with a catalog message. The contracts are in `packages/contracts/src/team-protocol/`
 (`explorer-v1.ts`, `slash-commands-v1.ts`, `replies-v1.ts`).
+
+In Settings → Voice → Voice server, a person can choose a computer in place of an address. Their recordings and the text
+of the replies then go to that computer over the encrypted connection, and it calls the voice server in its own settings.
+The request never has an address, a key or a model, so it cannot make the host open another device of the network. A
+computer does not pass on a voice server that it uses through a third computer. The choice shows only for an online
+computer that the person owns or administers and that has the capability.
 
 Limits on a joined server:
 
@@ -347,8 +354,8 @@ server over WebRTC (`crates/servers/src/webrtc.rs`, the hidden page of `crates/t
 server, and for a server of this computer that is registered at the account, the members, roles and
 invitations are managed at the account service, not at the host's Team API, as in the Electron app. The
 WebRTC sessions are kept between runs (`codebot-remote-sessions-v1.bin`, encrypted; Settings turns this off,
-and a sign-out removes them). Each connect writes its phases to `logs/trace.ndjson` (`remote-connect:*`) for
-the diagnostics. The remote screen of a WebRTC server opens through a viewer proxy on `127.0.0.1`
+and a sign-out removes them). Each connect writes its phases to `logs/trace.ndjson` (`remote-connect:*`, a
+failed one with its `reason`) for the diagnostics. The remote screen of a WebRTC server opens through a viewer proxy on `127.0.0.1`
 (`crates/servers/src/remote_desktop/viewer_proxy.rs`, as `remote-viewer-proxy.ts`): the viewer page and its requests
 go to the host as Team API requests, and the stream socket goes over the `desktop` channel. A session that the app
 closes waits at most 5 seconds for the host, so a lost host does not hold the quit.

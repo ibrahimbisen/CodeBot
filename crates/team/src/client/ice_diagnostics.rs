@@ -41,6 +41,12 @@ fn slice_utf16(text: &str, count: usize) -> &str {
     text
 }
 
+const OTHER_ADAPTER_ERROR: &str = "Address not associated with the desired network interface";
+
+pub fn is_other_adapter_error(error_text: &str) -> bool {
+    error_text.starts_with(OTHER_ADAPTER_ERROR)
+}
+
 /// `iceServerErrorDetail(url, errorCode, errorText)`: `<scheme>:<service host or [host]><port and transport>
 /// <code> <text>`, the text with addresses replaced, trimmed and cut to 120 characters.
 pub fn ice_server_error_detail(url: &str, error_code: f64, error_text: &str) -> String {

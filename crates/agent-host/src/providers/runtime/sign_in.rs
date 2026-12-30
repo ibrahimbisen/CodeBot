@@ -857,7 +857,7 @@ impl ProviderRuntime {
                 self.cancel_cli_login(provider, None).await;
                 let io = self.io.clone();
                 let owner = provider.to_string();
-                let page = (provider == "antigravity").then_some(open);
+                let page = (provider == "antigravity" && google_sign_in_by_codebot(cfg!(windows), on_host)).then_some(open);
                 self.start_cli_login(provider, move |cli| {
                     Box::pin(async move { start_acp_authentication(&io, &owner, &cli, fresh, page, false, &[]).await })
                 })
@@ -1800,6 +1800,15 @@ fn merge_output(
     merged
 }
 
+pub(super) fn google_sign_in_by_codebot(windows: bool, on_host: bool) -> bool {
+    on_host || !windows
+}
+
+fn first_on_path(windows: bool, folder: &str, path: &str) -> String {
+    let separator = if windows { ';' } else { ':' };
+    if path.is_empty() { folder.to_owned() } else { format!("{folder}{separator}{path}") }
+}
+
 /// `startAcpAuthentication(...)`: the ACP `authenticate` dialogue (Antigravity `oauth-personal`, Cursor
 /// `cursor_login`). With `page`, the Google page that the agent opens goes to it (`googleSignInByCodeBot`).
 pub(super) async fn start_acp_authentication(
@@ -1868,7 +1877,7 @@ async fn start_acp_dialogue(
             .map(|(_, path)| path)
             .or_else(|| std::env::var("PATH").ok())
             .unwrap_or_default();
-        let joined = if path.is_empty() { folder.display().to_string() } else { format!("{}:{path}", folder.display()) };
+        let joined = first_on_path(cfg!(windows), &folder.display().to_string(), &path);
         env.push(("PATH".into(), joined));
         opener = Some(folder.clone());
         folders.push(folder);
@@ -2197,6 +2206,20 @@ mod tests {
         assert!(script.starts_with("@echo off\r\n") && script.contains(r#">>"%~dp0page" echo(!address!"#), "{script}");
         let (name, script) = browser_script(false, Path::new("/tmp/it's/page"));
         assert_eq!((name, script.as_str()), ("browser.sh", "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '/tmp/it'\\''s/page'\n"));
+    }
+
+    #[test]
+    fn the_folder_with_the_opener_stands_first_on_the_path() {
+        assert_eq!(first_on_path(false, "/tmp/a", "/usr/bin:/bin"), "/tmp/a:/usr/bin:/bin");
+        assert_eq!(first_on_path(true, r"C:\Temp\a", r"C:\Windows;D:\bin"), r"C:\Temp\a;C:\Windows;D:\bin");
+        assert_eq!(first_on_path(true, r"C:\Temp\a", ""), r"C:\Temp\a");
+    }
+
+    #[test]
+    fn on_windows_the_agent_opens_the_google_page_itself() {
+        assert!(!google_sign_in_by_codebot(true, false));
+        assert!(google_sign_in_by_codebot(true, true));
+        assert!(google_sign_in_by_codebot(false, false));
     }
 
     #[tokio::test]

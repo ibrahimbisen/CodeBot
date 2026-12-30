@@ -242,7 +242,12 @@ export function createSettingsVoiceStore(active: () => boolean) {
     save({ modelId });
     const server = state.server;
     if (server?.routes.dictation)
-      void saveServer({ address: server.address, apiKey: null, routes: { ...server.routes, dictation: false } });
+      void saveServer({
+        address: server.address,
+        apiKey: null,
+        ...(server.serverId ? { serverId: server.serverId } : {}),
+        routes: { ...server.routes, dictation: false },
+      });
   }
 
   function setCodexLive(codexLive: boolean): void {

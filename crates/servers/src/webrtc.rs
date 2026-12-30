@@ -26,7 +26,7 @@ use codebot_app_services::AppServices;
 use codebot_team::framing::{self, AuthFrame, AuthTranscript, EventFrame, RpcFrame};
 use codebot_team_webrtc::bridge::{Bridge, ListenerId};
 use codebot_team_webrtc::files::{FileTransfer, IncomingWatch, Progress};
-use codebot_team_webrtc::messages::{Binding, BridgeEvent, Channel, ConnectInput, PeerSide};
+use codebot_team_webrtc::messages::{Binding, BridgeEvent, Channel, ConnectInput, LinkPath, PeerSide};
 use codebot_team_webrtc::page::Payload;
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
@@ -60,6 +60,7 @@ pub(crate) enum TransportEvent {
     Disconnected(String),
     Interrupted(String),
     Restored(String),
+    PathChanged,
     ConnectFailed(String, Failure),
     HostWaiting(String),
     ServiceAnswered,
@@ -496,6 +497,10 @@ impl Transport {
         lock(&self.0.wired).as_ref().is_some_and(|wired| wired.bridge.home_network(host_id))
     }
 
+    pub(crate) fn link_path(&self, host_id: &str) -> Option<LinkPath> {
+        lock(&self.0.wired).as_ref().and_then(|wired| wired.bridge.link_path(host_id))
+    }
+
     /// Whether this process has the hidden page (the shell set the app bridge).
     pub(crate) fn available(&self) -> bool {
         lock(&self.0.wired).is_some() || codebot_team_webrtc::app_bridge().is_some()
@@ -906,7 +911,7 @@ impl TInner {
                 }
                 (report, ours_cancelled || closed)
             };
-            self.trace.fail(&host_id, trace_id, if cancelled { "cancelled" } else { "error" });
+            self.trace.fail(&host_id, trace_id, if cancelled { "cancelled" } else { "error" }, failure.reference().as_deref());
             if report {
                 self.emit(TransportEvent::ConnectFailed(host_id, failure.clone()));
             }
@@ -1344,6 +1349,12 @@ impl TInner {
             BridgeEvent::Disconnected { peer_id } => self.on_disconnected(peer_id),
             BridgeEvent::PathLost { peer_id } => self.on_path_lost(peer_id),
             BridgeEvent::PathRestored { peer_id } => self.on_path_restored(peer_id),
+            BridgeEvent::Path { peer_id, .. } => {
+                let known = self.state().active.contains_key(peer_id);
+                if known {
+                    self.emit(TransportEvent::PathChanged);
+                }
+            }
             BridgeEvent::Heard { peer_id } => {
                 let mut state = self.state();
                 if state.active.contains_key(peer_id) {

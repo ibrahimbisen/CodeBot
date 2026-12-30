@@ -76,6 +76,8 @@ pub fn relaunch_arguments(own: &[String], second: &[String], options: &deep_link
     arguments
 }
 
+pub type Installer = Box<dyn FnOnce() -> Result<(), String> + Send>;
+
 /// The quit and window flags of the main process (`isQuitting`, `windowsKeptHidden`, `closeConfirmed`, the open
 /// confirmations, `hiddenWhileWorking`, `relaunchRequested`).
 #[derive(Default)]
@@ -86,6 +88,7 @@ pub struct Life {
     close_confirmation_open: AtomicBool,
     quit_confirmation_open: AtomicBool,
     relaunch: Mutex<Option<Vec<String>>>,
+    installer: Mutex<Option<Installer>>,
 }
 
 impl Life {
@@ -114,6 +117,19 @@ impl Life {
 
     fn take_relaunch(&self) -> Option<Vec<String>> {
         self.relaunch.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    fn keep_installer(&self, installer: Installer) {
+        *self.installer.lock().unwrap_or_else(|e| e.into_inner()) = Some(installer);
+    }
+
+    fn installs(&self) -> bool {
+        self.installer.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
+    fn run_installer(&self) -> Option<Result<(), String>> {
+        let installer = self.installer.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+        Some(installer())
     }
 }
 
@@ -245,10 +261,11 @@ pub fn relaunch(app: &AppHandle) {
     quit(app, "quit");
 }
 
-/// After `tauri-plugin-updater` replaced the app's files (macOS, Linux; the Windows installer ends this process
-/// itself): the quit for the update, then the new version starts (`quitAndInstall(false, true)`).
 #[cfg_attr(not(feature = "updater"), allow(dead_code))]
-pub fn relaunch_after_update(app: &AppHandle) {
+pub fn relaunch_after_update(app: &AppHandle, installer: Option<Installer>) {
+    if let (Some(early), Some(installer)) = (life(app), installer) {
+        early.life.keep_installer(installer);
+    }
     request_own_relaunch(app);
     quit(app, "update");
 }
@@ -267,7 +284,22 @@ pub fn record_exit(reason: &str) {
         return;
     }
     super::start_attempts::quitting();
+    super::restart_guard::quitting();
+    if windows_shuts_down() {
+        super::run_marker::os_shutdown();
+    }
     super::run_marker::quitting(reason);
+}
+
+#[allow(unsafe_code)]
+fn windows_shuts_down() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
+        unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
+    }
+    #[cfg(not(windows))]
+    false
 }
 
 /// `SHUTDOWN_DEADLINE_MS`.
@@ -325,8 +357,11 @@ fn force_exit_after_shutdown_deadline(app: &AppHandle) {
             None => tracing::error!("No quit step started: the exit event of the app did not come."),
         }
         super::run_marker::quit_timed_out();
-        start_relaunch(&app);
-        std::process::exit(super::background_at_exit(&app).unwrap_or(0));
+        let service_starts_again = start_relaunch(&app);
+        if INSTALLER_RUNS.load(Ordering::SeqCst) {
+            std::thread::sleep(INSTALLER_DEADLINE);
+        }
+        std::process::exit(exit_code(service_starts_again, super::background_at_exit(&app)).unwrap_or(0));
     });
     if let Err(error) = started {
         tracing::warn!(%error, "the quit deadline did not start");
@@ -381,6 +416,9 @@ pub fn exit_request(code: Option<i32>, macos: bool, quitting: bool) -> ExitReque
 /// `RunEvent::ExitRequested`: true when the exit must not happen. Without a code the last window has closed: macOS
 /// keeps running (`window-all-closed` quits only elsewhere). Any other exit is the quit.
 pub fn on_exit_requested(app: &AppHandle, code: Option<i32>) -> bool {
+    if code.is_none() && !quitting(app) && super::window_rebuild::runs() {
+        return true;
+    }
     let decision = exit_request(code, cfg!(target_os = "macos"), quitting(app));
     if decision == ExitRequest::Stay {
         return true;
@@ -408,17 +446,68 @@ pub fn on_exit(app: &AppHandle) {
     // The end of `prepareForShutdown`: this run ended cleanly.
     super::run_marker::clean();
     super::single_instance::on_exit();
-    start_relaunch(app);
-    if let Some(code) = super::background_at_exit(app) {
+    if life(app).is_some_and(|early| early.life.installs()) {
+        app.cleanup_before_exit();
+    }
+    let service_starts_again = start_relaunch(app);
+    if let Some(code) = exit_code(service_starts_again, super::background_at_exit(app)) {
         std::process::exit(code);
     }
 }
 
+static INSTALLER_RUNS: AtomicBool = AtomicBool::new(false);
+const INSTALLER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn run_installer(life: &Life) -> bool {
+    if !life.installs() {
+        return false;
+    }
+    quit_step("installer");
+    codebot_bridge::runtime::hold_watchdogs();
+    INSTALLER_RUNS.store(true, Ordering::SeqCst);
+    let result = life.run_installer();
+    INSTALLER_RUNS.store(false, Ordering::SeqCst);
+    match result {
+        Some(Ok(())) => true,
+        Some(Err(error)) => {
+            tracing::error!(%error, "the update was not installed: the version that is there starts again");
+            false
+        }
+        None => false,
+    }
+}
+
+fn exit_code(service_starts_again: bool, background: Option<i32>) -> Option<i32> {
+    if service_starts_again { Some(super::background::EXIT_START_AGAIN) } else { background }
+}
+
+#[cfg(target_os = "linux")]
+fn runs_in_desktop_service() -> bool {
+    std::fs::read_to_string("/proc/self/cgroup").is_ok_and(|groups| in_service(&groups, codebot_screen_x11::service::UNIT))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn runs_in_desktop_service() -> bool {
+    false
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn in_service(groups: &str, unit: &str) -> bool {
+    groups.lines().any(|line| line.split('/').any(|group| group == unit))
+}
+
 /// Starts the app again when a relaunch was asked (an update, a restart, a second launch during the quit). The single
 /// instance lock is given up first, so the new process takes it. Only the first call starts it.
-fn start_relaunch(app: &AppHandle) {
-    let Some(arguments) = life(app).and_then(|early| early.life.take_relaunch()) else { return };
+fn start_relaunch(app: &AppHandle) -> bool {
+    let Some(arguments) = life(app).and_then(|early| early.life.take_relaunch()) else { return false };
     super::single_instance::release();
+    if life(app).is_some_and(|early| run_installer(&early.life)) {
+        return false;
+    }
+    if runs_in_desktop_service() {
+        tracing::info!("the service starts the app again after the exit");
+        return true;
+    }
     tracing::info!("the app starts again after the exit");
     match tauri::process::current_binary(&app.env()) {
         Ok(program) => {
@@ -428,6 +517,7 @@ fn start_relaunch(app: &AppHandle) {
         }
         Err(error) => tracing::error!(%error, "the relaunch has no program path"),
     }
+    false
 }
 
 /// The environment variable that tells the new process that it was started by a relaunch (an update or a restart):
@@ -571,7 +661,7 @@ pub fn on_main_window_event(window: &WebviewWindow, event: &WindowEvent) {
                 }
             }
             // `attachQuitOnMainWindowClose`: off macOS the app quits with its main window.
-            if !cfg!(target_os = "macos") && !quitting(app) {
+            if !cfg!(target_os = "macos") && !quitting(app) && !super::window_rebuild::runs() {
                 quit(app, "main_window_closed");
             }
         }
@@ -711,6 +801,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_relaunch_in_the_desktop_service_leaves_the_start_to_the_service() {
+        let unit = "codebot-desktop.service";
+        let service = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/codebot-desktop.service\n";
+        let session = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-codebot-4711.scope\n";
+        assert!(in_service(service, unit));
+        assert!(!in_service(session, unit));
+        assert!(!in_service("", unit));
+        assert_eq!(exit_code(true, None), Some(super::super::background::EXIT_START_AGAIN));
+        assert_eq!(exit_code(false, None), None);
+        assert_eq!(exit_code(false, Some(0)), Some(0));
+    }
+
+    #[test]
     fn the_second_launch_follows_electron() {
         assert_eq!(second_launch_response(true, true, true, true), SecondLaunch::Ignore);
         assert_eq!(second_launch_response(false, true, true, true), SecondLaunch::Relaunch);
@@ -814,6 +917,33 @@ mod tests {
         assert!(!gate.hold(true, Some(0)));
     }
 
+    static QUIT_STEP_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn own_quit_step() -> std::sync::MutexGuard<'static, ()> {
+        QUIT_STEP_TESTS.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn an_installer_waits_for_the_end_of_the_quit_and_runs_once() {
+        let _own = own_quit_step();
+        let life = Life::default();
+        assert!(!run_installer(&life));
+        let runs = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let ran = std::sync::Arc::clone(&runs);
+        life.keep_installer(Box::new(move || {
+            ran.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }));
+        assert!(life.request_relaunch(vec![]));
+        assert_eq!(runs.load(Ordering::SeqCst), 0);
+        assert!(run_installer(&life));
+        assert!(!run_installer(&life));
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        life.keep_installer(Box::new(|| Err("no installer".to_owned())));
+        assert!(!run_installer(&life), "the version that is there starts again");
+        assert_eq!(life.take_relaunch(), Some(vec![]));
+    }
+
     #[test]
     fn the_relaunch_takes_the_link_of_the_second_launch() {
         let options = deep_links::InviteOptions::default();
@@ -835,6 +965,7 @@ mod tests {
     /// A quit step that hangs does not hold the quit; the deadline can name the step that did not end.
     #[test]
     fn a_hanging_quit_step_is_left_after_its_limit() {
+        let _own = own_quit_step();
         let limit = std::time::Duration::from_millis(200);
         assert!(run_quit_step("quick", limit, || {}));
         let started = std::time::Instant::now();

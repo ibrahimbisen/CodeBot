@@ -5,6 +5,8 @@ import type { AppProps } from "./app-providers";
 import { setDrawsOnCpu } from "./motion-preference";
 import { createSimpleContext } from "./simple-context";
 
+const CPU_DRAWING_CHECK_MS = 10_000;
+
 const Platform = createSimpleContext({
   name: "Platform",
   init: (props: AppProps & { appInfo?: AppInfo }) => {
@@ -12,6 +14,18 @@ const Platform = createSimpleContext({
     const [appFocused, setAppFocused] = createSignal(document.hasFocus());
     let infoFromHost = false;
     let appFrame: HTMLDivElement | undefined;
+    let cpuDrawingCheck: number | undefined;
+
+    const checkCpuDrawingAfterFirstFrames = () => {
+      cpuDrawingCheck = window.setTimeout(() => {
+        void appPort()
+          .getAppInfo()
+          .then((info) => {
+            if (info.softwareRendering) setDrawsOnCpu(true);
+          })
+          .catch(() => {});
+      }, CPU_DRAWING_CHECK_MS);
+    };
 
     onSettled(() => {
       const handleBlur = () => flush(() => setAppFocused(false));
@@ -24,6 +38,7 @@ const Platform = createSimpleContext({
           .then((info) => {
             infoFromHost = true;
             if (info.softwareRendering) setDrawsOnCpu(true);
+            else if (info.platform === "linux") checkCpuDrawingAfterFirstFrames();
             setAppInfo(info);
           })
           .catch(() =>
@@ -35,6 +50,7 @@ const Platform = createSimpleContext({
             }),
           );
       return () => {
+        window.clearTimeout(cpuDrawingCheck);
         window.removeEventListener("blur", handleBlur);
         window.removeEventListener("focus", handleFocus);
       };

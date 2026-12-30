@@ -8,6 +8,7 @@
 //!   (fail fast), so the process shuts down instead of running half alive.
 //! - A watchdog thread ends the process if shutdown takes too long.
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -107,12 +108,20 @@ impl Supervisor {
 pub fn arm_watchdog(deadline: Duration, code: i32) {
     let spawned = std::thread::Builder::new().name("shutdown-watchdog".into()).spawn(move || {
         std::thread::sleep(deadline);
-        eprintln!("codebot-core: shutdown took longer than {deadline:?}, forcing exit");
-        std::process::exit(code);
+        if !HELD.load(Ordering::SeqCst) {
+            eprintln!("codebot-core: shutdown took longer than {deadline:?}, forcing exit");
+            std::process::exit(code);
+        }
     });
     if let Err(error) = spawned {
         eprintln!("codebot-core: cannot start the watchdog thread: {error}");
     }
+}
+
+static HELD: AtomicBool = AtomicBool::new(false);
+
+pub fn hold_watchdogs() {
+    HELD.store(true, Ordering::SeqCst);
 }
 
 /// The signals that ask the process to stop: SIGTERM (`kill <pid>`), SIGINT (Ctrl+C) and SIGHUP (the terminal closed)
