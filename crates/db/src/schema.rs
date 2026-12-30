@@ -241,26 +241,42 @@ fn validate_applied_versions(versions: &[i64], latest: i64) -> Result<()> {
     Ok(())
 }
 
-/// `withTransaction`: BEGIN IMMEDIATE, or a savepoint inside an open transaction.
-pub fn with_transaction<T>(db: &Connection, work: impl FnOnce() -> Result<T>) -> Result<T> {
-    let nested = !db.is_autocommit();
-    db.execute_batch(if nested { "SAVEPOINT codebot_savepoint" } else { "BEGIN IMMEDIATE" })?;
-    match work() {
-        Ok(value) => {
-            db.execute_batch(if nested { "RELEASE codebot_savepoint" } else { "COMMIT" })?;
-            Ok(value)
-        }
-        Err(error) => {
-            if !db.is_autocommit() {
-                let _ = db.execute_batch(if nested {
-                    "ROLLBACK TO codebot_savepoint; RELEASE codebot_savepoint"
-                } else {
-                    "ROLLBACK"
-                });
-            }
-            Err(error)
+pub struct OpenTransaction<'a> {
+    db: &'a Connection,
+    nested: bool,
+}
+
+impl<'a> OpenTransaction<'a> {
+    pub fn begin(db: &'a Connection) -> rusqlite::Result<Self> {
+        let nested = !db.is_autocommit();
+        db.execute_batch(if nested { "SAVEPOINT codebot_savepoint" } else { "BEGIN IMMEDIATE" })?;
+        Ok(Self { db, nested })
+    }
+
+    pub fn commit(self) -> rusqlite::Result<()> {
+        self.db.execute_batch(if self.nested { "RELEASE codebot_savepoint" } else { "COMMIT" })?;
+        std::mem::forget(self);
+        Ok(())
+    }
+}
+
+impl Drop for OpenTransaction<'_> {
+    fn drop(&mut self) {
+        if !self.db.is_autocommit() {
+            let _ = self.db.execute_batch(if self.nested {
+                "ROLLBACK TO codebot_savepoint; RELEASE codebot_savepoint"
+            } else {
+                "ROLLBACK"
+            });
         }
     }
+}
+
+pub fn with_transaction<T>(db: &Connection, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    let open = OpenTransaction::begin(db)?;
+    let value = work()?;
+    open.commit()?;
+    Ok(value)
 }
 
 fn foreign_key_violations(db: &Connection) -> Result<BTreeMap<String, i64>> {

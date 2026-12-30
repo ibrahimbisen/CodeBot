@@ -869,6 +869,12 @@ impl<S: ConversationStore> ConversationRuntime<S> {
         }
     }
 
+    pub fn roll_back_open_transactions(&mut self) {
+        while !self.pending.is_empty() {
+            self.fail(None);
+        }
+    }
+
     /// Ends the innermost open transaction: `ok` commits (the snapshot is stored and published, at once for the outermost
     /// or a nested one without an owner, queued on the outer transaction otherwise); not `ok` rolls back.
     pub fn end_transaction(&mut self, tx: Transaction, ok: bool) -> Res<()> {
