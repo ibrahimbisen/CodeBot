@@ -140,6 +140,23 @@ pub(super) fn problem(value: Option<&Value>) -> Option<String> {
 mod tests {
     use serde_json::Value;
 
+    #[test]
+    fn a_step_that_does_not_fit_in_an_hour_or_a_day_is_refused() {
+        let schedule = |amount: u32, unit: &str| {
+            serde_json::json!({
+                "kind": "advanced", "months": [1], "days": { "kind": "every-day" },
+                "time": { "kind": "every", "amount": amount, "unit": unit },
+            })
+        };
+        for (amount, unit, right) in [(59, "minutes", true), (90, "minutes", false), (23, "hours", true), (48, "hours", false)] {
+            let answer = super::super::routines::tool_schedule(Some(&schedule(amount, unit)));
+            assert_eq!(answer.is_ok(), right, "{amount} {unit}");
+            if let Err(error) = answer {
+                assert!(error.0.contains("interval kind"), "{}", error.0);
+            }
+        }
+    }
+
     /// The TypeScript run: `crates/agent-host/tools/record-routine-schedule.ts`.
     #[test]
     fn a_wrong_schedule_is_told_as_in_typescript() {
