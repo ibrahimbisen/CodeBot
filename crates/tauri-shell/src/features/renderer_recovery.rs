@@ -306,7 +306,17 @@ fn report_content_process(app: &AppHandle, label: &str, url: &url::Url) {
     });
 }
 
+#[cfg(target_os = "linux")]
+pub fn end_stuck_page(app: &AppHandle, label: &str) {
+    use webkit2gtk::WebViewExt;
+    let Some(window) = app.get_webview_window(label) else { return };
+    if let Err(error) = window.with_webview(|platform| platform.inner().terminate_web_process()) {
+        tracing::warn!(window = %label, %error, "The page was not ended");
+    }
+}
+
 /// Ends the content process of a page that does not answer. The stop then loads the page again.
+#[cfg(not(target_os = "linux"))]
 pub fn end_stuck_page(app: &AppHandle, label: &str) {
     let (app, label) = (app.clone(), label.to_owned());
     tauri::async_runtime::spawn(async move {
