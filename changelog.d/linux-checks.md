@@ -7,3 +7,5 @@
 - A frozen CodeBot window on Linux starts again by itself. Before, it stayed frozen.
 - A web server that an agent started on Linux keeps running when the agent is idle, also when the program `lsof` is
   not installed.
+- The file list on Linux keeps up with changes when many folders are open. Before, CodeBot could use up the file
+  watchers of the computer, and dev servers then failed to start.
