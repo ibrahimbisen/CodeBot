@@ -48,6 +48,12 @@ pub struct EventInput {
     pub occurred_at: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DatabaseSize {
+    pub bytes: i64,
+    pub free_bytes: i64,
+}
+
 pub struct CodeBotDb {
     pub path: PathBuf,
     conn: Connection,
@@ -145,6 +151,16 @@ impl CodeBotDb {
         )?;
         migrate_project_tables(conn, options.applied_at.as_deref())?;
         Ok(())
+    }
+
+    pub fn close(self) -> Result<()> {
+        self.conn.close().map_err(|(_, error)| DbError::Sqlite(error))
+    }
+
+    pub fn size(&self) -> Result<DatabaseSize> {
+        let pragma = |name: &str| self.conn.query_row(&format!("PRAGMA {name}"), [], |row| row.get::<_, i64>(0));
+        let page = pragma("page_size")?;
+        Ok(DatabaseSize { bytes: pragma("page_count")? * page, free_bytes: pragma("freelist_count")? * page })
     }
 
     pub fn connection(&self) -> &Connection {

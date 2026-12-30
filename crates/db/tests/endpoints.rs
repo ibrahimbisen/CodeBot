@@ -133,6 +133,47 @@ fn a_change_of_the_project_tables_gets_a_copy_too() {
 }
 
 #[test]
+fn a_quit_closes_the_database_so_that_the_next_start_does_not_check_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = MainDb::new(Some(dir.path().to_path_buf()));
+    main.call("db:memory.createManual", &json!({ "agentId": "a", "text": "likes tea" })).unwrap();
+    let wal = dir.path().join("codebot.db-wal");
+    assert!(wal.exists());
+    assert!(main.close(Duration::from_secs(5)));
+    assert!(!wal.exists());
+    assert_eq!(main.call("db:memory.count", &json!({ "agentId": "a" })).unwrap_err().message, "The database is closed.");
+    assert!(main.with_db(|_| ()).is_none());
+    assert!(!wal.exists());
+    assert!(main.close(Duration::ZERO));
+    let next = MainDb::new(Some(dir.path().to_path_buf()));
+    assert_eq!(next.call("db:memory.count", &json!({ "agentId": "a" })).unwrap(), json!(1));
+}
+
+#[test]
+fn a_quit_does_not_close_the_database_inside_a_transaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = MainDb::new(Some(dir.path().to_path_buf()));
+    main.call("db:init", &json!({})).unwrap();
+    std::thread::scope(|scope| {
+        let (begun, wait_for_begin) = std::sync::mpsc::channel();
+        let (end, wait_for_end) = std::sync::mpsc::channel::<()>();
+        let main = &main;
+        let writer = scope.spawn(move || {
+            main.leased(|| {
+                begun.send(()).unwrap();
+                wait_for_end.recv().unwrap();
+                main.call("db:memory.createManual", &json!({ "agentId": "a", "text": "likes tea" })).unwrap();
+            });
+        });
+        wait_for_begin.recv().unwrap();
+        assert!(!main.close(Duration::from_millis(30)));
+        end.send(()).unwrap();
+        writer.join().unwrap();
+        assert!(main.close(Duration::from_secs(5)));
+    });
+}
+
+#[test]
 fn every_listed_method_is_known_and_unknown_ones_are_refused() {
     let dir = tempfile::tempdir().unwrap();
     let main = MainDb::new(Some(dir.path().to_path_buf()));
