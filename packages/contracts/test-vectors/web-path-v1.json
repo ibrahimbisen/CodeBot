@@ -1,0 +1,75 @@
+{
+  "hostId": "host-1",
+  "sessionId": "session-1",
+  "linkId": "000102030405060708090a0b0c0d0e0f",
+  "clientEphemeralSecretKey": "893e28b9dc6ca8d611ab664754b8ceb7bac5117349a4439a6b0569da977c464a",
+  "hostEphemeralSecretKey": "bbdb4cdbd309f1a1f2e1456967fe288cadd6f712d65dc7b7793d5e63da6b375b",
+  "prologue": "5b22636f6465626f742d7765622d706174682d7631222c22686f73742d31222c2273657373696f6e2d31222c223030303130323033303430353036303730383039306130623063306430653066225d",
+  "clientHello": "0101000102030405060708090a0b0c0d0e0fca35def5ae56cec33dc2036731ab14896bc4c75dbb07a61f879f8e3afa4c7944",
+  "hostHello": "0102000102030405060708090a0b0c0d0e0f95ebc60d2b1fa672c1f46a8aa265ef51bfe38e7ccb39ec5be34069f14480884395365f63aa0f9f5a7100f4887109bd57",
+  "resume": {
+    "receivedThrough": 258,
+    "message": "0103000102030405060708090a0b0c0d0e0f0000000000000102"
+  },
+  "unknownLink": "0105000102030405060708090a0b0c0d0e0f",
+  "clientToHostKey": "19f88af6c8510409ecdcb7f5028eca1d8c10f29cc491cf8c479f53fc2d10602d",
+  "hostToClientKey": "800b5b76073c7f999ca52af5b78d1d7d6c9f401b6c6339e08ec25d664fda1761",
+  "binding": "codebot-web-path-v1 83ff29acb1483068dfa7b5ea6e97312a5be634cfe15dc8815c09b53ea6ad420e",
+  "records": [
+    {
+      "from": "client",
+      "sequence": 1,
+      "receivedThrough": 0,
+      "channel": "rpc",
+      "text": true,
+      "last": true,
+      "bytes": "7b7d",
+      "plain": "000000000000000001037b7d",
+      "message": "010400000000000000018d152985445b9c8efa8e504b0d6633ee8bec14f52d06dbaadd6512cb"
+    },
+    {
+      "from": "host",
+      "sequence": 1,
+      "receivedThrough": 1,
+      "channel": null,
+      "text": false,
+      "last": false,
+      "bytes": "",
+      "plain": "00000000000000010000",
+      "message": "0104000000000000000124f62a1507fcb98d72b28e061252f6f9af818ad3b517810aa5e5"
+    },
+    {
+      "from": "host",
+      "sequence": 2,
+      "receivedThrough": 1,
+      "channel": "events",
+      "text": true,
+      "last": false,
+      "bytes": "636166",
+      "plain": "00000000000000010202636166",
+      "message": "01040000000000000002a1f56c60459e4b7076c6eebeca780e1605c7196dade8272e10b61a696d"
+    },
+    {
+      "from": "host",
+      "sequence": 3,
+      "receivedThrough": 1,
+      "channel": "events",
+      "text": true,
+      "last": true,
+      "bytes": "c3a9",
+      "plain": "00000000000000010203c3a9",
+      "message": "0104000000000000000341c4aad37d4626810b22f433aad8844b550e17d16b215818e286de60"
+    },
+    {
+      "from": "client",
+      "sequence": 2,
+      "receivedThrough": 3,
+      "channel": "files",
+      "text": false,
+      "last": true,
+      "bytes": "00ff",
+      "plain": "0000000000000003030100ff",
+      "message": "01040000000000000002e8ad5d1b2e8521176541837f6a7c8e32ba56e29495ff8d9b450895ee"
+    }
+  ]
+}

@@ -2,6 +2,7 @@ import type { DiscordDelivery } from "./discord-api";
 import type { GitHubDeliveryStatus } from "./github-route";
 import type { TelegramCallFailure, TelegramCallMethod, TelegramCallParams, TelegramCallResult } from "./telegram-route";
 import type { RemoteMemberRole } from "./ticket";
+import type { WebPathRefusal } from "./web-path";
 import type { WebhookSignatureFormat } from "./webhook-route";
 
 export const SIGNAL_PROTOCOL_VERSION = 1;
@@ -91,7 +92,9 @@ export type SignalClientMessage =
       telegramRoute?: string;
       queueKey?: string;
       webhookFormats?: string[];
+      capabilities?: string[];
     }
+  | { type: "web-path-open"; version: SignalProtocolVersion; connectionId: string }
   | {
       type: "telegram-call";
       version: SignalProtocolVersion;
@@ -136,6 +139,21 @@ export type SignalServerMessage =
       reconnectGraceMs?: number;
     }
   | { type: "host-waiting"; version: SignalProtocolVersion; resumeToken: string }
+  | {
+      type: "web-path-offer";
+      version: SignalProtocolVersion;
+      connectionId: string;
+      pathId: string;
+      token: string;
+      expiresInMs: number;
+    }
+  | {
+      type: "web-path-refused";
+      version: SignalProtocolVersion;
+      connectionId: string;
+      reason: WebPathRefusal;
+      retryAfterMs: number;
+    }
   | {
       type: "peer-ready";
       version: SignalProtocolVersion;

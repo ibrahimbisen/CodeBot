@@ -18,6 +18,7 @@ import {
   TELEGRAM_UPDATE_BYTES_LIMIT,
   type TelegramCallResult,
 } from "./telegram-route";
+import { type WebPathRefusal, webPathId, webPathRefusal, webPathToken } from "./web-path";
 import {
   STANDARD_WEBHOOK_SIGNATURE_PATTERN,
   STANDARD_WEBHOOKS_FORMAT,
@@ -47,6 +48,24 @@ export function decodeSignalServerMessage(value: unknown): SignalServerMessage |
       };
     case "host-waiting":
       return { type: kind, version, resumeToken: identifier(value.resumeToken) };
+    case "web-path-offer":
+      if (!webPathId(value.pathId) || !webPathToken(value.token)) invalid();
+      return {
+        type: kind,
+        version,
+        connectionId: identifier(value.connectionId),
+        pathId: value.pathId,
+        token: value.token,
+        expiresInMs: duration(value.expiresInMs),
+      };
+    case "web-path-refused":
+      return {
+        type: kind,
+        version,
+        connectionId: identifier(value.connectionId),
+        reason: refusal(value.reason),
+        retryAfterMs: duration(value.retryAfterMs),
+      };
     case "peer-ready":
       return {
         type: kind,
@@ -219,6 +238,10 @@ function duration(value: unknown): number {
   const candidate = integer(value);
   if (candidate < 0 || candidate > 86_400_000) invalid();
   return candidate;
+}
+
+function refusal(value: unknown): WebPathRefusal {
+  return webPathRefusal(value) ?? invalid();
 }
 
 function flag(value: unknown): boolean {
