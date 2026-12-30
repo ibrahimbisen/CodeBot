@@ -7,6 +7,8 @@
 //! Windows, `AppData` and the PowerShell folders are refused too.
 use std::path::{Component, Path, PathBuf};
 
+const MAX_NUMBERED_FILES: usize = 1_000;
+
 /// Why a path was refused: the key of the error text.
 #[derive(Debug, PartialEq, Eq)]
 pub enum PathProblem {
@@ -111,9 +113,15 @@ fn allowed_place(path: &Path, home: Option<&Path>, data_folder: &Path) -> Result
     if clean_below(below) { Ok(()) } else { Err(PathProblem::Invalid) }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct Place {
+    pub file: PathBuf,
+    pub automatic: bool,
+}
+
 /// The file to write: `raw` as the person typed it, the folder the app keeps its data in, the workflow title and the
 /// time of the write (ISO, from `js::iso`).
-pub fn target(raw: &str, home: Option<&Path>, data_folder: &Path, title: &str, iso_time: &str) -> Result<PathBuf, PathProblem> {
+pub fn target(raw: &str, home: Option<&Path>, data_folder: &Path, title: &str, iso_time: &str) -> Result<Place, PathProblem> {
     let raw = raw.trim();
     if raw.is_empty() {
         return Err(PathProblem::Missing);
@@ -134,7 +142,8 @@ pub fn target(raw: &str, home: Option<&Path>, data_folder: &Path, title: &str, i
     if expanded.starts_with(data_folder) {
         return Err(PathProblem::Invalid);
     }
-    let file = if is_folder_name || expanded.is_dir() {
+    let automatic = is_folder_name || expanded.is_dir();
+    let file = if automatic {
         let time: String = iso_time.chars().take_while(|c| *c != '.').map(|c| if c == ':' { '-' } else { c }).collect();
         expanded.join(format!("{}-{time}.txt", file_stem(title)))
     } else if expanded.file_name().is_none() {
@@ -144,26 +153,51 @@ pub fn target(raw: &str, home: Option<&Path>, data_folder: &Path, title: &str, i
     };
     // The place is checked for the file itself, so a new file in the root of a disk or a sync folder is fine.
     allowed_place(&file, home, data_folder)?;
-    Ok(file)
+    Ok(Place { file, automatic })
 }
 
 /// The target for the app: `~` is the home folder of the person.
-pub fn target_here(raw: &str, data_folder: &Path, title: &str, iso_time: &str) -> Result<PathBuf, PathProblem> {
+pub fn target_here(raw: &str, data_folder: &Path, title: &str, iso_time: &str) -> Result<Place, PathProblem> {
     target(raw, home().as_deref(), data_folder, title, iso_time)
 }
 
-/// Writes the text and a final new line. The file is written beside its place and then moved, so a reader never sees
-/// half a file. The folders of the path are made when they are missing.
-pub fn write(path: &Path, text: &str) -> std::io::Result<()> {
+fn numbered(path: &Path, number: usize) -> PathBuf {
+    let stem = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+    let ending = path.extension().map(|ending| format!(".{}", ending.to_string_lossy())).unwrap_or_default();
+    path.with_file_name(format!("{stem} ({number}){ending}"))
+}
+
+fn reserve_free_name(path: &Path) -> std::io::Result<PathBuf> {
+    let mut candidate = path.to_path_buf();
+    for number in 2..=MAX_NUMBERED_FILES {
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&candidate) {
+            Ok(_) => return Ok(candidate),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => candidate = numbered(path, number),
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists))
+}
+
+pub fn write(place: &Place, text: &str) -> std::io::Result<PathBuf> {
+    let path = place.file.as_path();
     let folder = path.parent().ok_or_else(|| std::io::Error::other("The path has no folder."))?;
     std::fs::create_dir_all(folder)?;
     let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let temporary = folder.join(format!(".{name}.codebot-{}.tmp", std::process::id()));
+    let temporary = folder.join(format!(".{name}.codebot-{}.tmp", uuid::Uuid::new_v4()));
     let body = if text.ends_with('\n') { text.to_owned() } else { format!("{text}\n") };
-    std::fs::write(&temporary, body)?;
-    std::fs::rename(&temporary, path).inspect_err(|_| {
+    let remove_temporary = |_: &std::io::Error| {
         let _ = std::fs::remove_file(&temporary);
-    })
+    };
+    std::fs::write(&temporary, body).inspect_err(remove_temporary)?;
+    let file = if place.automatic { reserve_free_name(path).inspect_err(remove_temporary)? } else { path.to_path_buf() };
+    std::fs::rename(&temporary, &file).inspect_err(|error| {
+        remove_temporary(error);
+        if place.automatic {
+            let _ = std::fs::remove_file(&file);
+        }
+    })?;
+    Ok(file)
 }
 
 #[cfg(test)]
@@ -173,7 +207,7 @@ mod tests {
     const TIME: &str = "2026-12-16T10:20:30.123Z";
 
     fn go(raw: &str) -> Result<PathBuf, PathProblem> {
-        target(raw, Some(Path::new("/home/me")), Path::new("/home/me/data"), "Morning brief!", TIME)
+        target(raw, Some(Path::new("/home/me")), Path::new("/home/me/data"), "Morning brief!", TIME).map(|place| place.file)
     }
 
     #[cfg(unix)]
@@ -250,7 +284,7 @@ mod tests {
         let data = home.join("data");
         std::fs::create_dir_all(home.join("notes")).unwrap();
         std::fs::create_dir_all(home.join("AppData\\Roaming")).unwrap();
-        let go = |raw: &str| target(raw, Some(&home), &data, "Morning brief", TIME);
+        let go = |raw: &str| target(raw, Some(&home), &data, "Morning brief", TIME).map(|place| place.file);
         assert_eq!(go("~\\notes\\out.md"), Ok(home.join("notes\\out.md")));
         assert!(go("~/notes/").is_ok());
         assert!(go(&format!("{}\\notes\\out.md", home.display())).is_ok());
@@ -290,9 +324,23 @@ mod tests {
     fn the_text_is_written_with_a_new_line_and_the_folders_are_made() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a").join("b.txt");
-        write(&path, "one").unwrap();
-        write(&path, "two\n").unwrap();
+        let place = Place { file: path.clone(), automatic: false };
+        write(&place, "one").unwrap();
+        write(&place, "two\n").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "two\n");
         assert_eq!(std::fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn two_results_with_the_same_automatic_name_are_both_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let place = Place { file: folder.path().join("Brief-2026-12-16T10-20-30.txt"), automatic: true };
+        let first = write(&place, "one").unwrap();
+        let second = write(&place, "two").unwrap();
+        assert_eq!(first, place.file);
+        assert_eq!(second, folder.path().join("Brief-2026-12-16T10-20-30 (2).txt"));
+        assert_eq!(std::fs::read_to_string(first).unwrap(), "one\n");
+        assert_eq!(std::fs::read_to_string(second).unwrap(), "two\n");
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 2);
     }
 }

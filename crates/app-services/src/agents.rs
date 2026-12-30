@@ -1319,6 +1319,10 @@ pub trait AgentService: Send + Sync {
         None
     }
 
+    async fn try_workflow_delivery(&self, delivery_id: &str) -> Result<Option<Value>, ServiceError> {
+        Ok(self.workflow_delivery(delivery_id).await)
+    }
+
     /// The workflows' `stopDelivery(agentId, deliveryId)` (`stopHandoff` of application-services.ts): a delivery that
     /// has not ended is interrupted (`interrupt(agentId, turnId)`) when its turn runs, else taken out of the queue
     /// (`cancelQueuedMessage(agentId, deliveryId)`). Not ready: fails (the workflows log it and stop the step anyway).

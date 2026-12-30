@@ -17,6 +17,8 @@ export const messages = defineMessages("error.workflow", {
   "error.workflow.handoffFailed": "CodeBot could not send this step to its agent.",
   "error.workflow.agentStepEnded": "The agent's message for this step was removed before it answered.",
   "error.workflow.agentStepStopped": "The agent stopped before it answered this step. Run the step again.",
+  "error.workflow.agentAnswerUnread":
+    "CodeBot could not read the agent's answer to this step. Look in the chat of the agent before you run the step again.",
   "error.workflow.conditionUnclear": "The model did not answer yes or no.",
   "error.workflow.answerInvalid":
     "The answer did not have the fields that this step asks for: {fields}. Run the step again.",

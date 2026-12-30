@@ -24,7 +24,7 @@ use crate::fail::{Failure, Outcome};
 use crate::js;
 use crate::routine_results::{is_no_update_answer, result_text};
 use async_trait::async_trait;
-use codebot_app_services::{Events, Subscription};
+use codebot_app_services::{Events, ServiceError, Subscription};
 use codebot_db::store::CodeBotDb;
 use codebot_workflows::answers::{
     Answer, CHECK_FIELD, Reader, TemplateValues, answer_fields, answer_fields_of, answer_fix_ask, answer_json_schema,
@@ -39,6 +39,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock, Weak};
+use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 
 /// `RUST_PLAN_ROUNDS`: most plan rounds of one pass.
@@ -66,6 +67,8 @@ const ACCOUNT_NAME_LIMIT: usize = 120;
 const MODEL_IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];
 /// `AGENT_REASONING_EFFORTS`.
 const REASONING_EFFORTS: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+const UNREAD_RETRY: Duration = Duration::from_secs(10);
+const UNREAD_TIME: Duration = Duration::from_secs(120);
 const OPEN_RUN: &[&str] = &["running", "approval", "stopping"];
 
 // -------------------------------------------------------------------------------------------- late-bound sides
@@ -150,6 +153,12 @@ pub(super) struct Engine {
     message_starts: Mutex<HashMap<String, Vec<i64>>>,
     /// Run id -> the workflow ids that a Message trigger run came through (the origin of its message first).
     run_lineage: Mutex<HashMap<String, Vec<String>>>,
+    unread: Mutex<HashMap<String, Unread>>,
+}
+
+struct Unread {
+    since: Instant,
+    retry_planned: bool,
 }
 
 impl Engine {
@@ -211,6 +220,7 @@ impl Default for Engine {
             subscription: Mutex::new(None),
             message_starts: Mutex::default(),
             run_lineage: Mutex::default(),
+            unread: Mutex::default(),
         }
     }
 }
@@ -1099,6 +1109,35 @@ impl Workflows {
         Ok(if replaced { "sent" } else { "repeated" })
     }
 
+    fn forget_unread(&self, step_id: &str) {
+        self.engine.unread.lock().unwrap_or_else(PoisonError::into_inner).remove(step_id);
+    }
+
+    async fn read_later(self: &Arc<Self>, step: &Step, failure: &ServiceError) -> Outcome<bool> {
+        let (since, plan_retry) = {
+            let mut unread = self.engine.unread.lock().unwrap_or_else(PoisonError::into_inner);
+            let entry = unread.entry(step.id.clone()).or_insert_with(|| Unread { since: Instant::now(), retry_planned: false });
+            (entry.since, !std::mem::replace(&mut entry.retry_planned, true))
+        };
+        if since.elapsed() >= UNREAD_TIME {
+            self.forget_unread(&step.id);
+            return self.settle_async(step, StepEnd::failed(text("error.workflow.agentAnswerUnread"))).await;
+        }
+        if plan_retry && let Some(runtime) = self.runtime() {
+            tracing::warn!(step_id = %step.id, cause = %failure.message, "A workflow could not read the answer of an agent and tries again.");
+            let (this, step_id) = (Arc::downgrade(self), step.id.clone());
+            runtime.spawn(async move {
+                tokio::time::sleep(UNREAD_RETRY).await;
+                let Some(this) = this.upgrade() else { return };
+                if let Some(entry) = this.engine.unread.lock().unwrap_or_else(PoisonError::into_inner).get_mut(&step_id) {
+                    entry.retry_planned = false;
+                }
+                this.request_sweep();
+            });
+        }
+        Ok(false)
+    }
+
     /// `settleFromDelivery(step)`: true when the step ended.
     async fn settle_from_delivery(self: &Arc<Self>, step: Step) -> Outcome<bool> {
         let Some(delivery_id) = step.delivery_id.clone() else { return Ok(false) };
@@ -1106,9 +1145,17 @@ impl Workflows {
             return self.settle_async(&step, StepEnd::failed(text("error.workflow.agentMissing"))).await;
         };
         let agents = self.services.agents();
-        let Some(delivery) = agents.workflow_delivery(&delivery_id).await else {
-            return self.settle_async(&step, StepEnd::failed(text("error.workflow.agentStepEnded"))).await;
+        let delivery = match agents.try_workflow_delivery(&delivery_id).await {
+            Ok(Some(delivery)) => delivery,
+            Ok(None) => {
+                self.forget_unread(&step.id);
+                return self.settle_async(&step, StepEnd::failed(text("error.workflow.agentStepEnded"))).await;
+            }
+            Err(failure) => return self.read_later(&step, &failure).await,
         };
+        if delivery["status"] != "completed" {
+            self.forget_unread(&step.id);
+        }
         let turn_id = delivery["turnId"].as_str().filter(|turn| !turn.is_empty()).map(str::to_owned);
         if let Some(turn_id) = &turn_id {
             let (id, turn_id) = (step.id.clone(), turn_id.clone());
@@ -1129,9 +1176,13 @@ impl Workflows {
                     }
                 }
                 let answer = match &turn_id {
-                    Some(turn_id) => agents.turn_answer(&agent_id, turn_id).await.ok().flatten(),
+                    Some(turn_id) => match agents.turn_answer(&agent_id, turn_id).await {
+                        Ok(answer) => answer,
+                        Err(failure) => return self.read_later(&step, &failure).await,
+                    },
                     None => None,
                 };
+                self.forget_unread(&step.id);
                 let output = answer.filter(|answer| !is_no_update_answer(answer)).unwrap_or_default();
                 if fields.is_empty() {
                     return self.settle_async(&step, StepEnd::done(output)).await;
@@ -1468,8 +1519,8 @@ impl Workflows {
     async fn write_file(self: &Arc<Self>, step: Step, node: &Node) -> Outcome<()> {
         let workflow_id = step.workflow_id.clone();
         let title = self.blocking(move |this, db| Ok(this.title_of(db, &workflow_id))).await?;
-        let path = match file_output::target_here(&field_text(node, "path"), self.user_data(), &title, &js::iso(js::now_ms())) {
-            Ok(path) => path,
+        let place = match file_output::target_here(&field_text(node, "path"), self.user_data(), &title, &js::iso(js::now_ms())) {
+            Ok(place) => place,
             Err(problem) => {
                 self.settle_async(&step, StepEnd::failed(text(problem.key()))).await?;
                 return Ok(());
@@ -1480,10 +1531,10 @@ impl Workflows {
             return Ok(());
         }
         let body = step.input.clone();
-        let target = path.clone();
-        let written = tokio::task::spawn_blocking(move || file_output::write(&target, &body)).await;
+        let path = place.file.clone();
+        let written = tokio::task::spawn_blocking(move || file_output::write(&place, &body)).await;
         let end = match written {
-            Ok(Ok(())) => StepEnd::done(step.input.clone()),
+            Ok(Ok(_)) => StepEnd::done(step.input.clone()),
             Ok(Err(error)) => {
                 tracing::warn!(step_id = %step.id, path = %path.display(), cause = %error, "A workflow file output could not be written.");
                 StepEnd::failed(text("error.workflow.outputFileFailed"))
@@ -2346,6 +2397,9 @@ impl Workflows {
                 let step_id = input["stepId"].as_str().unwrap_or_default();
                 let failed = runs.step(step_id)?.ok_or_else(|| missing_error("error.workflow.stepMissing"))?;
                 if failed.status != "failed" && failed.status != "stopped" {
+                    return Err(refused_error("error.workflow.notRetryable"));
+                }
+                if runs.retried_by_another(step_id, input["requestId"].as_str().unwrap_or_default())? {
                     return Err(refused_error("error.workflow.notRetryable"));
                 }
                 let run = match &failed.run_id {

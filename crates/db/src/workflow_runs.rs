@@ -109,6 +109,12 @@ fn statement(op: &str) -> Option<(Mode, String)> {
         "step" => get(format!("{STEP_SELECT} WHERE step_id = ?")),
         "earlierSolo" => all(format!("{STEP_SELECT} WHERE run_id IS NULL AND workflow_id = ? AND node_id = ? AND rowid < ? ORDER BY rowid DESC LIMIT ?")),
         "earlierRun" => all(format!("{STEP_SELECT} WHERE run_id = ? AND node_id = ? AND attempt < ? ORDER BY attempt DESC LIMIT ?")),
+        "retriedByAnother" => get("SELECT 1 AS found FROM workflow_steps failed
+             JOIN workflow_steps newer ON newer.workflow_id = failed.workflow_id AND newer.node_id = failed.node_id
+               AND newer.run_id IS failed.run_id AND newer.rowid > failed.rowid
+             WHERE failed.step_id = ? AND NOT EXISTS (
+               SELECT 1 FROM workflow_steps same WHERE same.workflow_id = failed.workflow_id AND same.request_id = ?)
+             LIMIT 1".into()),
         "runningAgentStep" => get(format!("{STEP_SELECT} WHERE delivery_id = ? AND status = 'running' AND kind = 'agent'")),
         "keepAgentAnswer" => run("UPDATE workflow_steps SET output = ?, updated_at = ? WHERE step_id = ? AND delivery_id = ? AND status = 'running'".into()),
         "openSteps" => all(format!("{STEP_SELECT} WHERE status IN {OPEN_STEPS} ORDER BY created_at, step_id")),

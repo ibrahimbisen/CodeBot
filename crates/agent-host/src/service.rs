@@ -649,7 +649,11 @@ impl AgentService for AgentHost {
     }
 
     async fn workflow_delivery(&self, delivery_id: &str) -> Option<Value> {
-        crate::mailbox::service::workflow_delivery(self, delivery_id).await
+        crate::mailbox::service::workflow_delivery(self, delivery_id).await.ok().flatten()
+    }
+
+    async fn try_workflow_delivery(&self, delivery_id: &str) -> Result<Option<Value>, ServiceError> {
+        Ok(crate::mailbox::service::workflow_delivery(self, delivery_id).await?)
     }
 
     async fn workflow_attachment_path(&self, attachment_id: &str) -> Option<String> {
