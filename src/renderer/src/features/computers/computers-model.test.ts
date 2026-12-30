@@ -5,6 +5,7 @@ import {
   computerStats,
   computerStatsReadable,
   computersToAsk,
+  connectionPathText,
   driveName,
   remoteDesktopBlock,
   shortGpuName,
@@ -47,6 +48,17 @@ const metrics: MachineMetrics = {
   cpuMillicores: 8000,
   checkedAt: "2026-12-15T10:00:00.000Z",
 };
+
+describe("the path of a connection", () => {
+  it("names the path only while another computer is online and the path is known", () => {
+    expect(connectionPathText(server({ connectionPath: "direct" }))).toBe("remoteDesktop.stats.direct");
+    expect(connectionPathText(server({ connectionPath: "tailscale" }))).toBe("remoteDesktop.stats.tailscale");
+    expect(connectionPathText(server({ connectionPath: "relay" }))).toBe("remoteDesktop.stats.relay");
+    expect(connectionPathText(server({}))).toBeNull();
+    expect(connectionPathText(server({ connectionPath: "relay", state: "offline" }))).toBeNull();
+    expect(connectionPathText(server({ connectionPath: "direct", thisComputer: true }))).toBeNull();
+  });
+});
 
 describe("the stats of a computer", () => {
   it("shows loading bars until the first reading ends", () => {

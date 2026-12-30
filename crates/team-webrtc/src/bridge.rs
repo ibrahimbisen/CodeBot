@@ -21,7 +21,7 @@ use crate::drops::{self, Drops};
 use crate::error::{RtcError, RtcResult};
 use crate::messages::{
     BridgeEvent, BridgeMessage, Channel, Command, ConnectInput, IceServer, IcePolicy, IncomingConnection,
-    PathKind, decode_bridge_message,
+    LinkPath, PathKind, decode_bridge_message,
 };
 use crate::page::{PageEvent, PageHost, PageInbox, PageMessage, PagePort, Payload};
 use crate::texts;
@@ -71,6 +71,7 @@ struct State {
     /// The `bridge-ready` wait of the page being opened.
     ready_signal: Option<(u64, oneshot::Sender<RtcResult<()>>)>,
     home: HashSet<String>,
+    links: HashMap<String, LinkPath>,
 }
 
 struct Inner {
@@ -224,6 +225,10 @@ impl Bridge {
         self.state().home.contains(peer_id)
     }
 
+    pub fn link_path(&self, peer_id: &str) -> Option<LinkPath> {
+        self.state().links.get(peer_id).copied()
+    }
+
     /// `setPrivateNetwork(peerId, privateNetwork)`: only while the page is open.
     pub async fn set_private_network(&self, peer_id: &str, private_network: bool) -> RtcResult<()> {
         if !self.is_open() {
@@ -244,6 +249,7 @@ impl Bridge {
             let mut state = self.state();
             state.peers.retain(|peer| peer != peer_id);
             state.home.remove(peer_id);
+            state.links.remove(peer_id);
             state.page.is_some()
         };
         if !open {
@@ -703,6 +709,8 @@ impl Bridge {
                     } else {
                         self.state().home.remove(&peer_id);
                     }
+                    let link = LinkPath::of(path, message.tailscale == Some(true));
+                    self.state().links.insert(peer_id.clone(), link);
                     let route = known_ice_candidate_route(message.route.as_deref());
                     let line = self.drops().path(&peer_id, path == PathKind::Relay, route);
                     tracing::info!(

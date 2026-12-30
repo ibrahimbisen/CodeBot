@@ -22,6 +22,7 @@ import {
   type ScopedDirectMessageEvent,
   type ScopedDirectTypingEvent,
   type ScopedTeamPresenceSnapshot,
+  SERVER_CONNECTION_PATHS,
   SERVER_LIST_PROBLEMS,
   SERVER_NOTIFICATION_LEVELS,
   type ServerAttention,
@@ -324,6 +325,7 @@ function server(summary: DynamicRecord): ServerSummary {
     compatibility,
     issue,
     connectionSequence,
+    connectionPath,
     capabilitiesPending,
     hostRestart,
     memberLimit,
@@ -338,6 +340,9 @@ function server(summary: DynamicRecord): ServerSummary {
   if (!isOneOf(SERVER_KINDS, kind)) throw new Error("Invalid kind.");
   if (!isOneOf(SERVER_STATES, state)) throw new Error("Invalid state.");
   if (connectionSequence !== undefined && !isNumber(connectionSequence)) throw new Error("Invalid connectionSequence.");
+  if (connectionPath !== undefined && !isOneOf(SERVER_CONNECTION_PATHS, connectionPath)) {
+    throw new Error("Invalid connectionPath.");
+  }
   if (memberLimit !== undefined && !(isNumber(memberLimit) && Number.isSafeInteger(memberLimit) && memberLimit >= 1)) {
     throw new Error("Invalid memberLimit.");
   }
@@ -374,6 +379,7 @@ function server(summary: DynamicRecord): ServerSummary {
       : { compatibility: compatibility === null ? null : serverCompatibility(compatibility) }),
     ...(issue === undefined ? {} : { issue: issue === null ? null : serverIssue(issue) }),
     ...(connectionSequence === undefined ? {} : { connectionSequence }),
+    ...(connectionPath === undefined ? {} : { connectionPath }),
     ...(capabilitiesPending === undefined ? {} : { capabilitiesPending }),
     ...(hostRestart === undefined ? {} : { hostRestart: hostRestart === null ? null : serverHostRestart(hostRestart) }),
     ...(memberLimit === undefined ? {} : { memberLimit }),

@@ -84,6 +84,7 @@ impl Inner {
             TransportEvent::Disconnected(server_id) => self.on_transport_disconnected(&server_id),
             TransportEvent::Interrupted(server_id) => self.on_transport_interrupted(&server_id),
             TransportEvent::Restored(server_id) => self.on_transport_restored(&server_id),
+            TransportEvent::PathChanged => self.emit_changed(),
             TransportEvent::ConnectFailed(server_id, failure) => {
                 if !lock(&self.store).has(&server_id) {
                     return;
