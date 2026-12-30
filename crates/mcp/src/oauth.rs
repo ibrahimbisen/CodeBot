@@ -776,6 +776,15 @@ impl McpOAuth {
                 }
                 fresh.insert("issuer".to_owned(), Value::String(issuer));
                 let mut record = self.store.read(key).unwrap_or_default();
+                let current = record.get("tokens").and_then(|tokens| tokens["refresh_token"].as_str());
+                if current != tokens["refresh_token"].as_str() {
+                    if record.get("tokens").is_none() {
+                        let mut ended = stored;
+                        ended.insert("tokens".to_owned(), Value::Object(fresh));
+                        self.revoke(key.to_owned(), Some(ended));
+                    }
+                    return Ok(RefreshOutcome::Kept);
+                }
                 record.insert("tokens".to_owned(), Value::Object(fresh));
                 record.insert("obtainedAt".to_owned(), json!(now_ms()));
                 record.remove("lostAt");
@@ -2283,5 +2292,90 @@ mod tests {
         assert!(selected_resource("https://other.example.com/mcp", &document).is_err());
         let (verifier, challenge) = pkce();
         assert!(verifier.len() >= 43 && challenge.len() == 43);
+    }
+
+    struct PlainCipher;
+
+    impl RecordCipher for PlainCipher {
+        fn encrypt(&self, plain: &str) -> Result<Vec<u8>, String> {
+            Ok(plain.as_bytes().to_vec())
+        }
+
+        fn decrypt(&self, sealed: &[u8]) -> Result<String, String> {
+            String::from_utf8(sealed.to_vec()).map_err(|error| error.to_string())
+        }
+    }
+
+    #[derive(Default)]
+    struct SlowTokenServer {
+        asked: tokio::sync::Notify,
+        answer: tokio::sync::Notify,
+        revoked: Mutex<Vec<String>>,
+    }
+
+    impl crate::fetch::Fetch for SlowTokenServer {
+        fn fetch(&self, request: FetchRequest) -> BoxFuture<'_, Result<FetchResponse, Failure>> {
+            Box::pin(async move {
+                let reply = |body: Value| {
+                    let headers = vec![("content-type".to_owned(), "application/json".to_owned())];
+                    Ok(FetchResponse::from_parts(200, headers, body.to_string().into_bytes(), &request.url))
+                };
+                match url::Url::parse(&request.url).expect("address").path() {
+                    "/.well-known/oauth-authorization-server" => reply(json!({
+                        "issuer": "https://sign-in.example.com",
+                        "authorization_endpoint": "https://sign-in.example.com/authorize",
+                        "token_endpoint": "https://sign-in.example.com/token",
+                        "revocation_endpoint": "https://sign-in.example.com/revoke",
+                        "response_types_supported": ["code"],
+                    })),
+                    "/token" => {
+                        self.asked.notify_one();
+                        self.answer.notified().await;
+                        reply(json!({ "access_token": "access-2", "refresh_token": "refresh-2", "token_type": "Bearer" }))
+                    }
+                    "/revoke" => {
+                        let body = request.body.clone().unwrap_or_default();
+                        let token = url::form_urlencoded::parse(&body).find(|(name, _)| name == "token").map(|(_, value)| value.into_owned());
+                        self.revoked.lock().unwrap_or_else(PoisonError::into_inner).extend(token);
+                        reply(json!({}))
+                    }
+                    _ => Ok(FetchResponse::from_parts(404, vec![], vec![], &request.url)),
+                }
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sign_out_during_a_token_refresh_stays_signed_out() {
+        let folder = tempfile::tempdir().expect("folder");
+        let server = Arc::new(SlowTokenServer::default());
+        let cipher: CipherSource = Arc::new(|| Some(Arc::new(PlainCipher) as Arc<dyn RecordCipher>));
+        let open: Opener = Arc::new(|_| Box::pin(async { Ok(()) }));
+        let oauth = Arc::new(McpOAuth::new(folder.path().join(MCP_OAUTH_FILE), cipher, Arc::clone(&server) as SharedFetch, open));
+        let address = "https://mcp.example.com/mcp";
+        let key = mcp_oauth_account_key(address).expect("key");
+        let record = json!({
+            "client": { "client_id": "client-1", "issuer": "https://sign-in.example.com" },
+            "tokens": { "access_token": "access-1", "refresh_token": "refresh-1", "issuer": "https://sign-in.example.com" },
+        });
+        let Value::Object(record) = record else { unreachable!() };
+        oauth.store.write(&key, record).expect("saved");
+        let refresh = tokio::spawn({
+            let oauth = Arc::clone(&oauth);
+            async move { oauth.refresh_access_token(address, "access-1").await }
+        });
+        server.asked.notified().await;
+        oauth.sign_out(address).expect("signed out");
+        server.answer.notify_one();
+        assert_eq!(refresh.await.expect("ended").expect("answer"), None);
+        assert!(!oauth.signed_in(address));
+        assert!(oauth.store.read(&key).is_none());
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !server.revoked.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|token| token == "refresh-2") {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the new tokens are revoked");
     }
 }
