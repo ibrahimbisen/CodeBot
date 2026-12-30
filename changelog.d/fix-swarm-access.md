@@ -14,3 +14,5 @@
 - In a channel, a server member can send, change settings and control tasks only when they may chat with one of its
   agents. The other agents take no work from them. A channel routine needs the right to change all agents of the
   channel, and only an owner or admin adds an agent to a channel that has folders.
+- The usage report of a server member counts only the agents that they see.
+- The number of results and the pages of a search count only the chats and files of agents that the person sees.

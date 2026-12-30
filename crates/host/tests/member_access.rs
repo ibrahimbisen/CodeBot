@@ -93,6 +93,7 @@ struct Chat {
     /// The drafts of the saves that reached the channel service.
     saved: Mutex<Vec<Value>>,
     commands: Mutex<Vec<Value>>,
+    calls: Mutex<Vec<(String, Value)>>,
 }
 
 fn channel(browser: &Value) -> Value {
@@ -121,8 +122,11 @@ fn provider_status() -> Value {
 }
 
 impl TeamAgentApi for Chat {
-    fn call<'a>(&'a self, channel: &'a str, _: Value) -> Answer<'a, Value> {
+    fn call<'a>(&'a self, channel: &'a str, payload: Value) -> Answer<'a, Value> {
+        self.calls.lock().unwrap().push((channel.to_string(), payload));
         let answer = match channel {
+            "agent:search-conversation-messages" => json!({ "results": [], "total": 0, "nextCursor": null }),
+            "agent:search-conversation-files" => json!({ "results": [], "nextCursor": null }),
             "agent:get-status" => provider_status(),
             "agent:get-usage" => json!({ "limits": [
                 { "id": "claude", "primary": { "usedPercent": 41, "windowDurationMins": 300, "resetsAt": null }, "secondary": null },
@@ -417,6 +421,7 @@ async fn setup() -> Setup {
         browser_choice: Mutex::new(json!({ "kind": "members" })),
         saved: Mutex::default(),
         commands: Mutex::default(),
+        calls: Mutex::default(),
     });
     let app = Arc::new(App::default());
     let browser = Arc::new(Browser::default());
@@ -1048,6 +1053,45 @@ async fn a_member_gets_no_storage_totals_and_no_usage_limits_of_the_owner() {
         assert_eq!(status, 200, "{who}: {body}");
         let limits = serde_json::from_str::<Value>(&body).unwrap()["limits"].as_array().unwrap().len();
         assert_eq!(limits, usize::from(admin), "{who}: {body}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_searches_and_the_usage_report_ask_only_for_the_agents_that_the_person_sees() {
+    let setup = setup().await;
+    let every = |who: &str| if who == "outsider" { json!([OPEN]) } else { json!([OPEN, CLOSED]) };
+    let sorted = |value: &Value| {
+        let mut ids: Vec<String> = value.as_array().expect("a list").iter().filter_map(|id| id.as_str().map(str::to_string)).collect();
+        ids.sort();
+        ids
+    };
+    for who in PEOPLE {
+        for (method, path, body, channel) in [
+            ("GET", "/v1/messages/search?q=word", None, "agent:search-conversation-messages"),
+            ("POST", "/v1/messages/search-threads", Some(json!({ "query": "word", "agentId": null, "cursor": null, "limit": 10 })), "agent:search-conversation-messages"),
+            ("POST", "/v1/conversation-files/search", Some(json!({ "query": "word", "cursor": null, "limit": 10 })), "agent:search-conversation-files"),
+        ] {
+            setup.chat.calls.lock().unwrap().clear();
+            let (status, answer) = setup.send(who, method, path, body).await;
+            assert_eq!(status, 200, "{who} {path}: {answer}");
+            let calls = setup.chat.calls.lock().unwrap().clone();
+            let input = calls.iter().find(|(name, _)| name == channel).map(|(_, input)| input.clone()).expect("a search");
+            assert_eq!(input.get("agentIds"), (who == "outsider").then(|| json!([OPEN])).as_ref(), "{who} {path}");
+        }
+        setup.chat.calls.lock().unwrap().clear();
+        let range = "startDate=2026-11-16&endDate=2026-11-18&timeZone=UTC";
+        setup.send(who, "GET", &format!("/v1/analytics?{range}"), None).await;
+        let calls = setup.chat.calls.lock().unwrap().clone();
+        let input = calls.iter().find(|(name, _)| name == "host:get-analytics").map(|(_, input)| input.clone()).expect("a report");
+        let admin = matches!(who, "owner" | "admin");
+        assert_eq!(input.get("agentIds").is_none(), admin, "{who}: {input}");
+        if !admin {
+            assert_eq!(sorted(&input["agentIds"]), sorted(&every(who)), "{who}");
+        }
+        let (status, _) = setup.send(who, "GET", &format!("/v1/analytics?agentId=codebot:workflows&{range}"), None).await;
+        assert!(admin || status == 404, "{who}: {status}");
+        let (status, _) = setup.send(who, "GET", &format!("/v1/analytics?agentId={CLOSED}&{range}"), None).await;
+        assert_eq!(status == 404, who == "outsider", "{who}");
     }
 }
 

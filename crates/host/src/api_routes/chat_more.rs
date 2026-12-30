@@ -361,10 +361,14 @@ async fn route_agent_reads(
                 input.insert("agentId".into(), json!(agent_id));
             }
             range(&mut input);
-            let workflows = request.has(WORKFLOWS_CAPABILITY);
+            if !view.admin {
+                let shown: Vec<String> = shown_agents(view).into_iter().filter(|id| !view.scoped.contains_key(id)).collect();
+                input.insert("agentIds".into(), json!(shown));
+            }
+            let workflows = view.admin && request.has(WORKFLOWS_CAPABILITY);
             if let Some(agent_id) = query("agentId")
                 && !(workflows && agent_id == WORKFLOWS_USAGE_ID)
-                && !view.listed.contains(&agent_id)
+                && (!view.listed.contains(&agent_id) || (!view.admin && view.hidden.contains(&agent_id)))
             {
                 return Err(not_found());
             }
@@ -443,6 +447,7 @@ async fn route_agent_reads(
             if let Some(cursor) = nullable_string(&body, "cursor", 2_048)? {
                 input["cursor"] = json!(cursor);
             }
+            only_shown_agents(&mut input, view);
             call("agent:search-conversation-files", input).await?
         }
         "/v1/messages/search-threads" => {
@@ -603,6 +608,18 @@ fn queues_in_frame(queues: Vec<Value>) -> Value {
 /// How many raw pages of 100 hits a limited member's search reads at most.
 const LIMITED_SEARCH_RAW_PAGES: usize = 50;
 
+fn shown_agents(view: &AgentView) -> Vec<String> {
+    let mut shown: Vec<String> = view.listed.iter().filter(|id| !view.hidden.contains(*id)).cloned().collect();
+    shown.sort();
+    shown
+}
+
+pub(super) fn only_shown_agents(input: &mut Value, view: &AgentView) {
+    if !view.admin && !view.hidden.is_empty() {
+        input["agentIds"] = json!(shown_agents(view));
+    }
+}
+
 /// A hit that the member may see: a hit of a limited agent needs its chat in the scope; an agent that is hidden has none.
 fn readable_hit(view: &AgentView, hit: &Value) -> bool {
     let agent = hit.get("agentId").and_then(Value::as_str).unwrap_or_default();
@@ -659,6 +676,9 @@ pub(super) async fn search_in_frame(agents: &Arc<dyn TeamAgentApi>, view: &Agent
     let search = |limit: i64| {
         let mut input = input.clone();
         input["limit"] = json!(limit);
+        if !limited {
+            only_shown_agents(&mut input, view);
+        }
         async move {
             if limited {
                 limited_search(agents, &input, view, limit).await
