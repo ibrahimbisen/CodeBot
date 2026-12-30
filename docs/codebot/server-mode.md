@@ -110,7 +110,7 @@ works on the path that the engine sees, so mount the Nextcloud folders before th
 
 The lock level of a project is a field of the project and the engine enforces it, so a client cannot
 bypass it. Open, Normal and Strict apply to the agents on the server as on a computer (see
-`folder-lock.md`). With Strict the engine uses one container per project on Linux when Docker or
+`folder-lock.md`). With Strict the engine uses a container for the Claude agents of a project on Linux when Docker or
 Podman is installed (`CODEBOT_LOCK_CONTAINER=auto`, the default, uses a container on Linux; set
 `CODEBOT_LOCK_CONTAINER=always` to require it, or `never`). The container image comes from
 `CODEBOT_LOCK_CONTAINER_IMAGE`. If the engine itself runs in the Docker install above, the container

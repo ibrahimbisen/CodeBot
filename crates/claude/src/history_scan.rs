@@ -63,6 +63,8 @@ const MAX_TURN_FRAGMENT_ITEMS: usize = 50;
 const PREFIX_FINGERPRINT_BYTES: u64 = 64 * 1024;
 const SCAN_FINGERPRINT_BYTES: u64 = 4 * 1024;
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+const READER_KEY: &str = "reader";
+const READER_VERSION: &str = "2";
 const RESUME_POINT_KEY: &str = "resume_point";
 const TYPES: [&str; 5] = ["user", "assistant", "system", "progress", "attachment"];
 
@@ -386,7 +388,7 @@ pub fn sanitize_project_path(path: &str) -> String {
 
 /// `parseRecord(line)`: the fields of a transcript line, or none.
 fn parse_record(line: &str) -> Option<Map<String, Value>> {
-    let value: Value = serde_json::from_str(line).ok()?;
+    let value = crate::sessions::json_line(line).ok()?;
     let record = value.as_object()?;
     let kind = record.get("type")?.as_str()?;
     record.get("uuid")?.as_str()?;
@@ -444,7 +446,7 @@ fn read_history_state(database: &Connection) -> Outcome<Option<HistoryState>> {
         values.insert(key, value);
     }
     let keys = ["dev", "ino", "size", "mtime_ms", "prefix_hash", "scan_offset", "scan_hash"];
-    if keys.iter().any(|key| !values.contains_key(*key)) {
+    if values.get(READER_KEY).map(String::as_str) != Some(READER_VERSION) || keys.iter().any(|key| !values.contains_key(*key)) {
         return Ok(None);
     }
     let number = |key: &str| js_number(&values[key]);
@@ -480,6 +482,7 @@ fn write_history_state(database: &Connection, identity: &FileIdentity, scan_offs
         ("prefix_hash", identity.prefix_hash.clone()),
         ("scan_offset", scan_offset.to_string()),
         ("scan_hash", scan_hash.to_owned()),
+        (READER_KEY, READER_VERSION.to_owned()),
     ] {
         write.execute(params![key, value]).map_err(sql)?;
     }

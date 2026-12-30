@@ -117,7 +117,7 @@ pub fn lock_strategy(facts: &LockFacts) -> LockStrategy {
     let container = facts.container_tool
         && (facts.policy == Policy::Always || (facts.policy == Policy::Auto && facts.platform == Platform::Linux));
     let container_or = |reason| if container { LockStrategy::Container } else { LockStrategy::Refuse(reason) };
-    if facts.strict && facts.policy == Policy::Always {
+    if facts.strict && facts.policy == Policy::Always && facts.enforcement != Enforcement::ConfinedProcess {
         return container_or(LockRefusal::ContainerMissing);
     }
     match facts.enforcement {
@@ -137,9 +137,7 @@ pub fn lock_strategy(facts: &LockFacts) -> LockStrategy {
             Platform::Darwin if facts.seatbelt => LockStrategy::Native,
             Platform::Darwin => LockStrategy::Refuse(LockRefusal::ProviderNeedsMacOrLinux),
             Platform::Linux if facts.bubblewrap => LockStrategy::Native,
-            Platform::Linux if facts.strict && container => LockStrategy::Container,
             Platform::Linux => LockStrategy::Refuse(LockRefusal::ProviderToolMissingBubblewrap),
-            Platform::Windows if facts.strict && container => LockStrategy::Container,
             Platform::Windows => LockStrategy::Refuse(LockRefusal::ProviderNeedsMacOrLinux),
         },
     }
@@ -191,6 +189,7 @@ pub fn lock_refusal_message(reason: LockRefusal, provider_name: &str, level: &st
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StatePaths {
     pub writable: Vec<String>,
+    pub readable: Vec<String>,
     pub protected: Vec<String>,
     /// `protectedInProjects`: `(folders, names)`.
     pub protected_in_projects: Option<(Vec<String>, Vec<String>)>,
@@ -393,6 +392,7 @@ pub fn pi_state_paths(env: &Env<'_>) -> StatePaths {
     let agent = pi_agent_directory(env);
     StatePaths {
         writable: vec![join(&agent, "sessions")],
+        readable: ["auth.json", "models.json", "settings.json"].iter().map(|name| join(&agent, name)).collect(),
         lock_folders: ["auth.json", "settings.json", "trust.json", "models-store.json"]
             .iter()
             .map(|name| join(&agent, &format!("{name}.lock")))
@@ -814,6 +814,10 @@ pub fn confine_spawn_target(target: SpawnTarget, confinement: &ProcessConfinemen
         Some(private) => writable.push(private.clone()),
         None => writable.extend(temporary_paths(platform(), &tmpdir())),
     }
+    let mut readable = confinement.readable_folders.clone();
+    if confinement.private_temporary_folder.is_none() {
+        readable.extend(state.readable.iter().cloned());
+    }
     let excluded = &confinement.excluded_folders;
     let mut protected = state.protected.clone();
     protected.extend(excluded.iter().cloned());
@@ -831,7 +835,6 @@ pub fn confine_spawn_target(target: SpawnTarget, confinement: &ProcessConfinemen
     match platform() {
         Platform::Linux => {
             let program = find_bubblewrap().ok_or_else(|| unavailable("bubblewrap (bwrap)"))?;
-            let mut readable = confinement.readable_folders.clone();
             readable.extend(strict_readable_folders(&target.command));
             let args = bubblewrap_args(&target, &writable, &protected, &readable, confinement.strict, &home());
             Ok(SpawnTarget { command: program.to_string(), args, windows_verbatim: false })
@@ -840,7 +843,7 @@ pub fn confine_spawn_target(target: SpawnTarget, confinement: &ProcessConfinemen
             if !Path::new(SANDBOX_EXEC).exists() {
                 return Err(unavailable("macOS sandbox-exec"));
             }
-            let mut read_rules = if confinement.strict { strict_read_rules(&target, &writable, confinement) } else { Vec::new() };
+            let mut read_rules = if confinement.strict { strict_read_rules(&target, &writable, &readable, confinement) } else { Vec::new() };
             if confinement.private_temporary_folder.is_some() {
                 read_rules.extend(isolation_rules(&writable));
             }
@@ -890,12 +893,12 @@ fn is_inside(root: &str, target: &str) -> bool {
     Path::new(&resolve(target)).starts_with(resolve(root))
 }
 
-fn strict_read_rules(target: &SpawnTarget, writable: &[String], confinement: &ProcessConfinement) -> Vec<String> {
+fn strict_read_rules(target: &SpawnTarget, writable: &[String], folders: &[String], confinement: &ProcessConfinement) -> Vec<String> {
     let env = facts_env();
     let home = home();
     let mut hidden = strict_hidden_folders(&Facts { platform: platform(), env: &env, home: &home });
     let mut readable = writable.to_vec();
-    readable.extend(confinement.readable_folders.iter().cloned());
+    readable.extend(folders.iter().cloned());
     readable.extend(strict_readable_folders(&target.command));
     if confinement.private_temporary_folder.is_none() {
         return seatbelt_read_rules(&hidden, &readable);
@@ -1132,6 +1135,29 @@ fn sbpl(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into())
 }
 
+#[cfg(test)]
+mod strategy_tests {
+    use super::*;
+
+    #[test]
+    fn a_provider_in_a_confined_process_needs_the_sandbox_of_the_computer_and_not_a_container() {
+        let facts = |bubblewrap: bool, policy: Policy| LockFacts {
+            strict: true,
+            enforcement: Enforcement::ConfinedProcess,
+            platform: Platform::Linux,
+            bubblewrap,
+            seatbelt: false,
+            container_tool: true,
+            policy,
+            claude_sandbox: None,
+        };
+        for policy in [Policy::Auto, Policy::Always] {
+            assert_eq!(lock_strategy(&facts(true, policy)), LockStrategy::Native);
+            assert_eq!(lock_strategy(&facts(false, policy)), LockStrategy::Refuse(LockRefusal::ProviderToolMissingBubblewrap));
+        }
+    }
+}
+
 #[cfg(all(test, target_os = "macos"))]
 mod member_tests {
     use super::*;
@@ -1208,6 +1234,24 @@ mod member_tests {
         let connect = format!("/usr/bin/nc -U -w 1 '{}' </dev/null", socket.display());
         assert!(Command::new("/bin/sh").arg("-c").arg(&connect).output().unwrap().status.success());
         assert!(!shell(&place, &connect).0);
+    }
+
+    #[test]
+    fn a_strict_agent_of_the_owner_reads_the_sign_in_of_its_provider_and_the_agent_of_a_member_does_not() {
+        let mut place = place();
+        let sign_in = std::env::home_dir().unwrap().join(format!(".codebot-test-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::write(&sign_in, "sign-in of the provider").unwrap();
+        let state = StatePaths { readable: vec![sign_in.display().to_string()], ..StatePaths::default() };
+        let read = |confinement: &ProcessConfinement| {
+            let target = SpawnTarget { command: "/bin/cat".into(), args: vec![sign_in.display().to_string()], windows_verbatim: false };
+            let confined = confine_spawn_target(target, confinement, &state).unwrap();
+            Command::new(confined.command).args(confined.args).current_dir(&place.workspace).output().unwrap().status.success()
+        };
+        let of_member = read(&place.confinement);
+        place.confinement.private_temporary_folder = None;
+        let of_owner = read(&place.confinement);
+        std::fs::remove_file(&sign_in).unwrap();
+        assert!(of_owner && !of_member);
     }
 
     #[test]

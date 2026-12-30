@@ -1117,7 +1117,7 @@ pub fn saved_chat_history(config: &Path, cwd: &str, session_id: &str) -> Value {
     };
     let rows: Vec<Value> = text
         .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter_map(|line| json_line(line).ok())
         .filter(|row| {
             matches!(row.get("type").and_then(Value::as_str), Some("user" | "assistant"))
                 && row.get("isSidechain") != Some(&Value::Bool(true))

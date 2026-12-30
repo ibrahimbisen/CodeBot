@@ -365,7 +365,14 @@ impl Shared {
         lock(&self.options).clear();
     }
 
-    async fn call_app(&self, method: &str, params: Value, cancel: CancellationToken, detach_after_ms: Option<u64>) -> Result<Value, String> {
+    async fn call_app(
+        &self,
+        method: &str,
+        params: Value,
+        cancel: CancellationToken,
+        detach_after_ms: Option<u64>,
+        signal: Option<&CallSignal>,
+    ) -> Result<Value, String> {
         if cancel.is_cancelled() {
             return Err("The provider cancelled the request.".into());
         }
@@ -381,7 +388,8 @@ impl Shared {
             () = cancel.cancelled() => {
                 lock(&self.pending).remove(&id);
                 lock(&self.options).remove(&id);
-                self.emit(RuntimeEvent::RequestCancelled { id: json!(id), provider_stopped_waiting: false });
+                let provider_stopped_waiting = signal.is_some_and(CallSignal::provider_stopped_waiting);
+                self.emit(RuntimeEvent::RequestCancelled { id: json!(id), provider_stopped_waiting });
                 Err("The provider cancelled the request.".into())
             }
         }
@@ -579,7 +587,7 @@ impl Host {
                     watcher.aborted().await;
                     watched.cancel();
                 });
-                let value = shared.call_app("item/tool/call", call.to_value(), cancel, detach).await?;
+                let value = shared.call_app("item/tool/call", call.to_value(), cancel, detach, Some(&signal)).await?;
                 if value.get("success").is_some_and(Value::is_boolean) && value.get("contentItems").is_some_and(Value::is_array) {
                     Ok(value)
                 } else {
@@ -1106,6 +1114,7 @@ impl Host {
                 }),
                 token,
                 None,
+                None,
             )
             .await
             .map_err(ClientFailure::Other)?;
@@ -1151,7 +1160,7 @@ impl Host {
         let turn_id = lock(&thread.state).turn.as_ref().map(|turn| turn.id.clone());
         let result = self
             .shared
-            .call_app("item/tool/requestUserInput", json!({ "threadId": thread.id, "turnId": turn_id, "questions": shown }), token, None)
+            .call_app("item/tool/requestUserInput", json!({ "threadId": thread.id, "turnId": turn_id, "questions": shown }), token, None, None)
             .await
             .map_err(ClientFailure::Other)?;
         let raw = result.get("answers").filter(|answers| answers.is_object()).cloned().unwrap_or_else(|| json!({}));

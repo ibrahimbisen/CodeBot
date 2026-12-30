@@ -7,8 +7,9 @@ use crate::launch::{ContainerMount, ContainerPlan};
 use crate::lock::Platform;
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 const IMAGE_VARIABLE: &str = "CODEBOT_LOCK_CONTAINER_IMAGE";
@@ -74,14 +75,13 @@ fn sha256_hex(text: &str) -> String {
     Sha256::digest(text.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// `containerName(projectId)`.
-fn container_name(project_id: &str) -> String {
+fn container_name(project_id: &str, mounts: &str) -> String {
     let safe: String = project_id
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') { c } else { '-' })
         .take(48)
         .collect();
-    format!("{NAME_PREFIX}{safe}-{}", &sha256_hex(project_id)[..8])
+    format!("{NAME_PREFIX}{safe}-{}-{mounts}", &sha256_hex(project_id)[..8])
 }
 
 fn platform_name(platform: Platform) -> &'static str {
@@ -127,16 +127,18 @@ pub fn plan(tool: &str, project_id: &str, writable_folders: &[String], read_only
     let image = std::env::var(IMAGE_VARIABLE).ok().map(|image| image.trim().to_string()).filter(|image| !image.is_empty());
     let mut mounts: Vec<ContainerMount> = writable.into_iter().map(|host| ContainerMount { host, read_only: false }).collect();
     mounts.extend(read_only.into_iter().map(|host| ContainerMount { host, read_only: true }));
-    ContainerPlan {
+    let mut plan = ContainerPlan {
         tool: tool.to_string(),
         tool_args: Vec::new(),
-        name: container_name(project_id),
+        name: String::new(),
         workdir: crate::launch::container_path(workdir, platform_name(platform)),
         platform: platform_name(platform).to_string(),
         image: image.unwrap_or_else(|| DEFAULT_IMAGE.to_string()),
         mounts,
         user: current_user(),
-    }
+    };
+    plan.name = container_name(project_id, &mounts_key(&plan));
+    plan
 }
 
 /// `mountsKey(plan)`.
@@ -208,9 +210,14 @@ async fn run(plan: &ContainerPlan, args: &[String]) -> Result<String, String> {
     Err(if stderr.is_empty() { format!("{} exited with {status}", plan.tool) } else { stderr })
 }
 
-/// `ensureProjectContainer(plan)`: the project's container runs with the plan's mounts. A container with other mounts
-/// is removed and made again.
+fn start_gate(name: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static GATES: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = LazyLock::new(Mutex::default);
+    Arc::clone(GATES.lock().unwrap_or_else(PoisonError::into_inner).entry(name.to_string()).or_default())
+}
+
 pub async fn ensure(plan: &ContainerPlan) -> Result<(), String> {
+    let gate = start_gate(&plan.name);
+    let _turn = gate.lock().await;
     let format = format!("{{{{.State.Running}}}} {{{{index .Config.Labels \"{MOUNTS_LABEL}\"}}}}");
     let inspected = run(plan, &["inspect".into(), "--format".into(), format, plan.name.clone()]).await;
     if let Ok(state) = &inspected {
@@ -233,9 +240,9 @@ mod tests {
 
     #[test]
     fn names_and_keys_follow_the_old_app() {
-        let name = container_name("proj/one two");
-        assert!(name.starts_with("codebot-lock-proj-one-two-"));
-        assert_eq!(name.len(), "codebot-lock-proj-one-two-".len() + 8);
+        let name = container_name("proj/one two", "0123456789abcdef");
+        assert!(name.starts_with("codebot-lock-proj-one-two-") && name.ends_with("-0123456789abcdef"));
+        assert_eq!(name.len(), "codebot-lock-proj-one-two-".len() + 8 + 17);
         let plan = ContainerPlan {
             tool: "docker".into(),
             tool_args: Vec::new(),
@@ -250,5 +257,12 @@ mod tests {
         assert!(args.windows(2).any(|pair| pair == ["--volume", "/r:/r:ro"]));
         assert!(args.windows(2).any(|pair| pair == ["--user", "501:20"]));
         assert_eq!(args.last().map(String::as_str), Some("infinity"));
+    }
+
+    #[test]
+    fn two_agents_of_a_project_with_other_folders_have_their_own_container() {
+        let of = |folder: &str| plan("docker", "project", &[folder.to_string()], &[], folder).name;
+        assert_eq!(of("/work/one"), of("/work/one"));
+        assert_ne!(of("/work/one"), of("/work/two"));
     }
 }
