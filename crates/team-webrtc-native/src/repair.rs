@@ -10,6 +10,9 @@ const ANSWERED_WAIT: Duration = Duration::from_secs(6);
 const STABLE_PATH: Duration = Duration::from_secs(60);
 const MAXIMUM_RESTARTS: u32 = 20;
 const MAXIMUM_RESTARTS_IN_ALL: u32 = 30;
+pub const LOST_CLIENT_LIMIT: Duration = Duration::from_secs(60);
+const HELD_CLIENT_LIMIT: Duration = Duration::from_secs(10 * 60);
+const MAXIMUM_HELD_CLIENTS: usize = 8;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Next {
@@ -97,6 +100,18 @@ impl Restarts {
         self.in_all += 1;
         self.since_stable <= MAXIMUM_RESTARTS && (connected_at.is_some() || self.in_all <= MAXIMUM_RESTARTS_IN_ALL)
     }
+}
+
+pub fn time_to_hold(lost_for: Duration) -> Option<Duration> {
+    HELD_CLIENT_LIMIT.checked_sub(lost_for).filter(|left| !left.is_zero())
+}
+
+pub fn client_to_end(lost: Vec<(String, Duration)>) -> Option<String> {
+    let held: Vec<(String, Duration)> = lost.into_iter().filter(|(_, lost_for)| *lost_for >= LOST_CLIENT_LIMIT).collect();
+    if held.len() <= MAXIMUM_HELD_CLIENTS {
+        return None;
+    }
+    held.into_iter().max_by_key(|(_, lost_for)| *lost_for).map(|(client, _)| client)
 }
 
 #[cfg(test)]
@@ -205,5 +220,22 @@ mod tests {
         }
         assert_eq!(counted, MAXIMUM_RESTARTS_IN_ALL);
         assert!(restarts.count(start + Duration::from_secs(20_000), Some(start)), "a healthy path is never cut");
+    }
+
+    #[test]
+    fn a_lost_client_is_held_for_10_minutes() {
+        assert_eq!(time_to_hold(Duration::from_secs(60)), Some(Duration::from_secs(540)));
+        assert_eq!(time_to_hold(Duration::from_secs(600)), None);
+        assert_eq!(time_to_hold(Duration::from_secs(700)), None);
+    }
+
+    #[test]
+    fn at_most_8_lost_clients_are_held_and_the_longest_lost_one_ends_first() {
+        let lost = |count: u64| (0..count).map(|index| (format!("client-{index}"), Duration::from_secs(60 + index))).collect::<Vec<_>>();
+        assert_eq!(client_to_end(lost(8)), None);
+        assert_eq!(client_to_end(lost(9)), Some("client-8".to_string()));
+        let mut with_a_new_loss = lost(8);
+        with_a_new_loss.push(("client-new".to_string(), Duration::from_secs(59)));
+        assert_eq!(client_to_end(with_a_new_loss), None, "each client keeps its first minute");
     }
 }

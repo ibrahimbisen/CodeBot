@@ -10,3 +10,5 @@
 - A network that breaks often does not use up the repairs. After one stable minute, the count starts again.
 - When the connection breaks while you send a message to an agent, CodeBot sends the message again after the
   connection is back. The server uses the message only one time.
+- A CodeBot server on Linux holds a lost connection for up to 10 minutes. Before, it ended the connection after 60
+  seconds.

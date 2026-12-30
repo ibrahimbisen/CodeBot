@@ -272,6 +272,8 @@ repair, `crates/servers` does not judge the silence of the host. Without a repai
 life for 30 s loses its connection; each frame of a large answer is a sign of life. The interface shows a break
 after 5 s as `connecting` and after 60 s as `offline` (`BREAK_SHOWN_AFTER`, `BREAK_OFFLINE_AFTER`). A path that
 comes back keeps its connection sequence, so the workspace does not load again.
+A Linux host holds a client whose path failed for up to 10 minutes, as long as Signal keeps its session. It
+holds at most 8 such clients after their first 60 s and ends the one lost longest first (`repair.rs`).
 A message to an agent that the break interrupted is sent again one time with the same `clientMessageId` after
 the next connection, when the host has the `message-client-id-v1` capability. The host stores that ID together
 with the message, so it gives the first receipt and does not add a second message.

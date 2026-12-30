@@ -198,6 +198,7 @@ struct Peer {
     part_reported_at: Option<Instant>,
     restart_ice_on_ready: bool,
     path_lost: bool,
+    client_lost_at: Option<Instant>,
     interrupted_at: Option<Instant>,
     relay_found: bool,
     timers: HashMap<Timer, (u64, AbortHandle)>,
@@ -240,6 +241,7 @@ impl Peer {
             part_reported_at: None,
             restart_ice_on_ready: false,
             path_lost: false,
+            client_lost_at: None,
             interrupted_at: None,
             relay_found: false,
             timers: HashMap::new(),
@@ -726,13 +728,34 @@ impl Actor {
                 }
             }
             Timer::Repair => self.run_repair(peer).await,
-            Timer::Disconnected => {
-                if self.lost(peer) {
-                    self.disconnect(peer, "no-path");
-                    self.dropped(peer, "no-path");
-                }
-            }
+            Timer::Disconnected => self.hold_or_end_client(peer),
             Timer::PathCheck(_) => self.report_path(peer, false).await,
+        }
+    }
+
+    fn hold_or_end_client(&mut self, peer: &str) {
+        if !self.lost(peer) {
+            return;
+        }
+        let now = Instant::now();
+        let left = self
+            .peers
+            .get(peer)
+            .filter(|state| state.connected_at.is_some())
+            .and_then(|state| state.client_lost_at)
+            .and_then(|at| repair::time_to_hold(now.duration_since(at)));
+        let Some(left) = left else {
+            self.disconnect(peer, "no-path");
+            return;
+        };
+        self.set_timer(peer, Timer::Disconnected, left);
+        let lost = self
+            .peers
+            .values()
+            .filter_map(|state| state.client_lost_at.map(|at| (state.id.clone(), now.duration_since(at))))
+            .collect();
+        if let Some(client) = repair::client_to_end(lost) {
+            self.disconnect(&client, "no-path");
         }
     }
 
@@ -1164,6 +1187,7 @@ impl Actor {
         });
         state.restarts = Restarts::default();
         state.connected_at = None;
+        state.client_lost_at = None;
         state.interrupted_at = None;
         state.relay_found = false;
         state.open_channels.clear();
@@ -1375,6 +1399,7 @@ impl Actor {
             RTCPeerConnectionState::Connected => {
                 let restored = std::mem::replace(&mut state.path_lost, false);
                 state.connected_at = Some(Instant::now());
+                state.client_lost_at = None;
                 state.end_repair();
                 self.report_path(peer, true).await;
                 for (index, delay) in PATH_CHECK_DELAYS.into_iter().enumerate() {
@@ -1397,10 +1422,11 @@ impl Actor {
                 if !failed {
                     return;
                 }
+                state.client_lost_at.get_or_insert_with(Instant::now);
                 if !state.path_lost {
                     self.report_path_lost(peer);
                 }
-                self.set_timer(peer, Timer::Disconnected, Duration::from_secs(60));
+                self.set_timer(peer, Timer::Disconnected, repair::LOST_CLIENT_LIMIT);
             }
             RTCPeerConnectionState::Closed => self.dropped(peer, "connection-closed"),
             _ => {}
