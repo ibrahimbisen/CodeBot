@@ -22,7 +22,7 @@ pub fn remote_member(cx: &Cx<'_>, message_id: &str) -> Res<bool> {
     remote_member_in(cx.env, message_id)
 }
 
-fn remote_member_in(env: &dyn ToolEnv, message_id: &str) -> Res<bool> {
+pub(crate) fn remote_member_in(env: &dyn ToolEnv, message_id: &str) -> Res<bool> {
     match env.sender_member(message_id)? {
         Some(member) => env.remote_person(member.get("id").and_then(Value::as_str).unwrap_or_default()),
         None => Ok(false),

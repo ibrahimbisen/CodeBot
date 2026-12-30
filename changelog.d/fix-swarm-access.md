@@ -1,3 +1,6 @@
 ### Fixed
 
 - The agents of server members reach the same agents in a routine as in a chat: the ones that the member may chat with.
+- A message that continues on your other computer at a usage limit runs on one computer only. Your own work there goes
+  on. The messages of members, and agents with limits that the other computer cannot keep, stay on this computer. A long
+  message arrives complete.

@@ -1,7 +1,8 @@
 use crate::host::AgentHost;
 use crate::mailbox::sync;
 use crate::providers::failover::{pool_backup, usage_limit_backup};
-use codebot_app_services::servers::RemoteRequestInit;
+use codebot_app_services::error::ServiceError;
+use codebot_app_services::servers::{RemoteRequestInit, RemoteServers};
 use codebot_runtime::conversation_runtime::Target;
 use codebot_runtime::js_text::{js_trim, utf16_head, utf16_len};
 use serde_json::{Map, Value, json};
@@ -10,7 +11,10 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
-const ANSWER_TIMEOUT_MS: f64 = 45.0 * 60_000.0;
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(45 * 60);
+const STOP_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const SEND_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const MISSING_POLLS: u32 = 12;
 const NO_TARGET_PAUSE_MS: f64 = 3.0 * 60_000.0;
 const MAX_FAILED_TRIES: u32 = 3;
 const GIVE_UP_PAUSE_MS: f64 = 60.0 * 60_000.0;
@@ -22,6 +26,7 @@ const HISTORY_MESSAGES: usize = 12;
 const HISTORY_MESSAGE_CHARS: usize = 1_500;
 const INSTRUCTIONS_CHARS: usize = 8_000;
 const MESSAGE_CHARS: usize = 60_000;
+const WAITING_CHARS: usize = 50_000;
 const NOTICE_ITEM_TYPE: &str = "model-switch:usage-limit";
 const EVENT_TYPE: &str = "thread.model-switched";
 
@@ -31,6 +36,7 @@ struct State {
     paused_until: HashMap<String, f64>,
     retries: HashMap<String, u32>,
     failures: HashMap<String, u32>,
+    told: HashMap<String, String>,
 }
 
 enum Outcome {
@@ -71,6 +77,10 @@ fn head(value: &str, limit: usize) -> String {
 pub fn maybe_start(host: &Arc<AgentHost>, agent_id: &str) {
     if host.usage_limits().may_drain(agent_id) || host.lifecycle().deleting().contains(agent_id) {
         tracing::info!(agent_id, "usage handoff: not needed (the agent may run)");
+        return;
+    }
+    if host.member_of_agent(agent_id).is_some() {
+        tracing::info!(agent_id, "usage handoff: the agent of a member stays on this computer");
         return;
     }
     let started_work = crate::engine_routes::limits::queued_continuation(host, agent_id);
@@ -141,6 +151,11 @@ struct Waiting {
     attachments: usize,
 }
 
+fn of_this_person(host: &Arc<AgentHost>, delivery: &Value) -> bool {
+    let env = crate::tools::host_env::HostEnv::detached(host);
+    text(delivery, "messageId").is_some_and(|id| crate::tools::turn::remote_member_in(&env, id).is_ok_and(|remote| !remote))
+}
+
 fn waiting_messages(host: &Arc<AgentHost>, agent_id: &str) -> Vec<Waiting> {
     let queue = crate::mailbox::channels::list_queue(host, agent_id);
     queue
@@ -150,6 +165,7 @@ fn waiting_messages(host: &Arc<AgentHost>, agent_id: &str) -> Vec<Waiting> {
         .flatten()
         .filter(|delivery| text(delivery, "status") == Some("queued"))
         .filter(|delivery| delivery.get("sender").and_then(|sender| text(sender, "kind")) == Some("user"))
+        .filter(|delivery| of_this_person(host, delivery))
         .filter(|delivery| delivery.get("taskId").is_none_or(Value::is_null))
         .filter(|delivery| delivery.get("editing") != Some(&Value::Bool(true)))
         .filter_map(|delivery| {
@@ -224,11 +240,32 @@ fn own_other_computer(server: &Value) -> bool {
         && server.get("usageHandoff") == Some(&Value::Bool(true))
 }
 
-async fn find_target(host: &Arc<AgentHost>, agent: &Value) -> Result<Handoff, Outcome> {
+#[derive(Clone, Copy)]
+struct Limits {
+    folders: bool,
+    computer_use: bool,
+}
+
+impl Limits {
+    fn of(host: &Arc<AgentHost>, agent: &Value) -> Self {
+        Self {
+            folders: crate::engine_routes::workspace::lock_enforced(host, agent),
+            computer_use: agent.get("computerUse") == Some(&Value::Bool(false)),
+        }
+    }
+
+    fn kept_by(self, paired: Option<&Value>) -> bool {
+        let computer_use_off = paired.is_some_and(|remote| remote.get("computerUse") == Some(&Value::Bool(false)));
+        !self.folders && (!self.computer_use || computer_use_off)
+    }
+}
+
+async fn find_target(host: &Arc<AgentHost>, agent: &Value, limits: Limits) -> Result<Handoff, Outcome> {
     let servers = host.services().servers();
     let name = text(agent, "name").unwrap_or_default();
     let local_provider = text(agent, "provider").unwrap_or_default();
     let mut known = false;
+    let mut limited = false;
     for server in servers.list().await {
         let reachable = matches!(text(&server, "state"), Some("online" | "connecting"));
         known |= own_other_computer(&server) && reachable;
@@ -251,6 +288,11 @@ async fn find_target(host: &Arc<AgentHost>, agent: &Value) -> Result<Handoff, Ou
                 continue;
             }
         };
+        if !limits.kept_by(paired.as_ref()) {
+            tracing::info!(server_id, "usage handoff: that computer cannot keep the limits of the agent");
+            limited = true;
+            continue;
+        }
         let provider = paired.as_ref().and_then(|remote| text(remote, "provider")).unwrap_or(local_provider).to_string();
         let usage = match servers.request(server_id, "/v1/agents/usage", RemoteRequestInit::default()).await {
             Ok(usage) => usage,
@@ -270,7 +312,10 @@ async fn find_target(host: &Arc<AgentHost>, agent: &Value) -> Result<Handoff, Ou
             agent: paired,
         });
     }
-    Err(if known { Outcome::NotReady } else { Outcome::NoComputer })
+    if limited {
+        tell_once(host, text(agent, "id").unwrap_or_default(), "status.agent.usageHandoffLimited");
+    }
+    Err(if known && !limited { Outcome::NotReady } else { Outcome::NoComputer })
 }
 
 async fn wait_for_message(host: &Arc<AgentHost>, agent_id: &str) -> bool {
@@ -311,35 +356,63 @@ fn instructions(agent: &Value) -> String {
     crate::instructions::read_text(workspace).map(|instructions| head(js_trim(&instructions), INSTRUCTIONS_CHARS)).unwrap_or_default()
 }
 
-fn handoff_message(host: &Arc<AgentHost>, agent_id: &str, agent: &Value, waiting: &[Waiting], new_agent: bool) -> String {
-    let mut parts = vec![
-        "[Handoff from another computer of the same user. The usage limit was reached there, so this message continues here. \
-         You do not have the files, memories or tools of that computer. Answer with what you have, and say so when a task needs that computer.]"
-            .to_string(),
-    ];
-    if new_agent {
-        let instructions = instructions(agent);
-        if !instructions.is_empty() {
-            parts.push(format!("Instructions of the agent on that computer:\n{instructions}"));
-        }
-    }
-    let history = recent_chat(host, agent_id);
-    if !history.is_empty() {
-        parts.push(format!("Recent chat on that computer (shortened):\n{history}"));
-    }
-    let attachments: usize = waiting.iter().map(|waiting| waiting.attachments).sum();
-    if attachments > 0 {
-        parts.push(format!("The user attached {attachments} file(s) there. They stay on that computer."));
-    }
-    let texts: Vec<&str> = waiting.iter().map(|waiting| waiting.text.as_str()).collect();
-    if waiting.iter().any(|waiting| crate::plan_mode::is_marked(host, &waiting.delivery_id)) {
-        parts.push(crate::plan_mode::NOTE.to_string());
-    }
-    parts.push(format!("The waiting message:\n{}", texts.join("\n\n")));
-    head(&parts.join("\n\n"), MESSAGE_CHARS)
+fn reference_of(agent_id: &str, waiting: &[Waiting]) -> String {
+    let first = waiting.first().map(|waiting| waiting.delivery_id.as_str()).unwrap_or_default();
+    codebot_runtime::thread_lifecycle::ctx::sha256_hex(&format!("{agent_id}:{first}")).chars().take(10).collect()
 }
 
-fn create_body(agent: &Value, provider: &str, message: &str, with_model: bool) -> Value {
+fn mark(reference: &str) -> String {
+    format!("[Handoff {reference} ")
+}
+
+fn header(reference: &str) -> String {
+    format!(
+        "{}from another computer of the same user. The usage limit was reached there, so this message continues here. \
+         You do not have the files, memories or tools of that computer. Answer with what you have, and say so when a task needs that computer.]\n\n",
+        mark(reference)
+    )
+}
+
+fn waiting_text(waiting: &[Waiting]) -> String {
+    waiting.iter().map(|waiting| waiting.text.as_str()).collect::<Vec<_>>().join("\n\n")
+}
+
+fn handoff_text(instructions: &str, history: &str, notes: &[String], waiting: &str) -> Option<String> {
+    if utf16_len(waiting) > WAITING_CHARS {
+        return None;
+    }
+    let mut parts = Vec::new();
+    if !instructions.is_empty() {
+        parts.push(format!("Instructions of the agent on that computer:\n{instructions}"));
+    }
+    parts.extend(notes.iter().cloned());
+    parts.push(format!("The waiting message:\n{waiting}"));
+    let room = MESSAGE_CHARS.saturating_sub(parts.iter().map(|part| utf16_len(part) + 2).sum());
+    let mut lines: Vec<&str> = history.split("\n\n").filter(|line| !line.is_empty()).collect();
+    while !lines.is_empty() && lines.iter().map(|line| utf16_len(line) + 2).sum::<usize>() + 100 > room {
+        lines.remove(0);
+    }
+    if !lines.is_empty() {
+        let at = usize::from(!instructions.is_empty());
+        parts.insert(at, format!("Recent chat on that computer (shortened):\n{}", lines.join("\n\n")));
+    }
+    Some(parts.join("\n\n"))
+}
+
+fn handoff_body(host: &Arc<AgentHost>, agent_id: &str, agent: &Value, waiting: &[Waiting], new_agent: bool) -> Option<String> {
+    let instructions = if new_agent { instructions(agent) } else { String::new() };
+    let mut notes = Vec::new();
+    let attachments: usize = waiting.iter().map(|waiting| waiting.attachments).sum();
+    if attachments > 0 {
+        notes.push(format!("The user attached {attachments} file(s) there. They stay on that computer."));
+    }
+    if waiting.iter().any(|waiting| crate::plan_mode::is_marked(host, &waiting.delivery_id)) {
+        notes.push(crate::plan_mode::NOTE.to_string());
+    }
+    handoff_text(&instructions, &recent_chat(host, agent_id), &notes, &waiting_text(waiting))
+}
+
+fn create_body(agent: &Value, provider: &str, message: &str, with_model: bool, operation_id: &str) -> Value {
     let name = text(agent, "name").unwrap_or("Agent");
     let description = text(agent, "description").filter(|value| !js_trim(value).is_empty()).unwrap_or(name);
     let mut body = Map::new();
@@ -351,6 +424,7 @@ fn create_body(agent: &Value, provider: &str, message: &str, with_model: bool) -
         body.insert("avatarColor".into(), color.clone());
     }
     body.insert("initialMessage".into(), json!(message));
+    body.insert("operationId".into(), json!(operation_id));
     body.insert("provider".into(), json!(provider));
     if with_model && text(agent, "provider") == Some(provider) {
         for key in ["model", "reasoningEffort"] {
@@ -362,146 +436,265 @@ fn create_body(agent: &Value, provider: &str, message: &str, with_model: bool) -
     Value::Object(body)
 }
 
-async fn conversation(host: &Arc<AgentHost>, server_id: &str, remote_id: &str) -> Option<Value> {
+async fn conversation(servers: &dyn RemoteServers, server_id: &str, remote_id: &str) -> Option<Value> {
     let path = format!("/v1/agents/{remote_id}/conversation");
-    host.services().servers().request(server_id, &path, RemoteRequestInit::default()).await.ok()
+    servers.request(server_id, &path, RemoteRequestInit::default()).await.ok()
 }
 
-fn message_ids(conversation: &Value) -> HashSet<String> {
-    conversation
-        .get("messages")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|message| text(message, "id").map(str::to_string))
-        .collect()
+struct Seen {
+    delivery_id: String,
+    status: String,
+    turn: Option<String>,
+    active: bool,
+    shared: bool,
+    failed: bool,
+    answers: Vec<String>,
+    text: String,
 }
 
-async fn send(host: &Arc<AgentHost>, target: &Handoff, agent: &Value, message: &str) -> Option<(String, HashSet<String>)> {
-    let servers = host.services().servers();
-    if let Some(remote_id) = target.agent.as_ref().and_then(|remote| text(remote, "id")) {
-        let before = message_ids(&conversation(host, &target.server_id, remote_id).await?);
-        let body = json!({ "text": message, "attachmentDraftIds": [], "replyToMessageId": null });
-        let path = format!("/v1/agents/{remote_id}/messages");
-        if let Err(error) = servers.request(&target.server_id, &path, RemoteRequestInit::post(body)).await {
-            tracing::warn!(error = %error.message, "usage handoff: the message could not be sent");
-            return None;
-        }
-        return Some((remote_id.to_string(), before));
+impl Seen {
+    fn never_ran(&self) -> bool {
+        self.turn.is_none() && matches!(self.status.as_str(), "failed" | "cancelled")
     }
-    for with_model in [true, false] {
-        let body = create_body(agent, &target.provider, message, with_model);
-        match servers.request(&target.server_id, "/v1/agents", RemoteRequestInit::post(body)).await {
-            Ok(created) => return text(&created, "id").map(|id| (id.to_string(), HashSet::new())),
-            Err(error) => tracing::warn!(error = %error.message, with_model, "usage handoff: the agent could not be made"),
-        }
-    }
-    None
 }
 
-fn new_answers(conversation: &Value, before: &HashSet<String>) -> Vec<String> {
-    let added: Vec<&Value> = conversation
-        .get("messages")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|message| text(message, "id").is_some_and(|id| !before.contains(id)))
+fn messages_of(conversation: &Value) -> &[Value] {
+    conversation.get("messages").and_then(Value::as_array).map_or(&[], Vec::as_slice)
+}
+
+fn is_handoff(message: &Value, start: &str) -> bool {
+    text(message, "author") == Some("user") && text(message, "text").is_some_and(|body| body.starts_with(start))
+}
+
+fn look(conversation: &Value, reference: &str) -> Option<Seen> {
+    let messages = messages_of(conversation);
+    let at = messages.iter().rposition(|message| is_handoff(message, &mark(reference)))?;
+    let sent = &messages[at];
+    let delivery = sent.get("delivery").unwrap_or(&Value::Null);
+    let status = text(delivery, "status").or_else(|| text(sent, "status")).unwrap_or_default().to_string();
+    let turn = text(sent, "turnId").filter(|turn| !turn.is_empty()).map(str::to_string);
+    let active_turn = text(conversation, "activeTurnId");
+    let active = status == "starting" || (active_turn.is_some() && (turn.is_none() || active_turn == turn.as_deref()));
+    let asked = |message: &&Value| matches!(text(message, "author"), Some("user" | "agent"));
+    let others: HashSet<&str> = messages
+        .iter()
+        .enumerate()
+        .filter(|(index, message)| *index != at && asked(message))
+        .filter_map(|(_, message)| text(message, "turnId"))
         .collect();
-    let Some(sent) = added.iter().position(|message| text(message, "author") == Some("user")) else { return Vec::new() };
-    if matches!(text(added[sent], "status"), Some("queued" | "starting")) {
-        return Vec::new();
-    }
-    added[sent + 1..]
+    let shared = turn.as_deref().is_some_and(|turn| others.contains(turn));
+    let of_run = |index: usize, message: &Value| match (text(message, "turnId"), turn.as_deref()) {
+        (Some(of), Some(turn)) if of == turn => true,
+        (Some(of), _) => index > at && !others.contains(of),
+        (None, _) => index > at,
+    };
+    let run: Vec<&Value> = messages
+        .iter()
+        .enumerate()
+        .filter(|(index, message)| *index != at && of_run(*index, message) && !asked(message))
+        .map(|(_, message)| message)
+        .collect();
+    let failed = matches!(status.as_str(), "failed" | "cancelled" | "interrupted")
+        || run.iter().any(|message| matches!(text(message, "status"), Some("failed" | "interrupted")));
+    let answers = run
         .iter()
         .filter(|message| crate::conversation::is_answer(message) && text(message, "status") != Some("streaming"))
         .filter_map(|message| text(message, "text").map(|body| js_trim(body).to_string()))
-        .collect()
+        .collect();
+    Some(Seen {
+        delivery_id: text(delivery, "id").or_else(|| text(sent, "id")).unwrap_or_default().to_string(),
+        status,
+        turn,
+        active,
+        shared,
+        failed,
+        answers,
+        text: text(sent, "text").unwrap_or_default().to_string(),
+    })
 }
 
-/// Stops the run that the handoff message started on the other computer.
-async fn stop_remote_run(host: &Arc<AgentHost>, server_id: &str, remote_id: &str) {
-    let Some(snapshot) = conversation(host, server_id, remote_id).await else { return };
-    let Some(turn_id) = text(&snapshot, "activeTurnId") else { return };
-    let path = format!("/v1/agents/{remote_id}/interrupt");
-    let body = json!({ "turnId": turn_id });
-    if let Err(error) = host.services().servers().request(server_id, &path, RemoteRequestInit::post(body)).await {
-        tracing::warn!(error = %error.message, "usage handoff: the run on the other computer could not be stopped");
+struct Sent {
+    remote_id: String,
+    reference: String,
+    text: String,
+}
+
+enum Delivery {
+    Sent(Sent),
+    Refused,
+    Unknown,
+}
+
+fn answered(error: &ServiceError) -> bool {
+    error.reference.as_deref().is_some_and(|reference| reference.starts_with("http/") && !reference.starts_with("http/408"))
+}
+
+async fn remote_agent_id(servers: &dyn RemoteServers, target: &Handoff, name: &str) -> Result<Option<String>, ()> {
+    if let Some(id) = target.agent.as_ref().and_then(|remote| text(remote, "id")) {
+        return Ok(Some(id.to_string()));
+    }
+    let answer = servers.request(&target.server_id, "/v1/agents", RemoteRequestInit::default()).await.map_err(|_| ())?;
+    let agents = remote_agents(&answer);
+    let made = agents.iter().find(|remote| same_name(text(remote, "name").unwrap_or(""), name));
+    Ok(made.and_then(|remote| text(remote, "id")).map(str::to_string))
+}
+
+async fn locate(servers: &dyn RemoteServers, target: &Handoff, name: &str, base: &str) -> Result<(usize, Option<Sent>), ()> {
+    let Some(remote_id) = remote_agent_id(servers, target, name).await? else { return Ok((0, None)) };
+    let conversation = conversation(servers, &target.server_id, &remote_id).await.ok_or(())?;
+    let start = format!("[Handoff {base}-");
+    let tries: Vec<&Value> = messages_of(&conversation).iter().filter(|message| is_handoff(message, &start)).collect();
+    let last = tries.last().and_then(|message| text(message, "text")?.strip_prefix("[Handoff ")?.split(' ').next());
+    let sent = last.and_then(|reference| {
+        let seen = look(&conversation, reference).filter(|seen| !seen.never_ran())?;
+        Some(Sent { remote_id, reference: reference.to_string(), text: seen.text })
+    });
+    Ok((tries.len(), sent))
+}
+
+async fn deliver(servers: &dyn RemoteServers, target: &Handoff, agent: &Value, base: &str, body: &str) -> Delivery {
+    let name = text(agent, "name").unwrap_or_default();
+    let remote_id = target.agent.as_ref().and_then(|remote| text(remote, "id"));
+    let send_id = uuid::Uuid::new_v4().to_string();
+    let started = tokio::time::Instant::now();
+    let reference = match locate(servers, target, name, base).await {
+        Ok((_, Some(sent))) => return Delivery::Sent(sent),
+        Ok((tries, None)) => format!("{base}-{}", tries + 1),
+        Err(()) => return Delivery::Refused,
+    };
+    let message = format!("{}{body}", header(&reference));
+    let mut with_model = true;
+    loop {
+        let (path, request) = match remote_id {
+            Some(id) => (
+                format!("/v1/agents/{id}/messages"),
+                json!({ "text": message, "attachmentDraftIds": [], "replyToMessageId": null, "clientMessageId": send_id, "busyMessageMode": "queue" }),
+            ),
+            None => ("/v1/agents".to_string(), create_body(agent, &target.provider, &message, with_model, &send_id)),
+        };
+        let refused = match servers.request(&target.server_id, &path, RemoteRequestInit::post(request)).await {
+            Ok(answer) => {
+                if let Some(id) = remote_id.or_else(|| text(&answer, "id")) {
+                    return Delivery::Sent(Sent { remote_id: id.to_string(), reference, text: message });
+                }
+                false
+            }
+            Err(error) => {
+                tracing::warn!(error = %error.message, with_model, "usage handoff: the message was not accepted");
+                answered(&error)
+            }
+        };
+        match locate(servers, target, name, base).await {
+            Ok((_, Some(sent))) => return Delivery::Sent(sent),
+            Ok((_, None)) if refused && remote_id.is_none() && with_model => {
+                with_model = false;
+                continue;
+            }
+            Ok((_, None)) if refused => return Delivery::Refused,
+            _ => {}
+        }
+        if started.elapsed() >= SEND_TIMEOUT {
+            return Delivery::Unknown;
+        }
+        tokio::time::sleep(POLL_INTERVAL).await;
     }
 }
 
-fn idle(conversation: &Value) -> bool {
-    conversation.get("activeTurnId").is_none_or(Value::is_null)
+async fn tell_remote(servers: &dyn RemoteServers, server_id: &str, remote_id: &str, action: &str, body: Value) -> bool {
+    let path = format!("/v1/agents/{remote_id}/{action}");
+    match servers.request(server_id, &path, RemoteRequestInit::post(body)).await {
+        Ok(_) => true,
+        Err(error) => {
+            tracing::warn!(error = %error.message, action, "usage handoff: the other computer refused a call");
+            false
+        }
+    }
 }
 
-/// The run of the sent message failed on the other computer: after the sent message, a message failed or was
-/// interrupted, or the sent message's own delivery failed or was cancelled.
-fn run_failed(conversation: &Value, before: &HashSet<String>) -> bool {
-    let added: Vec<&Value> = conversation
-        .get("messages")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|message| text(message, "id").is_some_and(|id| !before.contains(id)))
-        .collect();
-    let Some(sent) = added.iter().position(|message| text(message, "author") == Some("user")) else { return false };
-    let delivery = added[sent].get("delivery").and_then(|delivery| text(delivery, "status"));
-    matches!(delivery, Some("failed" | "cancelled"))
-        || added[sent..].iter().any(|message| matches!(text(message, "status"), Some("failed" | "interrupted")))
-}
-
-/// How the wait for the other computer ended.
 enum Wait {
     Answer(String),
-    /// No answer: the run failed there, its usage ran out, or the time is over.
-    Failed,
-    /// The usage limit of this computer ended: the message runs here again.
-    LocalReady,
+    NotRun,
+    Unfinished,
 }
 
 /// The polls between two reads of the other computer's usage while it is idle with no answer (about 1 minute).
 const USAGE_RECHECK_POLLS: u32 = 12;
 
-async fn wait_for_answer(host: &Arc<AgentHost>, agent_id: &str, target: &Handoff, remote_id: &str, before: &HashSet<String>) -> Wait {
-    let deadline = now_ms() + ANSWER_TIMEOUT_MS;
-    let mut settled: Option<usize> = None;
-    let mut idle_polls: u32 = 0;
-    while now_ms() < deadline {
+async fn usage_spent(servers: &dyn RemoteServers, target: &Handoff) -> bool {
+    let usage = servers.request(&target.server_id, "/v1/agents/usage", RemoteRequestInit::default()).await;
+    usage.is_ok_and(|usage| !provider_has_usage(&usage, &target.provider))
+}
+
+async fn wait_for_answer(
+    servers: &dyn RemoteServers,
+    local_ready: &(dyn Fn() -> bool + Send + Sync),
+    target: &Handoff,
+    sent: &Sent,
+) -> Wait {
+    let started = tokio::time::Instant::now();
+    let (mut settled, mut missing, mut quiet, mut waited) = (None, 0, 0, 0);
+    let (mut withdrawn, mut interrupted) = (false, false);
+    while started.elapsed() < ANSWER_TIMEOUT + STOP_TIMEOUT {
         tokio::time::sleep(POLL_INTERVAL).await;
-        if host.usage_limits().may_drain(agent_id) {
-            tracing::info!(agent_id, "usage handoff: the usage limit of this computer ended; the message runs here");
-            return Wait::LocalReady;
-        }
-        let Some(snapshot) = conversation(host, &target.server_id, remote_id).await else { continue };
-        let answers = new_answers(&snapshot, before);
-        if !idle(&snapshot) {
-            settled = None;
-            idle_polls = 0;
-            continue;
-        }
-        if answers.is_empty() {
-            settled = None;
-            if run_failed(&snapshot, before) {
-                tracing::info!(agent_id, server_id = target.server_id.as_str(), "usage handoff: the run failed on the other computer");
-                return Wait::Failed;
+        let late = started.elapsed() >= ANSWER_TIMEOUT;
+        let Some(snapshot) = conversation(servers, &target.server_id, &sent.remote_id).await else { continue };
+        let Some(seen) = look(&snapshot, &sent.reference) else {
+            missing += 1;
+            if withdrawn {
+                return Wait::NotRun;
             }
-            idle_polls += 1;
-            if idle_polls % USAGE_RECHECK_POLLS == 0 {
-                let path = "/v1/agents/usage";
-                let usage = host.services().servers().request(&target.server_id, path, RemoteRequestInit::default()).await;
-                if usage.is_ok_and(|usage| !provider_has_usage(&usage, &target.provider)) {
-                    tracing::info!(agent_id, server_id = target.server_id.as_str(), "usage handoff: the other computer reached its usage limit");
-                    return Wait::Failed;
-                }
+            if missing >= MISSING_POLLS {
+                return Wait::Unfinished;
+            }
+            continue;
+        };
+        missing = 0;
+        if seen.never_ran() {
+            return if withdrawn || seen.status == "failed" { Wait::NotRun } else { Wait::Unfinished };
+        }
+        if seen.status == "queued" {
+            waited += 1;
+            if late || local_ready() || (waited % USAGE_RECHECK_POLLS == 0 && usage_spent(servers, target).await) {
+                let body = json!({ "deliveryId": seen.delivery_id });
+                withdrawn |= tell_remote(servers, &target.server_id, &sent.remote_id, "queue/cancel", body).await;
             }
             continue;
         }
-        idle_polls = 0;
-        if settled == Some(answers.len()) {
-            return Wait::Answer(answers.join("\n\n"));
+        if seen.active {
+            (settled, quiet) = (None, 0);
+            if late
+                && !seen.shared
+                && !interrupted
+                && let Some(turn) = &seen.turn
+            {
+                interrupted = tell_remote(servers, &target.server_id, &sent.remote_id, "interrupt", json!({ "turnId": turn })).await;
+            }
+            continue;
         }
-        settled = Some(answers.len());
+        if interrupted {
+            return Wait::Unfinished;
+        }
+        if seen.answers.is_empty() {
+            quiet += 1;
+            if seen.failed || quiet >= MISSING_POLLS {
+                return Wait::Unfinished;
+            }
+            continue;
+        }
+        if settled == Some(seen.answers.len()) {
+            return Wait::Answer(seen.answers.join("\n\n"));
+        }
+        settled = Some(seen.answers.len());
     }
-    Wait::Failed
+    Wait::Unfinished
+}
+
+fn tell_once(host: &Arc<AgentHost>, agent_id: &str, key: &str) {
+    let Some(first) = waiting_messages(host, agent_id).into_iter().next() else { return };
+    let told = format!("{key}:{}", first.delivery_id);
+    if state().told.insert(agent_id.to_string(), told.clone()).as_ref() != Some(&told) {
+        notice(host, agent_id, crate::texts::text(key));
+    }
 }
 
 fn notice(host: &Arc<AgentHost>, agent_id: &str, body: String) {
@@ -560,6 +753,20 @@ fn complete(host: &Arc<AgentHost>, agent_id: &str, claimed: &[Waiting], turn_id:
     refresh_chat(host, agent_id);
 }
 
+fn end_unfinished(host: &Arc<AgentHost>, agent_id: &str, claimed: &[Waiting], reason: &str) {
+    let turn_id = format!("usage-handoff-{}", uuid::Uuid::new_v4());
+    for waiting in claimed {
+        let marked = host.mailbox().with(|mailbox| {
+            mailbox.mark_running(&waiting.delivery_id, &turn_id)?;
+            mailbox.mark_terminal(&waiting.delivery_id, "failed", Some(reason))
+        });
+        if let Err(error) = marked {
+            tracing::warn!(error = %error.message, "usage handoff: a message could not be ended");
+        }
+    }
+    refresh_chat(host, agent_id);
+}
+
 async fn run(host: &Arc<AgentHost>, agent_id: &str) -> Outcome {
     let Ok(store) = host.store() else { return Outcome::Done };
     let Some(agent) = store.get(agent_id).map(Value::Object) else { return Outcome::Done };
@@ -567,7 +774,7 @@ async fn run(host: &Arc<AgentHost>, agent_id: &str) -> Outcome {
         tracing::info!(agent_id, "usage handoff: no waiting message of the owner");
         return Outcome::Done;
     }
-    let target = match find_target(host, &agent).await {
+    let target = match find_target(host, &agent, Limits::of(host, &agent)).await {
         Ok(target) => target,
         Err(outcome) => {
             tracing::info!(agent_id, "usage handoff: no other own computer can take the chat now");
@@ -578,39 +785,51 @@ async fn run(host: &Arc<AgentHost>, agent_id: &str) -> Outcome {
     if host.usage_limits().may_drain(agent_id) {
         return Outcome::Done;
     }
-    let claimed = claim(host, agent_id, waiting_messages(host, agent_id));
-    if claimed.is_empty() {
-        return Outcome::Done;
+    let waiting = waiting_messages(host, agent_id);
+    if utf16_len(&waiting_text(&waiting)) > WAITING_CHARS {
+        tell_once(host, agent_id, "status.agent.usageHandoffTooLong");
+        return Outcome::NoComputer;
     }
+    let mut claimed = claim(host, agent_id, waiting);
+    let Some(body) = handoff_body(host, agent_id, &agent, &claimed, target.agent.is_none()).filter(|_| !claimed.is_empty()) else {
+        release(host, agent_id, &claimed);
+        return Outcome::Done;
+    };
     let computer = target.name.clone();
+    let told = |key: &str| crate::texts::text_with(key, &[("computer", computer.as_str().into())]);
     // A repeat try after a failure adds no second "started" notice.
     if state().failures.get(agent_id).copied().unwrap_or(0) == 0 {
-        notice(host, agent_id, crate::texts::text_with("status.agent.usageHandoffStarted", &[("computer", computer.as_str().into())]));
+        notice(host, agent_id, told("status.agent.usageHandoffStarted"));
     }
-    let message = handoff_message(host, agent_id, &agent, &claimed, target.agent.is_none());
-    let mut sent_to: Option<String> = None;
-    let waited = match send(host, &target, &agent, &message).await {
-        Some((remote_id, before)) => {
-            let waited = wait_for_answer(host, agent_id, &target, &remote_id, &before).await;
-            sent_to = Some(remote_id);
-            waited
+    let servers = host.services().servers();
+    let local_ready = || host.usage_limits().may_drain(agent_id);
+    let waited = match deliver(servers.as_ref(), &target, &agent, &reference_of(agent_id, &claimed), &body).await {
+        Delivery::Sent(sent) => {
+            let (carried, later): (Vec<Waiting>, Vec<Waiting>) =
+                claimed.into_iter().partition(|waiting| sent.text.contains(js_trim(&waiting.text)));
+            claimed = carried;
+            if !later.is_empty() {
+                release(host, agent_id, &later);
+            }
+            wait_for_answer(servers.as_ref(), &local_ready, &target, &sent).await
         }
-        None => Wait::Failed,
+        Delivery::Refused => Wait::NotRun,
+        Delivery::Unknown => Wait::Unfinished,
     };
-    if !matches!(waited, Wait::Answer(_))
-        && let Some(remote_id) = sent_to.as_deref()
-    {
-        // The message goes back to the local queue: stop its run there, so that the next try does not send it twice.
-        stop_remote_run(host, &target.server_id, remote_id).await;
-    }
     let answer = match waited {
         Wait::Answer(answer) => answer,
-        Wait::LocalReady => {
-            release(host, agent_id, &claimed);
+        Wait::Unfinished => {
+            let reason = told("status.agent.usageHandoffUnfinished");
+            end_unfinished(host, agent_id, &claimed, &reason);
+            notice(host, agent_id, reason);
+            crate::engine_routes::drain::schedule_drain_following(host, agent_id, false);
             return Outcome::Done;
         }
-        Wait::Failed => {
+        Wait::NotRun => {
             release(host, agent_id, &claimed);
+            if local_ready() {
+                return Outcome::Done;
+            }
             let tries = {
                 let mut state = state();
                 let tries = state.failures.entry(agent_id.to_string()).or_default();
@@ -621,7 +840,7 @@ async fn run(host: &Arc<AgentHost>, agent_id: &str) -> Outcome {
                 return Outcome::Failed;
             }
             // One notice after the last try. Then a long pause with no timer.
-            notice(host, agent_id, crate::texts::text_with("status.agent.usageHandoffFailed", &[("computer", computer.as_str().into())]));
+            notice(host, agent_id, told("status.agent.usageHandoffFailed"));
             return Outcome::GiveUp;
         }
     };
@@ -678,6 +897,182 @@ mod tests {
         assert_eq!(retry_pause_ms(3), 120_000.0);
         assert_eq!(retry_pause_ms(4), NO_TARGET_PAUSE_MS);
         assert_eq!(retry_pause_ms(u32::MAX), NO_TARGET_PAUSE_MS);
+    }
+
+    type Answers = Box<dyn FnMut(&str, Option<&Value>) -> Result<Value, ServiceError> + Send>;
+
+    struct Computer {
+        answers: Mutex<Answers>,
+        sent: Mutex<Vec<(String, Value)>>,
+    }
+
+    impl Computer {
+        fn new(answers: impl FnMut(&str, Option<&Value>) -> Result<Value, ServiceError> + Send + 'static) -> Self {
+            Self { answers: Mutex::new(Box::new(answers)), sent: Mutex::default() }
+        }
+
+        fn sent(&self, action: &str) -> Vec<Value> {
+            self.sent.lock().unwrap().iter().filter(|(path, _)| path.ends_with(action)).map(|(_, body)| body.clone()).collect()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl RemoteServers for Computer {
+        async fn request(&self, _server_id: &str, path: &str, init: RemoteRequestInit) -> Result<Value, ServiceError> {
+            if let Some(body) = &init.body {
+                self.sent.lock().unwrap().push((path.to_string(), body.clone()));
+            }
+            let mut answers = self.answers.lock().unwrap();
+            (*answers)(path, init.body.as_ref())
+        }
+    }
+
+    fn target(paired: bool) -> Handoff {
+        Handoff {
+            server_id: "s1".into(),
+            name: "Studio".into(),
+            provider: "claude".into(),
+            agent: paired.then(|| json!({ "id": "r1", "name": "Ada" })),
+        }
+    }
+
+    fn sent() -> Sent {
+        Sent { remote_id: "r1".into(), reference: "ref-1".into(), text: header("ref-1") }
+    }
+
+    fn handed(status: &str, turn: Option<&str>) -> Value {
+        json!({ "id": "d9", "author": "user", "text": format!("{}hello", header("ref-1")), "turnId": turn, "delivery": { "id": "d9", "status": status } })
+    }
+
+    fn own_work() -> Value {
+        json!({ "id": "d1", "author": "user", "text": "my own work", "turnId": "own-turn", "delivery": { "id": "d1", "status": "running" } })
+    }
+
+    fn answer(turn: &str) -> Value {
+        json!({ "id": format!("a-{turn}"), "author": "assistant", "text": "done", "turnId": turn, "status": "completed" })
+    }
+
+    fn timed_out() -> ServiceError {
+        ServiceError::with_reference("timeout", "error/TimeoutError")
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_waiting_handoff_is_withdrawn_and_other_work_goes_on() {
+        let mut cancelled = false;
+        let computer = Computer::new(move |path, _| {
+            cancelled |= path.ends_with("queue/cancel");
+            let messages = if cancelled { vec![own_work()] } else { vec![own_work(), handed("queued", None)] };
+            Ok(json!({ "activeTurnId": "own-turn", "messages": messages }))
+        });
+        let waited = wait_for_answer(&computer, &|| true, &target(true), &sent()).await;
+        assert!(matches!(waited, Wait::NotRun));
+        assert_eq!(computer.sent("queue/cancel"), [json!({ "deliveryId": "d9" })]);
+        assert!(computer.sent("interrupt").is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_handoff_that_runs_ends_there_also_when_this_computer_is_ready_again() {
+        let mut polls = 0;
+        let computer = Computer::new(move |_, _| {
+            polls += 1;
+            let turn = "turn-9";
+            Ok(if polls < 4 {
+                json!({ "activeTurnId": turn, "messages": [handed("running", Some(turn))] })
+            } else {
+                json!({ "activeTurnId": null, "messages": [handed("completed", Some(turn)), answer(turn)] })
+            })
+        });
+        let waited = wait_for_answer(&computer, &|| true, &target(true), &sent()).await;
+        assert!(matches!(waited, Wait::Answer(text) if text == "done"));
+        assert!(computer.sent("").is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_run_that_never_ends_is_stopped_only_when_it_has_no_other_message() {
+        for shared in [false, true] {
+            let computer = Computer::new(move |_, _| {
+                let mut messages = vec![handed("running", Some("turn-9"))];
+                if shared {
+                    messages.push(json!({ "id": "d2", "author": "user", "text": "and this", "turnId": "turn-9" }));
+                }
+                Ok(json!({ "activeTurnId": "turn-9", "messages": messages }))
+            });
+            let waited = wait_for_answer(&computer, &|| false, &target(true), &sent()).await;
+            assert!(matches!(waited, Wait::Unfinished));
+            assert_eq!(computer.sent("interrupt").len(), usize::from(!shared));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_late_answer_gives_one_message_and_one_agent() {
+        for paired in [true, false] {
+            let mut taken: Option<String> = None;
+            let computer = Computer::new(move |path, body| {
+                if let Some(body) = body {
+                    let text = body.get("text").or_else(|| body.get("initialMessage")).and_then(Value::as_str);
+                    taken = text.map(str::to_string);
+                    return Err(timed_out());
+                }
+                if path == "/v1/agents" {
+                    return Ok(json!(if taken.is_some() { vec![json!({ "id": "r1", "name": "Ada" })] } else { Vec::new() }));
+                }
+                let messages: Vec<Value> = taken.iter().map(|text| json!({ "id": "d9", "author": "user", "text": text })).collect();
+                Ok(json!({ "messages": messages }))
+            });
+            let delivery = deliver(&computer, &target(paired), &json!({ "name": "Ada" }), "base", "hello").await;
+            assert!(matches!(delivery, Delivery::Sent(sent) if sent.remote_id == "r1" && sent.reference == "base-1"));
+            assert_eq!(computer.sent.lock().unwrap().len(), 1);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn every_try_has_the_same_id_and_an_unknown_end_is_not_a_refusal() {
+        for paired in [true, false] {
+            let computer = Computer::new(|path, body| {
+                if body.is_some() {
+                    return Err(timed_out());
+                }
+                Ok(if path == "/v1/agents" { json!([]) } else { json!({ "messages": [] }) })
+            });
+            let delivery = deliver(&computer, &target(paired), &json!({ "name": "Ada" }), "base", "hello").await;
+            assert!(matches!(delivery, Delivery::Unknown));
+            let key = if paired { "clientMessageId" } else { "operationId" };
+            let ids: HashSet<String> = computer.sent("").iter().map(|body| body[key].as_str().unwrap().to_string()).collect();
+            assert_eq!(ids.len(), 1);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_clear_refusal_tries_a_new_agent_without_the_model_and_then_stops() {
+        let computer = Computer::new(|_, body| match body {
+            Some(_) => Err(ServiceError::with_reference("no", "http/400")),
+            None => Ok(json!([])),
+        });
+        let agent = json!({ "name": "Ada", "provider": "claude", "model": "opus" });
+        assert!(matches!(deliver(&computer, &target(false), &agent, "base", "hello").await, Delivery::Refused));
+        let models: Vec<bool> = computer.sent("/v1/agents").iter().map(|body| body.get("model").is_some()).collect();
+        assert_eq!(models, [true, false]);
+    }
+
+    #[test]
+    fn a_limited_agent_stays_on_its_computer() {
+        let open = Limits { folders: false, computer_use: false };
+        assert!(open.kept_by(None) && open.kept_by(Some(&json!({}))));
+        let folders = Limits { folders: true, computer_use: false };
+        assert!(!folders.kept_by(None) && !folders.kept_by(Some(&json!({}))));
+        let screen = Limits { folders: false, computer_use: true };
+        assert!(!screen.kept_by(None) && !screen.kept_by(Some(&json!({ "computerUse": true }))));
+        assert!(screen.kept_by(Some(&json!({ "computerUse": false }))));
+    }
+
+    #[test]
+    fn the_waiting_message_is_never_cut() {
+        let waiting = "w".repeat(WAITING_CHARS);
+        let history = vec!["User: before".repeat(100); 12].join("\n\n");
+        let text = handoff_text(&"i".repeat(INSTRUCTIONS_CHARS), &history, &[], &waiting).unwrap();
+        assert!(text.ends_with(&waiting) && utf16_len(&text) <= MESSAGE_CHARS);
+        assert!(handoff_text("", &history, &[], "short").unwrap().contains("User: before"));
+        assert!(handoff_text("", "", &[], &"w".repeat(WAITING_CHARS + 1)).is_none());
     }
 
     #[test]
