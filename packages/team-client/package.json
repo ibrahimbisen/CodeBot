@@ -12,6 +12,7 @@
     "./ice-diagnostics": "./src/ice-diagnostics.ts",
     "./remote-peer": "./src/remote-peer.ts",
     "./remote-recovery": "./src/remote-recovery.ts",
+    "./remote-terminal": "./src/remote-terminal.ts",
     "./request-id": "./src/request-id.ts",
     "./retry-operation-id": "./src/retry-operation-id.ts",
     "./sync-profile": "./src/sync-profile.ts",
