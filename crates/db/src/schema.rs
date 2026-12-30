@@ -11,6 +11,7 @@ pub const PROJECT_SCHEMA_VERSION_TABLE: &str = "cb_schema_migrations";
 /// English text of `error.backend.databaseIntegrity`.
 pub const INTEGRITY_MESSAGE: &str = "CodeBot database failed its integrity check.";
 pub const NO_ROOM_FOR_COPY_MESSAGE: &str = "Before this update changes your data, CodeBot makes a safety copy of it. The copy needs {needed} of free disk space, and your disk has less. Free some disk space, then try again.";
+pub const OLD_COPIES_MESSAGE: &str = "These older copies of your data are in the data folder: {copies}.";
 
 fn disk_size_text(bytes: u64) -> String {
     let megabytes = bytes.div_ceil(1_000_000);
@@ -19,6 +20,12 @@ fn disk_size_text(bytes: u64) -> String {
     }
     let tenths = megabytes.div_ceil(100);
     format!("{}.{} GB", tenths / 10, tenths % 10)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OldCopy {
+    pub name: String,
+    pub bytes: u64,
 }
 
 #[derive(Debug)]
@@ -31,7 +38,7 @@ pub enum DbError {
     /// A migration failed: message `CodeBot database migration to version N failed.` plus the cause.
     MigrationFailed { version: i64, project: bool, cause: Box<DbError> },
     Io(std::io::Error),
-    NoRoomForCopy { needed: u64 },
+    NoRoomForCopy { needed: u64, copies: Vec<OldCopy> },
     /// A memory selection error: `code` is budget, conflict, user-controlled, query or missing.
     Memory { code: &'static str, message: String },
 }
@@ -56,8 +63,13 @@ impl fmt::Display for DbError {
                 write!(f, "CodeBot project table migration to version {version} failed.")
             }
             DbError::Io(error) => write!(f, "{error}"),
-            DbError::NoRoomForCopy { needed } => {
-                f.write_str(&NO_ROOM_FOR_COPY_MESSAGE.replace("{needed}", &disk_size_text(*needed)))
+            DbError::NoRoomForCopy { needed, copies } => {
+                f.write_str(&NO_ROOM_FOR_COPY_MESSAGE.replace("{needed}", &disk_size_text(*needed)))?;
+                if copies.is_empty() {
+                    return Ok(());
+                }
+                let list: Vec<String> = copies.iter().map(|copy| format!("{} ({})", copy.name, disk_size_text(copy.bytes))).collect();
+                write!(f, "\n\n{}", OLD_COPIES_MESSAGE.replace("{copies}", &list.join(", ")))
             }
             DbError::Memory { message, .. } => f.write_str(message),
         }
@@ -199,6 +211,11 @@ pub fn read_applied_versions(db: &Connection) -> Result<Vec<i64>> {
 
 fn latest_applied_version(versions: &[i64]) -> i64 {
     versions.iter().rev().find(|v| **v >= BASELINE_SCHEMA_VERSION).copied().unwrap_or(BASELINE_SCHEMA_VERSION - 1)
+}
+
+pub(crate) fn newest_versions(db: &Connection) -> Result<(Option<i64>, Option<i64>)> {
+    let newest = |table: &str| Ok::<_, DbError>(read_versions(db, table)?.last().copied());
+    Ok((newest("schema_migrations")?, newest(PROJECT_SCHEMA_VERSION_TABLE)?))
 }
 
 pub fn needs_migration(db: &Connection) -> Result<bool> {

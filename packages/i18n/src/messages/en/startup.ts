@@ -7,6 +7,7 @@ export const messages = defineMessages("startup", {
   "startup.dataDamaged": "The file with your data is damaged ({error}).",
   "startup.noRoomForCopy":
     "Before this update changes your data, CodeBot makes a safety copy of it. The copy needs {needed} of free disk space, and your disk has less. Free some disk space, then try again.",
+  "startup.olderCopies": "These older copies of your data are in the data folder: {copies}.",
   "startup.archiveChangedTitle": "CodeBot files were changed",
   "startup.archiveChangedBody":
     "Another program changed the CodeBot file app.asar. CodeBot runs now, but it will not open after you quit it.\n\nTo repair CodeBot, install it again. Your local data stays.",

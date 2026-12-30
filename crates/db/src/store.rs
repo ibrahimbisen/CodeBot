@@ -90,6 +90,14 @@ impl StreamedEvents {
     }
 }
 
+fn wal_path(user_data_path: &Path) -> PathBuf {
+    user_data_path.join("codebot.db-wal")
+}
+
+fn was_closed_cleanly(user_data_path: &Path) -> bool {
+    !wal_path(user_data_path).exists()
+}
+
 impl CodeBotDb {
     /// `DatabaseCore.initialize`: create the folder, open, set pragmas and functions, migrate.
     pub fn open(user_data_path: &Path) -> Result<CodeBotDb> {
@@ -97,15 +105,16 @@ impl CodeBotDb {
     }
 
     pub fn open_for_app(user_data_path: &Path, app_version: &str) -> Result<CodeBotDb> {
-        let copy = crate::backup::backup_before_upgrade(user_data_path, app_version)?;
-        let db = Self::open(user_data_path)?;
-        if let Some(copy) = copy {
-            crate::backup::remove_older_copies(user_data_path, &copy);
-        }
-        Ok(db)
+        let closed_cleanly = was_closed_cleanly(user_data_path);
+        crate::backup::backup_before_upgrade(user_data_path, app_version)?;
+        Self::open_known(user_data_path, closed_cleanly, &MigrationOptions::default())
     }
 
     pub fn open_with(user_data_path: &Path, options: &MigrationOptions) -> Result<CodeBotDb> {
+        Self::open_known(user_data_path, was_closed_cleanly(user_data_path), options)
+    }
+
+    fn open_known(user_data_path: &Path, closed_cleanly: bool, options: &MigrationOptions) -> Result<CodeBotDb> {
         // TS `mkdir(dirname(path), { recursive: true, mode: 0o700 })`: every folder it makes is 0700, a folder that
         // exists keeps its mode (Electron's user data folder stays 0755).
         let mut folder = std::fs::DirBuilder::new();
@@ -117,8 +126,7 @@ impl CodeBotDb {
         }
         folder.create(user_data_path)?;
         let path = user_data_path.join("codebot.db");
-        let wal = PathBuf::from(format!("{}-wal", path.display()));
-        let closed_cleanly = !wal.exists();
+        let wal = wal_path(user_data_path);
         let conn = Connection::open(&path)?;
         match Self::configure(&conn, closed_cleanly, options) {
             Ok(()) => {}
@@ -143,6 +151,7 @@ impl CodeBotDb {
         conn.execute_batch("PRAGMA foreign_keys = ON")?;
         conn.execute_batch("PRAGMA busy_timeout = 5000")?;
         conn.execute_batch("PRAGMA synchronous = NORMAL")?;
+        conn.execute_batch("PRAGMA checkpoint_fullfsync = ON")?;
         register_functions(conn)?;
         // After an unclean close the migration step runs `quick_check` (TS may use a separate probe first).
         migrate_codebot_database(

@@ -176,6 +176,7 @@ mod tests {
             ("startup.failedBody", START_FAILED_BODY),
             ("startup.dataDamaged", DATA_DAMAGED),
             ("startup.noRoomForCopy", codebot_db::schema::NO_ROOM_FOR_COPY_MESSAGE),
+            ("startup.olderCopies", codebot_db::schema::OLD_COPIES_MESSAGE),
             ("startup.newerDataTitle", NEWER_DATA_TITLE),
             ("startup.newerDataBody", NEWER_DATA_BODY),
             ("startup.recoveryWindowTitle", RECOVERY_WINDOW_TITLE),
