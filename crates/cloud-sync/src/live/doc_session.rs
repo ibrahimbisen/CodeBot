@@ -1,7 +1,7 @@
 use super::file::is_live_doc;
 use super::scope::{TaskScope, within};
 use super::text::decode_live_text;
-use super::types::{DocPage, LiveDav, Session, Status, StatusListener};
+use super::types::{DocPage, HIDDEN_POLL, LiveDav, Session, Status, StatusListener};
 use crate::dav::{Failure, LiveFile, MAX_FILE_BYTES, Reason, phase_of_failure};
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -171,7 +171,7 @@ impl Session for DocSession {
         inner.scope.spawn(async move {
             loop {
                 poller.check().await;
-                tokio::time::sleep(poller.poll).await;
+                poller.until_next_check().await;
             }
         });
     }
@@ -247,6 +247,17 @@ impl Inner {
             state.missing = state.missing.max(1);
         }
         self.failure_status(&mut state, error.reason);
+    }
+
+    async fn until_next_check(&self) {
+        let checked = tokio::time::Instant::now();
+        loop {
+            tokio::time::sleep(self.poll).await;
+            let dirty = self.lock().dirty;
+            if checked.elapsed() >= HIDDEN_POLL || dirty || !self.page.hidden().await {
+                return;
+            }
+        }
     }
 
     async fn check(self: &Arc<Self>) {
@@ -421,5 +432,94 @@ impl Inner {
             }
         })
         .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dav::{Head, List};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    #[derive(Default)]
+    struct Cloud {
+        checks: AtomicUsize,
+        saves: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl LiveDav for Cloud {
+        async fn search(&self) -> Result<List, Failure> {
+            unimplemented!()
+        }
+
+        async fn get(&self, _path: &str, _max_bytes: usize) -> Result<LiveFile, Failure> {
+            unimplemented!()
+        }
+
+        async fn head(&self, _path: &str) -> Result<Head, Failure> {
+            self.checks.fetch_add(1, Ordering::SeqCst);
+            Ok(Head { etag: "1".into(), can_edit: true })
+        }
+
+        async fn put(&self, _path: &str, _text: &str, _if_match: Option<&str>) -> Result<String, Failure> {
+            self.saves.fetch_add(1, Ordering::SeqCst);
+            Ok("1".into())
+        }
+    }
+
+    #[derive(Default)]
+    struct Page {
+        hidden: AtomicBool,
+    }
+
+    #[async_trait]
+    impl DocPage for Page {
+        async fn load(&self, _text: &str, _editable: bool, _title: &str) -> Result<(), Failure> {
+            Ok(())
+        }
+
+        async fn remote(&self, _text: &str) -> Result<(), Failure> {
+            Ok(())
+        }
+
+        async fn serialize(&self) -> Result<Option<String>, Failure> {
+            Ok(Some("text".into()))
+        }
+
+        async fn hidden(&self) -> bool {
+            self.hidden.load(Ordering::SeqCst)
+        }
+    }
+
+    async fn checks_in(cloud: &Cloud, time: Duration) -> usize {
+        let before = cloud.checks.load(Ordering::SeqCst);
+        tokio::time::sleep(time).await;
+        cloud.checks.load(Ordering::SeqCst) - before
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_hidden_document_asks_the_cloud_less_often_and_at_once_when_it_is_shown() {
+        let (cloud, page) = (Arc::new(Cloud::default()), Arc::new(Page::default()));
+        let session = DocSession::new(DocSessionOptions {
+            dav: Arc::clone(&cloud) as Arc<dyn LiveDav>,
+            page: Arc::clone(&page) as Arc<dyn DocPage>,
+            path: "a.html".into(),
+            title: "a".into(),
+            file: LiveFile { etag: "1".into(), bytes: Vec::new() },
+            can_edit: true,
+            on_status: Arc::new(|_| {}),
+            poll: None,
+        });
+        session.start().await;
+        assert!(checks_in(&cloud, Duration::from_secs(60)).await >= 59);
+        page.hidden.store(true, Ordering::SeqCst);
+        assert!(checks_in(&cloud, Duration::from_secs(60)).await <= 4);
+        session.page_saved();
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(cloud.saves.load(Ordering::SeqCst), 1, "a save does not wait");
+        page.hidden.store(false, Ordering::SeqCst);
+        assert!(checks_in(&cloud, Duration::from_millis(1_100)).await >= 1);
+        session.dispose().await;
     }
 }
