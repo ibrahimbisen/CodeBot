@@ -113,6 +113,23 @@ fn ensure_snapshot_reads_once_then_uses_cache() {
 }
 
 #[test]
+fn a_save_of_streamed_text_copies_only_its_own_message() {
+    let mut rt = runtime();
+    let whole = rt.ensure_snapshot("ag", Some("th-1")).unwrap();
+    let target = Target::Agent("ag".into());
+    rt.edit_snapshot(&target, |snapshot| snapshot["messages"].as_array_mut().unwrap().push(msg("b", "two")));
+    let part = rt.snapshot_of_message("ag", "th-1", "b").unwrap();
+    assert_eq!(part["messages"], json!([msg("b", "two")]));
+    for key in ["agentId", "threadId", "activeTurnId", "revision"] {
+        assert_eq!(part[key], whole[key]);
+    }
+    assert_eq!(rt.ensure_snapshot("ag", Some("th-1")).unwrap()["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(rt.store.reads, 1);
+    let mut empty = runtime();
+    assert_eq!(empty.snapshot_of_message("ag", "th-1", "a").unwrap()["messages"], json!([msg("a", "one")]));
+}
+
+#[test]
 fn emit_persists_only_changed_messages_and_skips_unchanged_chat() {
     let mut rt = runtime();
     rt.ensure_snapshot("ag", Some("th-1")).unwrap();
