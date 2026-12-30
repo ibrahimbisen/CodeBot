@@ -398,6 +398,56 @@ async fn a_duplicate_is_placed_after_its_source_and_committed() {
     assert_eq!(world.host.store().unwrap().list().len(), 3);
 }
 
+#[derive(Default)]
+struct Owners(std::sync::Mutex<std::collections::HashMap<String, String>>);
+
+impl codebot_agent_host::member_rules::MemberRules for Owners {
+    fn member_of_agent(&self, agent_id: &str) -> Option<String> {
+        self.0.lock().unwrap().get(agent_id).cloned()
+    }
+    fn member_of_mcp_server(&self, _mcp_server_id: &str) -> Option<String> {
+        None
+    }
+    fn is_member(&self, person_id: &str) -> bool {
+        person_id == "member-1"
+    }
+    fn mcp_server_lists_agent(&self, _mcp_server_id: &str, _agent_id: &str) -> bool {
+        false
+    }
+    fn claim_agent(&self, agent_id: &str, member_id: &str) -> Result<(), String> {
+        self.0.lock().unwrap().entry(agent_id.to_owned()).or_insert(member_id.to_owned());
+        Ok(())
+    }
+}
+
+async fn copied(world: &World, source: &str, member: Option<&str>) -> Value {
+    let request =
+        duplicate::Request { agent_id: source.to_owned(), operation_id: None, member_id: member.map(str::to_owned) };
+    let answer = world.host.run(|host| async move { duplicate::duplicate_requested(&host, &request).await }).await.unwrap().unwrap();
+    Value::Object(world.host.store().unwrap().get(answer["agent"]["id"].as_str().unwrap()).unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_copy_that_a_member_makes_has_the_limits_of_an_agent_of_a_member() {
+    let folder = tempfile::tempdir().unwrap();
+    let world = open(folder.path());
+    agent(&world).await;
+    world.host.set_member_rules(Arc::new(Owners::default()));
+    let settings = json!({ "agentId": AGENT, "access": "full", "additionalFolders": ["/extra"] });
+    world.host.store().unwrap().update_agent(settings.as_object().unwrap(), None).unwrap();
+    let of_owner = copied(&world, AGENT, None).await;
+    assert_eq!((&of_owner["access"], &of_owner["additionalFolders"]), (&json!("full"), &json!(["/extra"])));
+    assert_eq!(world.host.member_of_agent(of_owner["id"].as_str().unwrap()), None);
+    let of_member = copied(&world, AGENT, Some("member-1")).await;
+    let id = of_member["id"].as_str().unwrap();
+    assert_eq!((&of_member["access"], of_member.get("additionalFolders")), (&json!("workspace"), None));
+    assert_eq!(world.host.member_of_agent(id).as_deref(), Some("member-1"));
+    let own = json!({ "agentId": id, "additionalFolders": ["/own"] });
+    world.host.store().unwrap().update_agent(own.as_object().unwrap(), None).unwrap();
+    let again = copied(&world, id, Some("member-1")).await;
+    assert_eq!(again["additionalFolders"], json!(["/own"]), "the member keeps the folders of the own agent");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_duplicate_request_that_comes_again_gets_the_first_copy() {
     let folder = tempfile::tempdir().unwrap();

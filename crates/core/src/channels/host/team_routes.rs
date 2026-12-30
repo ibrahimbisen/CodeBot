@@ -139,6 +139,10 @@ impl TeamAgents for AppAgents {
         admin.set_agent_access(&server_id, change, shown, existing, actor).await.map(drop)
     }
 
+    fn can_claim(&self) -> bool {
+        self.server_id().is_none_or(|server_id| matches!(self.access.levels(&server_id), Levels::Open(_)))
+    }
+
     fn claim(&self, member_id: &str, agent_ids: &[String]) {
         let Some(server_id) = self.server_id() else { return };
         if agent_ids.is_empty() {

@@ -34,17 +34,21 @@ pub fn configure_step<'a>(work: impl Future<Output = AgentResult<Agent>> + Send 
 }
 
 pub fn for_member(host: Arc<AgentHost>, member_id: String) -> Configure<'static> {
-    Box::new(move |agent| {
-        configure_step(async move {
-            let agent_id = crate::store::agent::id(&agent).to_string();
-            host.claim_agent_for_member(&agent_id, &member_id).map_err(AgentError::new)?;
-            let mut change = Map::new();
-            change.insert("agentId".into(), Value::String(agent_id));
-            change.insert("access".into(), Value::String("workspace".into()));
-            change.insert("computerUse".into(), Value::Bool(false));
-            super::service::update(&host, change, None, false).await
-        })
-    })
+    Box::new(move |agent| configure_step(async move { give_to_member(&host, &agent, &member_id, Map::new()).await }))
+}
+
+pub(super) async fn give_to_member(
+    host: &Arc<AgentHost>,
+    agent: &Agent,
+    member_id: &str,
+    mut change: Map<String, Value>,
+) -> AgentResult<Agent> {
+    let agent_id = crate::store::agent::id(agent).to_string();
+    host.claim_agent_for_member(&agent_id, member_id).map_err(AgentError::new)?;
+    change.insert("agentId".into(), Value::String(agent_id));
+    change.insert("access".into(), Value::String("workspace".into()));
+    change.insert("computerUse".into(), Value::Bool(false));
+    super::service::update(host, change, None, false).await
 }
 
 fn text_of(input: &Map<String, Value>, key: &str) -> String {
@@ -203,8 +207,12 @@ pub async fn create_agent(
 pub async fn create_agent_profile(host: &Arc<AgentHost>, input: &Map<String, Value>) -> AgentResult<Agent> {
     let mut agent = host.store()?.create_agent(&new_agent_input(input), None).await?;
     let endpoints = host.endpoints_exclusive().await;
-    let result = finish_profile(host, &mut agent, input);
+    let made = finish_profile(host, &mut agent, input);
     drop(endpoints);
+    let result = match (made, input.get("memberId").and_then(Value::as_str)) {
+        (Ok(made), Some(member_id)) => give_to_member(host, &made, member_id, Map::new()).await,
+        (made, _) => made,
+    };
     let Err(failure) = result else { return result };
     removal::delete_agent_data(host, &agent).await?;
     Err(failure)

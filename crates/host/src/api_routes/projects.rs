@@ -390,6 +390,7 @@ pub async fn route_projects(
         }
         "projects:create" => {
             if !admin && let Some(fields) = input.as_object_mut() {
+                routes.require_claim()?;
                 refuse_open_access(fields)?;
                 fields.entry("accessLevel").or_insert_with(|| json!("strict"));
                 let main = fields.get("mainFolder").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -468,6 +469,9 @@ pub async fn route_projects(
         }
         "projects:create-agent" => {
             projects.own(project_id_of(&input)).await?;
+            if !admin {
+                routes.require_claim()?;
+            }
             let detail = projects.call(channel, input).await?;
             claim(routes, member_id, &detail);
             detail

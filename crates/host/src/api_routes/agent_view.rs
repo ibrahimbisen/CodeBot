@@ -55,6 +55,9 @@ pub trait TeamAgents: Send + Sync {
     }
     /// `agentAccess.claimAgents(serverId, agentIds, memberId)`: a failure is logged, as in TS.
     fn claim(&self, _member_id: &str, _agent_ids: &[String]) {}
+    fn can_claim(&self) -> bool {
+        true
+    }
     /// Which chats of the agent the member reads (`effectiveAccess`). Only the answer `Scoped` changes what the host
     /// does: the agent is then hidden on every route and event that has no row in the scope rules.
     fn scope(&self, _member_id: &str, _role: &str, _agent_id: &str) -> Scope {

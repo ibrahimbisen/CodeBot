@@ -1202,6 +1202,11 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                         })
                         .await
                 }
+                "agent:duplicate" => {
+                    let parsed = input(lifecycle::duplicate::parse(&payload))?;
+                    let request = lifecycle::duplicate::Request { member_id: (!privileged).then_some(member_id), ..parsed };
+                    self.host.run(move |host| async move { lifecycle::duplicate::duplicate_requested(&host, &request).await }).await
+                }
                 "agent:delete-conversation-message" => {
                     use codebot_agent_host::reads::message_deletion;
                     let parsed = input(message_deletion::parse(&payload))?;

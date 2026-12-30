@@ -9,3 +9,5 @@
 - A server member can ask an agent to make, change, delete or test a routine only when the member may change that agent.
 - If the file with the roles of a server is damaged, the agents of members keep their limits, and CodeBot no longer
   forgets who made which agent. A copy of the damaged file stays next to it.
+- An agent that a server member imports or copies belongs to that member from the first moment, with the limits of a
+  member's agent. A copy does not take the extra folders of an agent of the owner.
