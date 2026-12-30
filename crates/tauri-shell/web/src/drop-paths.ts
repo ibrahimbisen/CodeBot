@@ -156,11 +156,17 @@ function samePaths(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((path, index) => path === b[index]);
 }
 
-function dispatchDrag(type: string, target: Element, transfer: DataTransfer, at: DragPoint, related: Element | null) {
-  target.dispatchEvent(
+export function dispatchDrag(
+  type: string,
+  target: Element,
+  transfer: DataTransfer,
+  at: DragPoint,
+  related: Element | null,
+): boolean {
+  return target.dispatchEvent(
     new DragEvent(type, {
       bubbles: true,
-      cancelable: type !== "dragleave",
+      cancelable: type !== "dragleave" && type !== "dragend",
       composed: true,
       dataTransfer: transfer,
       clientX: at.x,

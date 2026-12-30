@@ -93,6 +93,7 @@ impl Native {
         let preference = update::read_preference(&options.preference_file);
         let host = Arc::new(update::ShellHost { app: app.clone() });
         let updates = Updates::new(update::shell_backend(app), host, preference, options);
+        update::remove_old_installers_later(app);
         Arc::new(Self { updates })
     }
 

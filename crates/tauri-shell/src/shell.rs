@@ -162,17 +162,14 @@ pub(crate) fn builder<'a>(app: &'a AppHandle, label: &str, query: &str) -> Webvi
     // throttling, and puts the window in the window list after `build`, invisible.
     let unseen = test_mode() || crate::features::background::hidden();
     let builder = if unseen { builder.visible(false).focused(false) } else { builder };
+    let builder = if crate::features::window_rebuild::runs() { builder.focused(false) } else { builder };
     let builder =
         if crate::test_render::stays_hidden(label) { builder } else { crate::test_render::builder_options(builder) };
     // Test mode: the web data store of the data folder (`web_data`).
     let builder = crate::web_data::apply(app, builder);
     // The key input and the context menu of the app windows (`features::app_input`).
     let builder = crate::features::app_window_builder(builder);
-    let builder = if cfg!(target_os = "linux") && crate::app_info::draws_on_cpu() {
-        builder.initialization_script(crate::app_info::DRAWS_ON_CPU_SCRIPT)
-    } else {
-        builder
-    };
+    let builder = crate::app_info::tell_page_about_cpu_drawing(builder);
     #[cfg(target_os = "macos")]
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)

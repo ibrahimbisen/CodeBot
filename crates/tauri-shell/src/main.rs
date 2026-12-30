@@ -514,6 +514,7 @@ fn main() {
     // The packaged release turns its switches on (nothing in development, tests or e2e), before anything reads one.
     release_defaults::apply();
     features::health::raise_file_limit();
+    let _ = codebot_os::heap::share_heaps_between_threads();
     // A voice host started from this executable (`<exe> --codebot-voice-host <kind>`, `codebot_voice::host`; Electron
     // starts its own executable as the host process) runs that host only: no data folder, log file or Tauri.
     if codebot_voice::host::run_if_requested() {

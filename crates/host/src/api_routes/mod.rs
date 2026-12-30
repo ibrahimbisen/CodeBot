@@ -46,6 +46,7 @@ pub mod instance_transfer;
 pub mod live_pages;
 pub mod live_voice;
 pub mod velm;
+pub mod voice_server;
 pub mod host_sign_in;
 pub mod member_prefs;
 pub mod message_cut;
@@ -255,6 +256,7 @@ pub struct RouteServices {
     library: OnceLock<Arc<dyn folders::TeamLibraryFolders>>,
     live_pages: OnceLock<Arc<dyn live_pages::TeamLivePages>>,
     velm: OnceLock<Arc<dyn velm::TeamVelm>>,
+    voice_server: OnceLock<Arc<dyn voice_server::TeamVoiceServer>>,
     remote_tools: OnceLock<Arc<crate::remote_tools::RemoteTools>>,
     dev_servers: OnceLock<Arc<dyn remote_tools::TeamDevServers>>,
     screen: OnceLock<Arc<crate::remote_screen::RemoteScreenGateway>>,
@@ -500,6 +502,10 @@ impl RouteServices {
         let _ = self.velm.set(velm);
     }
 
+    pub fn set_voice_server(&self, voice: Arc<dyn voice_server::TeamVoiceServer>) {
+        let _ = self.voice_server.set(voice);
+    }
+
     pub fn set_remote_tools(&self, tools: Arc<crate::remote_tools::RemoteTools>) {
         let _ = self.remote_tools.set(tools);
     }
@@ -710,6 +716,9 @@ impl RouteServices {
         if self.velm.get().is_some() {
             served.insert(velm::CAPABILITY.to_string());
         }
+        if self.voice_server.get().is_some() {
+            served.insert(voice_server::CAPABILITY.to_string());
+        }
         if self.remote_tools.get().is_some() {
             served.insert(remote_tools::TERMINALS_CAPABILITY.to_string());
             if self.dev_servers.get().is_some() {
@@ -915,6 +924,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = velm::route_velm(request, self.velm.get()).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = voice_server::route_voice_server(request, self.voice_server.get()).await? {
             return Ok(Some(answer));
         }
         let tools = self.remote_tools.get();

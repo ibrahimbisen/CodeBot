@@ -56,6 +56,20 @@ pub fn is_home_path(local: &RTCIceCandidate, remote: &RTCIceCandidate, round_tri
         && is_home_candidate(remote)
 }
 
+fn is_tailscale_address(address: &str) -> bool {
+    match address.parse::<IpAddr>() {
+        Ok(IpAddr::V4(address)) => address.octets()[0] == 100 && (64..=127).contains(&address.octets()[1]),
+        Ok(IpAddr::V6(address)) => address.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+        Err(_) => false,
+    }
+}
+
+pub fn is_tailscale_path(local: &RTCIceCandidate, remote: &RTCIceCandidate) -> bool {
+    let addresses = [local.address.as_str(), remote.address.as_str()];
+    addresses.iter().any(|address| is_tailscale_address(address))
+        && addresses.iter().all(|address| address.is_empty() || address.ends_with(".local") || is_tailscale_address(address))
+}
+
 fn relay_protocol(priority: u32) -> &'static str {
     match priority >> 8 {
         65_535 => "udp",
@@ -110,6 +124,24 @@ mod tests {
         for (local_preference, expected) in [(65_535, "udp"), (64_535, "tcp"), (63_535, "tls"), (1, "unknown")] {
             let route = route(Some(&relay(local_preference)), None);
             assert_eq!(route, format!("relay/{expected} -> unknown/unknown"));
+        }
+    }
+
+    #[test]
+    fn a_path_is_tailscale_only_when_no_side_shows_another_network() {
+        let at = |address: &str| RTCIceCandidate { address: address.into(), ..RTCIceCandidate::default() };
+        for (local, remote, expected) in [
+            ("100.64.0.1", "100.127.255.254", true),
+            ("", "100.100.1.2", true),
+            ("a1b2.local", "100.100.1.2", true),
+            ("fd7a:115c:a1e0::1", "fd7a:115c:a1e0:ab12::2", true),
+            ("192.168.1.5", "192.168.1.6", false),
+            ("100.100.1.2", "203.0.113.9", false),
+            ("100.128.0.1", "100.63.0.1", false),
+            ("fd00::1", "fd00::2", false),
+            ("", "", false),
+        ] {
+            assert_eq!(is_tailscale_path(&at(local), &at(remote)), expected, "{local} -> {remote}");
         }
     }
 }

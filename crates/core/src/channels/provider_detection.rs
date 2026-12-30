@@ -355,7 +355,7 @@ fn detection(context: &Context) -> Arc<scan::Detection> {
                 let agents = super::custom_agents::custom_agents(context).store();
                 let reader: Arc<dyn codebot_services::model_servers::ServerReader + Send + Sync> =
                     Arc::new(codebot_services::model_server_http::HttpServerReader);
-                let home = std::env::var("HOME").unwrap_or_default();
+                let home = codebot_workspace_app::folders::home_dir();
                 Shared(Arc::new(scan::Detection::new(scan::Sources {
                     settings: Arc::new(move || settings.get()),
                     custom_providers: Arc::new(move || providers.configs()),

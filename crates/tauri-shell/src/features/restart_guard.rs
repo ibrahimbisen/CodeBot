@@ -45,7 +45,35 @@ pub fn read_last_run(user_data: &Path, unclean: Option<u64>) {
     }
 }
 
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn let_windows_start_it_again_after_a_crash(user_data: &Path) {
+    use windows::Win32::System::Recovery::{
+        REGISTER_APPLICATION_RESTART_FLAGS, RESTART_NO_HANG, RESTART_NO_PATCH, RESTART_NO_REBOOT,
+        RegisterApplicationRestart,
+    };
+    if !super::packaged() || shell::test_mode() || !codebot_restart_guard::enabled(user_data) {
+        return;
+    }
+    let only_crashes =
+        REGISTER_APPLICATION_RESTART_FLAGS(RESTART_NO_HANG.0 | RESTART_NO_PATCH.0 | RESTART_NO_REBOOT.0);
+    if let Err(error) = unsafe { RegisterApplicationRestart(windows::core::PCWSTR::null(), only_crashes) } {
+        tracing::warn!(%error, "Windows will not start CodeBot again after a crash.");
+    }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn quitting() {
+    let _ = unsafe { windows::Win32::System::Recovery::UnregisterApplicationRestart() };
+}
+
+#[cfg(not(windows))]
+pub fn quitting() {}
+
 pub fn start(handle: &AppHandle) {
+    #[cfg(windows)]
+    let_windows_start_it_again_after_a_crash(&crate::user_data_dir(handle));
     if !on() {
         return;
     }

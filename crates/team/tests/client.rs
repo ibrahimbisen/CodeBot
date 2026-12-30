@@ -8,7 +8,8 @@ use codebot_team::client::host_key_handover::{
     remote_host_fingerprint, verify_host_key_signature,
 };
 use codebot_team::client::ice_diagnostics::{
-    IceCandidateStats, ice_candidate_route, ice_server_error_detail, known_ice_candidate_route,
+    IceCandidateStats, ice_candidate_route, ice_server_error_detail, is_other_adapter_error,
+    known_ice_candidate_route,
 };
 use codebot_team::client::remote_recovery::{
     DeadlineCheck, RequestDeadline, is_safe_connection_error, remote_workspace_read_timeout,
@@ -83,6 +84,12 @@ fn retry_operation_ids_match_typescript() {
         }
     }
     report.done(count);
+}
+
+#[test]
+fn a_relay_that_one_network_adapter_cannot_use_is_no_fault() {
+    assert!(is_other_adapter_error("Address not associated with the desired network interface."));
+    assert!(!is_other_adapter_error("TURN allocate request timed out."));
 }
 
 #[test]

@@ -52,6 +52,7 @@
 .install-server-spin {
   color: var(--codebot-text-muted);
   animation: install-server-spin 1s linear infinite;
+  animation-play-state: var(--codebot-progress-play-state);
 }
 
 .install-server-ok {

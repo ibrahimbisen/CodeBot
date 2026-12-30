@@ -1513,7 +1513,7 @@ impl Actor {
             return;
         };
         let Some(selected) = selected_path(&connection.pc).await else { return };
-        let key = format!("{} {} {}", selected.relay, selected.route, selected.home);
+        let key = format!("{} {} {} {}", selected.relay, selected.route, selected.home, selected.tailscale);
         if !always && key == state.reported_path {
             return;
         }
@@ -1525,6 +1525,7 @@ impl Actor {
             "path": if selected.relay { "relay" } else { "p2p" },
             "route": selected.route,
             "home": selected.home,
+            "tailscale": selected.tailscale,
         });
         if always && let Some(since) = state.interrupted_at.take() {
             message["interruptedMs"] = json!(since.elapsed().as_millis() as u64);
@@ -1792,6 +1793,7 @@ struct Selected {
     relay: bool,
     route: String,
     home: bool,
+    tailscale: bool,
 }
 
 async fn selected_path(pc: &RTCPeerConnection) -> Option<Selected> {
@@ -1805,5 +1807,6 @@ async fn selected_path(pc: &RTCPeerConnection) -> Option<Selected> {
         relay,
         route: network::route(Some(&pair.local), Some(&pair.remote)),
         home: network::is_home_path(&pair.local, &pair.remote, round_trip),
+        tailscale: !relay && network::is_tailscale_path(&pair.local, &pair.remote),
     })
 }

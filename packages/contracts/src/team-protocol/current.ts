@@ -300,6 +300,7 @@ import { VAULT_V4_CAPABILITY } from "./vault-v4";
 import { VELM_CAPABILITY } from "./velm-v1";
 import { TEAM_VIDEO_GENERATION_CAPABILITY } from "./video-generation-v1";
 import { VISITING_AGENTS_CAPABILITY } from "./visiting-agents-v1";
+import { VOICE_SERVER_CAPABILITY } from "./voice-server-v1";
 import { VOICE_TRANSCRIPTION_CAPABILITY } from "./voice-transcription-v1";
 import { WEBHOOK_AGENT_SECRET_CAPABILITY } from "./webhook-agent-secret-v1";
 import { WEBHOOK_SENDER_SECRET_CAPABILITY } from "./webhook-sender-secret-v1";
@@ -580,6 +581,7 @@ export {
   VAULT_V3_CAPABILITY,
   VAULT_V4_CAPABILITY,
   VELM_CAPABILITY,
+  VOICE_SERVER_CAPABILITY,
   WEBHOOK_AGENT_SECRET_CAPABILITY,
   WEBHOOK_SENDER_SECRET_CAPABILITY,
   WEBHOOK_TESTS_CAPABILITY,
@@ -979,6 +981,7 @@ const TEAM_CAPABILITY_REGISTRY = [
   [BROWSER_VIEW_FILES_CAPABILITY, V10],
   [PROVIDER_ACCOUNT_USE_CAPABILITY, V10],
   [AGENT_BACKGROUND_STOP_CAPABILITY, V10],
+  [VOICE_SERVER_CAPABILITY, V10],
   [REMOTE_TERMINALS_CAPABILITY, V10],
   [REMOTE_DEV_SERVERS_CAPABILITY, V10],
 ] as const satisfies readonly (readonly [string, TeamCapabilityPlacement])[];

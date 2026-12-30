@@ -73,7 +73,7 @@ fn event_from_wire(event: &Value) -> Value {
     }
 }
 
-fn service_error(error: ServiceError) -> VoiceError {
+pub(crate) fn service_error(error: ServiceError) -> VoiceError {
     VoiceError { message: error.message, reference: error.reference }
 }
 

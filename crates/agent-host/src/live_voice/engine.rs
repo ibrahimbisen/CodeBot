@@ -11,7 +11,7 @@
 //! (`asking`), and the answers that it says run one at a time (`speech`), as the two semaphores of TypeScript.
 use super::js_text::{JS_SPACE, code_point_prefix, js_trim, one_line, speech_text_from_markdown, utf16_prefix};
 use super::toolless::{
-    make_toolless_directory, remove_toolless_directory, request_record, start_toolless, stop_toolless, toolless_config,
+    discard_toolless_directory, make_toolless_directory, request_record, start_toolless, stop_toolless, toolless_config,
 };
 use crate::engine_routes::user_errors::is_fixed_source_text;
 use crate::providers::client::{RuntimeClient, RuntimeEvent};
@@ -1042,9 +1042,7 @@ impl LiveVoice {
         let mut state = lock(&self.state);
         let handle = tokio::spawn(async move {
             stop_toolless(closing_session.client.as_ref()).await;
-            if let Err(error) = remove_toolless_directory(&closing_session.cwd) {
-                tracing::warn!(error = %error, "A temporary live voice folder was not removed.");
-            }
+            discard_toolless_directory(closing_session.cwd.clone());
             lock(&engine.state).closing.remove(&serial);
         });
         state.closing.insert(serial, handle);

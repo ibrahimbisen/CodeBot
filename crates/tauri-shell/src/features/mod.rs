@@ -54,6 +54,7 @@ pub mod text;
 pub mod tray;
 pub mod update_feed;
 pub mod workflow_notices;
+pub mod window_rebuild;
 pub mod window_state;
 pub mod working;
 

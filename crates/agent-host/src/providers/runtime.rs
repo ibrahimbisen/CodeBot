@@ -86,6 +86,10 @@ impl ProviderError {
         }
     }
 
+    fn is_missing_program(&self) -> bool {
+        matches!(self, ProviderError::Cli(error) if error.code == "missing")
+    }
+
     /// `isProviderTimeout(error)`.
     pub fn is_timeout(&self) -> bool {
         match self {
@@ -2362,14 +2366,18 @@ impl ProviderRuntime {
                     return None;
                 }
                 let error = self.with_exit_detail(problem);
-                tracing::warn!(
-                    provider,
-                    stage,
-                    duration_ms = stage_started.elapsed().as_millis() as u64,
-                    timeout = error.is_timeout(),
-                    message = shorten(&self.redact_mcp(&error.message())).as_str(),
-                    "A provider did not start."
-                );
+                if error.is_missing_program() {
+                    tracing::info!(provider, stage, "A provider is not installed.");
+                } else {
+                    tracing::warn!(
+                        provider,
+                        stage,
+                        duration_ms = stage_started.elapsed().as_millis() as u64,
+                        timeout = error.is_timeout(),
+                        message = shorten(&self.redact_mcp(&error.message())).as_str(),
+                        "A provider did not start."
+                    );
+                }
                 let version = cli.as_ref().map(|cli| cli.version.clone());
                 Some(self.start_failed(provider, error, stage, start_timeout, version, previous_version, cli.as_ref(), start.disposals))
             }

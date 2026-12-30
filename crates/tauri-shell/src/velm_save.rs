@@ -232,8 +232,8 @@ fn unix_errno(number: i32) -> Option<(&'static str, &'static str)> {
 }
 
 #[cfg(not(unix))]
-fn unix_errno(_number: i32) -> Option<(&'static str, &'static str)> {
-    None
+fn unix_errno(number: i32) -> Option<(&'static str, &'static str)> {
+    codebot_bridge::files::windows_errno(number)
 }
 
 /// The kinds that the file calls of a save can give (Windows errors, and Unix numbers that differ between systems).

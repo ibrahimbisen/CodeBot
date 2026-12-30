@@ -1,4 +1,4 @@
-import type { MachineMetrics, ServerSummary } from "@codebot/contracts/ipc";
+import type { MachineMetrics, ServerConnectionPath, ServerSummary } from "@codebot/contracts/ipc";
 import { machineMetricPercent } from "@codebot/contracts/ipc";
 import { ADVANCED_FEATURES_CAPABILITY } from "@codebot/contracts/team-protocol/advanced-features-v1";
 import { MACHINE_LOAD_CAPABILITY } from "@codebot/contracts/team-protocol/machine-load-v1";
@@ -40,6 +40,17 @@ export const COMPUTER_PLATFORM_TEXT = {
   win32: "remoteDesktop.computers.os.win32",
   linux: "remoteDesktop.computers.os.linux",
 } as const satisfies Record<ComputerPlatform, AppTextKey>;
+
+export const CONNECTION_PATH_TEXT = {
+  direct: "remoteDesktop.stats.direct",
+  tailscale: "remoteDesktop.stats.tailscale",
+  relay: "remoteDesktop.stats.relay",
+} as const satisfies Record<ServerConnectionPath, AppTextKey>;
+
+export function connectionPathText(server: ServerSummary): AppTextKey | null {
+  if (server.state !== "online" || !server.connectionPath || isThisComputer(server)) return null;
+  return CONNECTION_PATH_TEXT[server.connectionPath];
+}
 
 export type ComputerStats =
   | { kind: "reading"; metrics: MachineMetrics }

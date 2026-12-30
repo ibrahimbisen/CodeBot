@@ -749,9 +749,14 @@ export function decodeSpeechAudio(value: unknown): SpeechAudio {
 export function decodeVoiceServerSettings(value: unknown): VoiceServerSettings | null {
   if (value === null) return null;
   if (!isVoiceServerSettings(value)) throw new Error("Invalid voice server settings.");
-  const { address, hasApiKey, routes } = value;
+  const { address, hasApiKey, serverId, routes } = value;
   const { dictation, speech, transcriptionModel, speechModel, voice } = routes;
-  return { address, hasApiKey, routes: { dictation, speech, transcriptionModel, speechModel, voice } };
+  return {
+    address,
+    hasApiKey,
+    ...(serverId === undefined ? {} : { serverId }),
+    routes: { dictation, speech, transcriptionModel, speechModel, voice },
+  };
 }
 
 export function decodeVoiceServerProbe(value: unknown): VoiceServerProbe {

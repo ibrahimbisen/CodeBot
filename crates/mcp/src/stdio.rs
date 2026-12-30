@@ -317,8 +317,29 @@ fn signal(pid: Option<u32>, which: Signal) {
         };
         let _ = nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), signal);
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        let _ = which;
+        if let Some(pid) = pid {
+            end_tree(pid);
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     let _ = (pid, which);
+}
+
+#[cfg(windows)]
+pub(crate) fn end_tree(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+    let taskkill = std::path::Path::new(&root).join("System32").join("taskkill.exe");
+    let _ = std::process::Command::new(taskkill)
+        .args(["/T", "/F", "/PID", &pid.to_string()])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
 }
 
 /// `stripVTControlCharacters(text)` of Node's `util`.
@@ -385,6 +406,28 @@ done
         let failure = transport.start(events).await.expect_err("missing");
         assert_eq!(failure.message, "spawn /no/such/server ENOENT");
         assert_eq!(failure.text_code(), Some("ENOENT"));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_server_that_does_not_stop_by_itself_is_ended() {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        let transport = StdioTransport::new(StdioParams {
+            command: format!("{root}\\System32\\cmd.exe"),
+            args: vec!["/c".into(), format!("{root}\\System32\\ping.exe -n 60 127.0.0.1")],
+            cwd: None,
+            env: default_environment(),
+        });
+        let (events, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        transport.start(events).await.expect("started");
+        let begin = std::time::Instant::now();
+        transport.close().await;
+        while let Some(event) = receiver.recv().await {
+            if matches!(event, TransportEvent::Closed) {
+                break;
+            }
+        }
+        assert!(begin.elapsed() < Duration::from_secs(20));
     }
 
     #[test]

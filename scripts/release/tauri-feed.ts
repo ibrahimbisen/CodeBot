@@ -54,6 +54,7 @@ export function windowsInstallerName(version: string): string {
 }
 
 export const LINUX_PLATFORM = "linux-x86_64";
+export const LINUX_DEB_PLATFORM = "linux-x86_64-deb";
 
 export function linuxAppImageName(version: string): string {
   return `CodeBot-${version}-x86_64.AppImage`;
@@ -216,8 +217,6 @@ function packageWindows(argv: string[]): void {
   process.stdout.write(`Wrote ${name}, ${name}.sig, latest.yml and ${FEED_NAME} in ${out}.\n`);
 }
 
-/** The AppImage (+ .sig, the updater file of linux-x86_64), the .deb, and tauri-latest.json (linux-x86_64 only).
- * latest-linux.yml is not written: it stays the carried file of the Electron apps and the Linux server script. */
 function packageLinux(argv: string[]): void {
   const { values } = parseArgs({
     args: argv,
@@ -247,11 +246,18 @@ function packageLinux(argv: string[]): void {
   const signature = readFileSync(`${image}.sig`, "utf8").trim();
   const comment = verifyMinisign(signature, readFileSync(image), values.pubkey);
   process.stdout.write(`${name}: minisign signature verified (${comment}).\n`);
+  const debName = linuxDebName(version);
+  const debSignature = readFileSync(`${resolve(values.deb)}.sig`, "utf8").trim();
+  const debComment = verifyMinisign(debSignature, readFileSync(join(out, debName)), values.pubkey);
+  process.stdout.write(`${debName}: minisign signature verified (${debComment}).\n`);
   const feed: Feed = {
     version,
     notes: values.notes ?? "",
     pub_date: new Date().toISOString(),
-    platforms: { [LINUX_PLATFORM]: { signature, url: releaseAssetUrl(repository, version, name) } },
+    platforms: {
+      [LINUX_PLATFORM]: { signature, url: releaseAssetUrl(repository, version, name) },
+      [LINUX_DEB_PLATFORM]: { signature: debSignature, url: releaseAssetUrl(repository, version, debName) },
+    },
   };
   writeFileSync(join(out, FEED_NAME), feedText(feed));
   process.stdout.write(`Wrote ${name}, ${name}.sig, ${linuxDebName(version)} and ${FEED_NAME} in ${out}.\n`);

@@ -7,6 +7,7 @@ export const messages = defineMessages("preview", {
   "preview.panel.openExternally": "Open file externally",
   "preview.panel.download": "Download file",
   "preview.panel.reveal": "Show file in Finder",
+  "preview.panel.revealInFolder": "Show file in folder",
   "preview.panel.close": "Close file preview",
   "preview.panel.back": "Back",
   "preview.panel.rawMarkdown": "Show Markdown source",

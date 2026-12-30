@@ -67,7 +67,7 @@ fn rename_over(temporary: &Path, path: &Path, content: &[u8]) -> Result<(), Host
     loop {
         match std::fs::rename(temporary, path) {
             Ok(()) => return Ok(()),
-            Err(error) if cfg!(windows) && is_held_target(&error) => {
+            Err(error) if codebot_bridge::files::held_by_another_program(&error) => {
                 let Some(wait) = HELD_TARGET_WAITS_MS.get(attempt).copied() else {
                     return write_and_flush(path, content);
                 };
@@ -83,10 +83,6 @@ fn rename_over(temporary: &Path, path: &Path, content: &[u8]) -> Result<(), Host
             }
         }
     }
-}
-
-fn is_held_target(error: &std::io::Error) -> bool {
-    matches!(error.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy)
 }
 
 /// The failure of a preference write as Electron throws it: `AtomicFileWriteError` (tagged, no message of its own)

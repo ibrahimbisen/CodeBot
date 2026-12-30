@@ -14,6 +14,7 @@ export const messages = defineMessages("dialog", {
     "An agent linked to {path}. It can run a program or install software. Open it only if you trust it.",
   "dialog.openLinkedFile.open": "Open",
   "dialog.openLinkedFile.reveal": "Show in Finder",
+  "dialog.openLinkedFile.revealInFolder": "Show in folder",
   "dialog.openLinkedFile.cancel": "Cancel",
   "dialog.filter.zipArchive": "ZIP archive",
   "dialog.filter.jsonDocument": "JSON document",

@@ -874,13 +874,14 @@ impl AttachmentChannels {
     async fn ask_then_open(&self, path: &Path) -> Result<Value, Failure> {
         let text = path.to_string_lossy().into_owned();
         let name = basename(&text);
+        let reveal = if cfg!(target_os = "macos") { "dialog.openLinkedFile.reveal" } else { "dialog.openLinkedFile.revealInFolder" };
         let options = json!({
             "type": "warning",
             "message": source_text("dialog.openLinkedFile.message", &[("name", &name)]),
             "detail": source_text("dialog.openLinkedFile.detail", &[("path", &text)]),
             "buttons": [
                 source_text("dialog.openLinkedFile.open", &[]),
-                source_text("dialog.openLinkedFile.reveal", &[]),
+                source_text(reveal, &[]),
                 source_text("dialog.openLinkedFile.cancel", &[]),
             ],
             "cancelId": 2,

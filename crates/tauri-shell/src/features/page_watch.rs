@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::Deserialize;
 use tauri::{AppHandle, Manager};
 
-use super::{core_watch, health, low_memory, renderer_recovery};
+use super::{core_watch, health, renderer_recovery, window_rebuild};
 
 const PING_EVERY: Duration = Duration::from_secs(5);
 const SLEPT_AFTER: Duration = Duration::from_secs(20);
@@ -132,14 +132,21 @@ impl Page {
 #[derive(Default)]
 struct Reloads(Vec<Instant>);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Help {
+    Reload,
+    NewWindows,
+    Wait,
+}
+
 impl Reloads {
-    fn allow(&mut self, now: Instant) -> bool {
+    fn next(&mut self, now: Instant, windows: bool) -> Help {
         self.0.retain(|at| now.saturating_duration_since(*at) < RELOADS_WINDOW);
-        let free = self.0.len() < RELOADS_MAX;
-        if free {
-            self.0.push(now);
+        if self.0.len() >= RELOADS_MAX {
+            return Help::Wait;
         }
-        free
+        self.0.push(now);
+        if windows && self.0.len() > 1 { Help::NewWindows } else { Help::Reload }
     }
 }
 
@@ -216,33 +223,38 @@ fn logs(app: &AppHandle) -> PathBuf {
 async fn low_on_memory() -> bool {
     let memory = codebot_os::machine::read_memory().await;
     memory.is_some_and(|memory| {
-        low_memory::free_percent(memory.available_bytes, memory.total_bytes).is_some_and(|free| free < LOW_FREE_PERCENT)
+        codebot_os::machine::free_memory_percent(&memory).is_some_and(|free| free < LOW_FREE_PERCENT)
             || health::swaps_heavily(memory.total_bytes)
     })
 }
 
-fn shows(window: &tauri::WebviewWindow) -> bool {
+fn shows(window: &tauri::Window) -> bool {
     crate::shell::test_mode() || (window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true))
 }
 
-fn ask(window: &tauri::WebviewWindow, inbox: &Inbox) {
+fn ask(page: &tauri::Webview, inbox: &Inbox) {
     let inbox = inbox.clone();
     let answered = move |answer: String| {
         if let Ok(beat) = serde_json::from_str::<Beat>(&answer) {
             *inbox.lock().unwrap_or_else(PoisonError::into_inner) = Some(beat);
         }
     };
-    if let Err(error) = window.eval_with_callback(PROBE, answered) {
-        tracing::debug!(window = %window.label(), %error, "The page was not asked");
+    if let Err(error) = page.eval_with_callback(PROBE, answered) {
+        tracing::debug!(window = %page.label(), %error, "The page was not asked");
     }
 }
 
 fn ping(app: &AppHandle, watch: &Watch, user_here: bool, low: bool) {
+    if window_rebuild::runs() {
+        watch.lock().pages.clear();
+        return;
+    }
     let after = if low { STUCK_AFTER_ON_LOW_MEMORY } else { STUCK_AFTER };
-    for (label, window) in app.webview_windows() {
+    for (label, webview) in app.webviews() {
         if !renderer_recovery::recovers(&label) || watch.lock().recovering.contains(&label) {
             continue;
         }
+        let window = webview.window();
         let now = Instant::now();
         let mut state = watch.lock();
         if !shows(&window) || renderer_recovery::page_stopped_or_loading(app, &label) {
@@ -262,14 +274,18 @@ fn ping(app: &AppHandle, watch: &Watch, user_here: bool, low: bool) {
         }
         let looks = user_here && (crate::shell::test_mode() || window.is_focused().unwrap_or(false));
         let Some((why, seconds)) = page.stuck(now, looks, after) else {
-            ask(&window, &page.inbox);
+            ask(&webview, &page.inbox);
             continue;
         };
         state.pages.remove(&label);
-        let reload = state.reloads.allow(now);
+        let help = state.reloads.next(now, cfg!(windows));
         drop(state);
         tracing::warn!(window = %label, seconds, why = why.name(), low_memory = low, "A window is frozen.");
-        if reload {
+        if help == Help::NewWindows {
+            window_rebuild::start(app, window_rebuild::Why::PageStaysFrozen);
+            return;
+        }
+        if help == Help::Reload {
             watch.lock().recovering.insert(label.clone());
             let (app, watch) = (app.clone(), watch.clone());
             tauri::async_runtime::spawn(async move {
@@ -283,15 +299,14 @@ fn ping(app: &AppHandle, watch: &Watch, user_here: bool, low: bool) {
 }
 
 async fn recover(app: &AppHandle, label: &str, why: Why, after: Duration) {
-    let Some(window) = app.get_webview_window(label) else { return };
-    if let Some(pid) = renderer_recovery::page_process(app, &window).await {
+    let Some(page) = app.get_webview(label) else { return };
+    if let Some(pid) = renderer_recovery::page_process(app, label).await {
         let file = logs(app).join("window-stuck-sample.txt");
         let _ = tokio::task::spawn_blocking(move || core_watch::sample_process(pid, &file)).await;
     }
     let inbox = Inbox::default();
     let asked = inbox.clone();
-    let again = window.clone();
-    let _ = app.run_on_main_thread(move || ask(&again, &asked));
+    let _ = app.run_on_main_thread(move || ask(&page, &asked));
     tokio::time::sleep(RECHECK_WAIT).await;
     let beat = inbox.lock().unwrap_or_else(PoisonError::into_inner).take();
     let works = beat.is_some_and(|beat| why == Why::NoAnswer || Duration::from_millis(beat.frame_wait_ms) < after);
@@ -368,9 +383,20 @@ mod tests {
     fn a_window_starts_again_at_most_three_times_in_half_an_hour() {
         let start = Instant::now();
         let mut reloads = Reloads::default();
-        assert!((0..3).all(|minute| reloads.allow(start + seconds(minute * 60))));
-        assert!(!reloads.allow(start + seconds(200)));
-        assert!(reloads.allow(start + RELOADS_WINDOW + seconds(1)));
+        assert!((0..3).all(|minute| reloads.next(start + seconds(minute * 60), false) == Help::Reload));
+        assert_eq!(reloads.next(start + seconds(200), false), Help::Wait);
+        assert_eq!(reloads.next(start + RELOADS_WINDOW + seconds(1), false), Help::Reload);
+    }
+
+    #[test]
+    fn on_windows_a_page_that_stays_frozen_after_one_reload_gets_new_windows() {
+        let start = Instant::now();
+        let mut reloads = Reloads::default();
+        assert_eq!(reloads.next(start, true), Help::Reload);
+        assert_eq!(reloads.next(start + seconds(150), true), Help::NewWindows);
+        assert_eq!(reloads.next(start + seconds(300), true), Help::NewWindows);
+        assert_eq!(reloads.next(start + seconds(450), true), Help::Wait);
+        assert_eq!(reloads.next(start + RELOADS_WINDOW + seconds(150), true), Help::NewWindows);
     }
 
     #[test]

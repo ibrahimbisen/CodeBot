@@ -17,6 +17,7 @@ import { handOverFirst } from "./mock-handover";
 // Overlay windows (Dynamic Island, agent dock, Picture in Picture) when the shell has them on.
 import { overlayGroups, useOverlayGroups } from "./overlays/groups";
 import { isOverlaySurface, startOverlaySurface } from "./overlays/surface";
+import { installPageDrags } from "./page-drags";
 import { installPageRule } from "./page-rule";
 import { installPlayerCopies } from "./player-copies";
 import { webviewLabel } from "./tauri-global";
@@ -38,6 +39,7 @@ installImeKeyNormalization();
 installWindowDrag();
 installWindowControls();
 installDropPaths();
+installPageDrags();
 installScrollFloor();
 installEyeDropper();
 installFileSaver();

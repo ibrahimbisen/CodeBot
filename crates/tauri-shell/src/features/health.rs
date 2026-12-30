@@ -75,8 +75,46 @@ fn threads_and_memory() -> (Option<u64>, Option<u64>) {
         };
         (number("Threads:"), number("VmRSS:").map(|kib| kib >> 10))
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    {
+        (windows_threads(), windows_memory_mb())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     (None, None)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn windows_memory_mb() -> Option<u64> {
+    use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    let mut counters = PROCESS_MEMORY_COUNTERS::default();
+    let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+    unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size) }
+        .as_bool()
+        .then_some(counters.WorkingSetSize as u64 >> 20)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn windows_threads() -> Option<u64> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+    };
+    let own = std::process::id();
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut read = Process32FirstW(snapshot, &mut entry);
+        let mut threads = None;
+        while read.is_ok() && threads.is_none() {
+            threads = (entry.th32ProcessID == own).then_some(u64::from(entry.cntThreads));
+            read = Process32NextW(snapshot, &mut entry);
+        }
+        let _ = CloseHandle(snapshot);
+        threads
+    }
 }
 
 #[allow(unsafe_code)]
@@ -135,6 +173,11 @@ mod tests {
             assert!(line["openFiles"].as_u64() > Some(0) && line["threads"].as_u64() > Some(0));
             assert!(line["fileLimit"].as_u64() > Some(256));
             assert!(line["swapMb"].is_u64());
+        }
+        if cfg!(windows) {
+            for key in ["openFiles", "threads", "memoryMb"] {
+                assert!(line[key].as_u64() > Some(0), "{key}: {line}");
+            }
         }
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(folder.path().join(FILE), vec![b'x'; LARGEST as usize]).unwrap();

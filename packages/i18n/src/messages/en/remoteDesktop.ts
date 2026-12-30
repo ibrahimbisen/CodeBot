@@ -188,6 +188,7 @@ export const messages = defineMessages("remoteDesktop", {
   "remoteDesktop.stats.roundTripUnknown": "Round trip unknown",
   "remoteDesktop.stats.direct": "Direct",
   "remoteDesktop.stats.relay": "Relay",
+  "remoteDesktop.stats.tailscale": "Tailscale",
   "remoteDesktop.stats.directHome": "Direct, home network",
   "remoteDesktop.stats.pathUnknown": "Path unknown",
   "remoteDesktop.computers.block.thisComputer": "You use this computer now.",

@@ -33,6 +33,7 @@ import {
   type ComputerRow,
   type ComputerStats,
   computerStatLines,
+  connectionPathText,
   REMOTE_DESKTOP_BLOCK_TEXT,
 } from "./computers-model";
 
@@ -482,6 +483,14 @@ export function ComputersPageView(props: ComputersPageViewProps): JSX.Element {
                         >
                           {stateText(computer())}
                         </span>
+                        <Show when={connectionPathText(computer().server)}>
+                          {(path) => (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{t(path())}</span>
+                            </>
+                          )}
+                        </Show>
                         <span aria-hidden="true">·</span>
                         <span>
                           {(() => {

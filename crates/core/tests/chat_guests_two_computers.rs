@@ -1051,12 +1051,16 @@ async fn a_removed_guest_loses_everything_at_once() {
     let bob = w.session("trip", &bob);
     assert_eq!(w.page(&bob, "trip").await.0, 200);
     assert_eq!(w.call(&bob, "POST", "/v1/team/leave", json!({})).await.0, 204);
-    tokio::time::sleep(SETTLE * 4).await;
     assert!(!w.people_of("trip").await.contains(&bob.id), "the guest left");
+    let folders = || w.data.join("guest-chats").read_dir().is_ok_and(|mut entries| entries.next().is_some());
+    let limit = tokio::time::Instant::now() + Duration::from_secs(20);
+    while folders() && tokio::time::Instant::now() < limit {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert!(w.account.removed.lock().unwrap().contains(&door), "the address of a chat without guests is gone");
     assert!(w.chats.door_store("trip").is_none());
     assert!(TcpStream::connect(("127.0.0.1", bob.port)).await.is_err(), "nothing listens for guests any more");
-    assert!(!w.data.join("guest-chats").read_dir().is_ok_and(|mut entries| entries.next().is_some()));
+    assert!(!folders());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

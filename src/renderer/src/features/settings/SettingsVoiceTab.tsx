@@ -12,6 +12,7 @@ import {
   isVoiceModelId,
   isXaiSpeechVoice,
   modelLanguage,
+  type ServerSummary,
   SPEECH_MODEL,
   SPEECH_MODEL_ID,
   SPEECH_SPEEDS,
@@ -25,6 +26,7 @@ import {
   type VoiceLanguage,
   type VoiceModelId,
   type VoiceModelInfo,
+  type VoiceServerSettings,
   type VoiceTurnPause,
   WHISPER_LANGUAGES,
   type WhisperLanguage,
@@ -68,6 +70,7 @@ import {
   VoiceModelRow,
 } from "./VoiceModelRow";
 import { VoiceServerDialog } from "./VoiceServerDialog";
+import { voiceServerComputers } from "./voice-server-computers";
 
 const SPEECH_MODEL_DESCRIPTION = {
   [SPEECH_MODEL_ID]: "settings.voice.speech.model.description",
@@ -192,6 +195,7 @@ interface SettingsVoiceTabProps {
   onConnectCodex?: (() => void) | undefined;
   liveVoiceAccount?: LiveVoiceAccountChoice | undefined;
   platform?: "darwin" | "win32" | "linux" | undefined;
+  servers?: readonly ServerSummary[] | undefined;
 }
 
 export function SettingsVoiceTab(props: SettingsVoiceTabProps) {
@@ -209,6 +213,12 @@ export function SettingsVoiceTab(props: SettingsVoiceTabProps) {
     ),
   );
   const server = () => props.store.state.server;
+  const computers = () => voiceServerComputers(props.servers ?? [], server());
+  const serverName = (saved: VoiceServerSettings) =>
+    saved.serverId
+      ? (computers().find((computer) => computer.id === saved.serverId)?.name ??
+        t("settings.voice.server.place.unknownComputer"))
+      : voiceServerHost(saved.address);
   const serverDictates = () => server()?.routes.dictation === true;
   const serverSpeaks = () => server()?.routes.speech === true;
   const fixedLanguage = () => {
@@ -694,7 +704,7 @@ export function SettingsVoiceTab(props: SettingsVoiceTabProps) {
             {(saved) => (
               <Item class="settings-modal-row">
                 <ItemContent>
-                  <ItemTitle>{voiceServerHost(saved().address)}</ItemTitle>
+                  <ItemTitle>{serverName(saved())}</ItemTitle>
                   <Show when={!serverDictates() && !serverSpeaks()}>
                     <ItemDescription>{t("settings.voice.server.notInUse")}</ItemDescription>
                   </Show>
@@ -730,6 +740,7 @@ export function SettingsVoiceTab(props: SettingsVoiceTabProps) {
       <Show when={editingServer()}>
         <VoiceServerDialog
           saved={server()}
+          computers={computers()}
           probe={props.store.probeServer}
           onSave={props.store.saveServer}
           onClose={() => setEditingServer(false)}

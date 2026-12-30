@@ -257,12 +257,18 @@ export function createMockVoice(options: MockVoiceOptions, { emit, schedule }: M
       return () => speechListeners.delete(listener);
     },
     getServer: async () => clone(server),
-    probeServer: ({ address, apiKey }) =>
-      new Promise((resolve) => schedule(() => resolve(probeMockServer(address, apiKey)), 600)),
+    probeServer: ({ address, apiKey, serverId }) =>
+      new Promise((resolve) =>
+        schedule(
+          () => resolve(serverId ? { ok: true, models: clone(MOCK_SERVER_MODELS) } : probeMockServer(address, apiKey)),
+          600,
+        ),
+      ),
     setServer: async ({ server: next }) => {
       server = next && {
         address: next.address,
-        hasApiKey: next.apiKey !== null || (server?.hasApiKey ?? false),
+        hasApiKey: next.apiKey !== null || (!next.serverId && (server?.hasApiKey ?? false)),
+        ...(next.serverId ? { serverId: next.serverId } : {}),
         routes: clone(next.routes),
       };
       emit(serverListeners, clone(server));
