@@ -771,7 +771,10 @@ Pages occupied by compressor:             50000.\n";
         assert!(first.cpu_millicores >= 1000);
         assert!(first.checked_at.ends_with('Z'));
         if cfg!(target_os = "macos") {
-            assert!(!first.gpus.is_empty(), "no GPU in {value}");
+            let registry = std::process::Command::new("ioreg").args(["-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"]).output().unwrap();
+            let registry = String::from_utf8_lossy(&registry.stdout);
+            let has_gpu = registry.contains("\"model\"") || registry.contains("\"Device Utilization %\"");
+            assert_eq!(!first.gpus.is_empty(), has_gpu, "{value}\n{registry}");
             assert_eq!(first.disks.first().map(|disk| disk.mount.as_str()), Some("/"), "{value}");
         }
         // The second reading uses the first one as its start when it is at least a second old.
