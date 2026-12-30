@@ -75,3 +75,21 @@ fn user_instruction_lines_come_before_the_working_style_and_only_when_given() {
     let text = text.as_str().unwrap();
     assert!(text.contains("<user_instructions>\nReply like a friend texting me.\n</user_instructions>"), "{text}");
 }
+
+#[test]
+fn an_app_with_routines_off_does_not_send_its_agents_to_missing_tools() {
+    let all = fixture("developer.json");
+    let mut args = all["developer"][0]["args"].clone();
+    args["agent"]["allowAutomation"] = serde_json::json!(true);
+    let service = RuntimeService::new();
+    let with = service.call("runtime:text.developerInstructions", &args).expect("call");
+    assert!(with.as_str().unwrap().contains("create a routine with codebot.create_routine"));
+    args["env"]["routinesOff"] = serde_json::json!(true);
+    let without = service.call("runtime:text.developerInstructions", &args).expect("call");
+    let without = without.as_str().unwrap();
+    assert!(without.contains("turn on Routines in Settings > Advanced features"));
+    assert!(without.contains("never with provider scheduling"));
+    for tool in ["create a routine with", "codebot.await_event", "create_webhook_routine", "update_routine"] {
+        assert!(!without.contains(tool), "{tool}");
+    }
+}

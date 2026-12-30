@@ -686,6 +686,10 @@ impl HostService {
         self.emit_changed();
     }
 
+    pub fn account_applied(&self) -> bool {
+        self.state().bound_account_id.is_some()
+    }
+
     /// `applySignedInAccount(user)`.
     pub async fn apply_signed_in_account(self: &Arc<Self>, user: Option<CentralUser>) -> HostResult<()> {
         let _operation = self.operation();

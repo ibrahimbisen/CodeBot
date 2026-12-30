@@ -3,7 +3,8 @@
 use super::receive::Agents;
 use super::{
     APPROVAL_TEXT_LIMIT, FINAL_POST_ATTEMPTS, Live, MessagingService, PROGRESS_TEXT_LIMIT,
-    PendingApproval, ServiceError, ServiceResult, link_target, message_target, token, warn_failed,
+    PendingApproval, RESOLVED_APPROVALS, ServiceError, ServiceResult, link_target, message_target,
+    token, warn_failed,
 };
 use crate::js::{prefix_utf16, utf16_len};
 use crate::service::outcome::{

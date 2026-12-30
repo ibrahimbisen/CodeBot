@@ -1,4 +1,4 @@
-import { NO_BLUR_ATTRIBUTE, STILL_FACES_ATTRIBUTE } from "@codebot/ui/document-rendering";
+import { NO_BLUR_ATTRIBUTE, STILL_FACES_ATTRIBUTE, STILL_MOTION_ATTRIBUTE } from "@codebot/ui/document-rendering";
 import { createSignal } from "solid-js";
 
 export type MotionEffect = "backgroundBlur" | "movingFaces";
@@ -52,12 +52,19 @@ function snapshot(): Record<MotionEffect, boolean> {
   return { backgroundBlur: effectOn("backgroundBlur"), movingFaces: effectOn("movingFaces") };
 }
 
+function motionStaysStill(): boolean {
+  return drawsOnCpu && !effectOn("movingFaces");
+}
+
 const [shown, setShown] = createSignal(snapshot());
+const [stillMotion, setStillMotion] = createSignal(motionStaysStill());
 
 function apply(): void {
   const root = document.documentElement;
   for (const effect of MOTION_EFFECTS) root.toggleAttribute(OFF_ATTRIBUTES[effect], !effectOn(effect));
+  root.toggleAttribute(STILL_MOTION_ATTRIBUTE, motionStaysStill());
   setShown(snapshot());
+  setStillMotion(motionStaysStill());
 }
 
 function readStorageIntoChoices(event: StorageEvent): void {
@@ -81,6 +88,10 @@ export function setDrawsOnCpu(value: boolean): void {
 
 export function useMotionEffect(effect: MotionEffect): () => boolean {
   return () => shown()[effect];
+}
+
+export function useStillMotion(): () => boolean {
+  return stillMotion;
 }
 
 export function setMotionEffect(effect: MotionEffect, on: boolean): void {

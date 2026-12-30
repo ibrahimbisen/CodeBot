@@ -597,12 +597,18 @@ async fn add_person(host: &Arc<AgentHost>, actor: &Value, channel_id: &str, memb
 }
 
 pub async fn left(host: &Arc<AgentHost>, channel_id: &str, removed: &[String]) -> AgentResult<()> {
+    let gone = guests_among(host, channel_id, removed).await;
+    if gone.is_empty() { Ok(()) } else { end_guests(host, channel_id, &gone).await }
+}
+
+async fn guests_among(host: &Arc<AgentHost>, channel_id: &str, members: &[String]) -> Vec<Value> {
+    let mut guests = host.services().host().chat_guests(Some(channel_id), false).await;
+    guests.retain(|guest| members.iter().any(|id| id == field(guest, "memberId")));
+    guests
+}
+
+async fn end_guests(host: &Arc<AgentHost>, channel_id: &str, gone: &[Value]) -> AgentResult<()> {
     let services = host.services().host();
-    let guests = services.chat_guests(Some(channel_id), false).await;
-    let gone: Vec<&Value> = guests.iter().filter(|guest| removed.iter().any(|id| id == field(guest, "memberId"))).collect();
-    if gone.is_empty() {
-        return Ok(());
-    }
     let ids: Vec<String> = gone.iter().map(|guest| field(guest, "memberId").to_string()).collect();
     let emails: HashSet<String> = gone.iter().map(|guest| field(guest, "email").to_lowercase()).collect();
     let open: Vec<String> =
@@ -657,13 +663,17 @@ pub async fn end_person(host: &Arc<AgentHost>, email: &str) -> AgentResult<usize
     Ok(ended)
 }
 
-pub fn people_left(host: &Arc<AgentHost>, channel_id: &str, removed: &[String]) {
+pub async fn people_left(host: &Arc<AgentHost>, channel_id: &str, removed: &[String]) {
     if removed.is_empty() || !host.services().host().chat_guests_available() {
         return;
     }
-    let (host, channel_id, removed) = (Arc::clone(host), channel_id.to_string(), removed.to_vec());
+    let gone = guests_among(host, channel_id, removed).await;
+    if gone.is_empty() {
+        return;
+    }
+    let (host, channel_id) = (Arc::clone(host), channel_id.to_string());
     tokio::spawn(async move {
-        if let Err(error) = left(&host, &channel_id, &removed).await {
+        if let Err(error) = end_guests(&host, &channel_id, &gone).await {
             tracing::warn!(error = %error.message, "The access of a removed guest did not end cleanly.");
         }
     });
