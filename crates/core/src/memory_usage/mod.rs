@@ -89,7 +89,11 @@ pub fn start(context: &Context, runtime: &tokio::runtime::Handle, web: WebSource
 }
 
 impl MemoryUsage {
-    async fn facts(&self) -> Facts {
+    pub(crate) fn places(&self) -> Places {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).places.clone()
+    }
+
+    pub(crate) async fn facts(&self) -> Facts {
         let web = match self.web.get() {
             Some(web) => web().await,
             None => None,

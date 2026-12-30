@@ -100,6 +100,20 @@ async fn get_disk_reads_the_disk_of_the_data_folder() {
     app.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_use_of_this_computer_makes_the_whole_and_an_older_server_has_none() {
+    let data = tempfile::tempdir().unwrap();
+    let mut app = App::start(data.path());
+    let answer = app.call("storage:get-computer-usage", json!({ "serverId": "local", "payload": null })).await;
+    for part in ["cpu", "memory"] {
+        let parts = answer["result"][part]["parts"].as_array().unwrap_or_else(|| panic!("{answer}"));
+        assert_eq!(parts.iter().filter_map(|part| part["share"].as_u64()).sum::<u64>(), 10_000, "{answer}");
+    }
+    let answer = app.call("storage:get-computer-usage", json!({ "serverId": "server-1", "payload": null })).await;
+    assert_eq!(answer["result"], Value::Null, "{answer}");
+    app.stop().await;
+}
+
 /// `app:get-sent-message-stats`: `readSentMessageStats` of the main database; a new app has sent nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn get_sent_message_stats_reads_the_main_database() {
