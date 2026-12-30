@@ -58,6 +58,8 @@ const PROTOCOL_V10: i64 = 10;
 pub(crate) enum TransportEvent {
     Connected(String),
     Disconnected(String),
+    Interrupted(String),
+    Restored(String),
     ConnectFailed(String, Failure),
     HostWaiting(String),
     ServiceAnswered,
@@ -277,8 +279,11 @@ async fn connected_or_offline(connecting: SharedConnect, mut host_waiting: watch
 const LINK_CHECK_EVERY: Duration = Duration::from_secs(1);
 const LINK_STALL: Duration = Duration::from_secs(6);
 const LINK_QUIET_AFTER: Duration = Duration::from_secs(5);
-const LINK_ANSWER_WITHIN: Duration = Duration::from_secs(9);
-const LIVE_CHECK_TIMEOUT_MS: u64 = 10_000;
+const LINK_ANSWER_WITHIN: Duration = Duration::from_secs(25);
+const LINK_ANSWER_AFTER_REPAIR: Duration = Duration::from_secs(40);
+const LINK_REPAIR_LIMIT: Duration = Duration::from_secs(100);
+const LIVE_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
+const WAKE_CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 const LINK_ANSWER_WITHIN_A_TRANSFER: Duration = Duration::from_secs(60);
 
 struct Active {
@@ -359,6 +364,8 @@ struct State {
     pending: HashMap<String, Pending>,
     last_answer_at: HashMap<String, f64>,
     heard_at: HashMap<String, tokio::time::Instant>,
+    repairs: HashMap<String, tokio::time::Instant>,
+    repaired_at: HashMap<String, tokio::time::Instant>,
     last_event_sequence: HashMap<String, u64>,
     ack_scheduled: HashSet<String>,
     last_typing: HashMap<String, (Option<String>, bool, f64)>,
@@ -379,6 +386,17 @@ impl State {
 
     fn is_current(&self, host_id: &str, attempt: u64) -> bool {
         self.active.get(host_id).is_some_and(|active| active.attempt == attempt && !active.cancelled)
+    }
+
+    fn hear(&mut self, host_id: &str) {
+        self.heard_at.insert(host_id.to_string(), tokio::time::Instant::now());
+        self.last_answer_at.insert(host_id.to_string(), monotonic_ms());
+    }
+
+    fn link_is_silent(&self, host_id: &str, attempt: u64, since: tokio::time::Instant, ask: Ask) -> bool {
+        self.active.get(host_id).is_some_and(|active| active.connected && active.attempt == attempt)
+            && self.heard_at.get(host_id).is_none_or(|heard| *heard <= since)
+            && (ask == Ask::Now || !self.repairs.contains_key(host_id))
     }
 
     /// Every pending request of the host ends with `failure`.
@@ -514,6 +532,10 @@ impl Transport {
         lock(&self.0.state).active.get(host_id).is_some_and(|active| active.connected)
     }
 
+    pub(crate) fn is_repairing(&self, host_id: &str) -> bool {
+        lock(&self.0.state).repairs.contains_key(host_id)
+    }
+
     pub(crate) fn has_active_transfers(&self) -> bool {
         lock(&self.0.wired).as_ref().is_some_and(|wired| wired.files.has_active_transfers())
     }
@@ -555,20 +577,18 @@ impl Transport {
     async fn check(&self, host_id: &str, ask: Ask) -> Outcome<()> {
         let checked = lock(&self.0.state).active.get(host_id).filter(|active| active.connected).map(|active| active.attempt);
         if let Some(attempt) = checked {
-            let options = RequestOptions { timeout_ms: Some(LIVE_CHECK_TIMEOUT_MS), ..RequestOptions::default() };
-            let answer = self.0.clone().request_response(host_id.to_string(), COMPATIBILITY_PATH.into(), options).await;
-            match answer {
-                Ok(_) => return Ok(()),
-                Err(Failure::Request { code: Some(code), .. }) if code == "remote_timeout" => {
-                    let still = lock(&self.0.state).active.get(host_id).is_some_and(|active| active.connected && active.attempt == attempt);
-                    if still {
-                        self.0.on_disconnected(host_id);
-                        if let Ok(bridge) = self.0.bridge() {
-                            let _ = bridge.disconnect(host_id).await;
-                        }
-                    }
-                }
-                Err(_) => {}
+            let started = tokio::time::Instant::now();
+            let limit = if ask == Ask::Now { LIVE_CHECK_TIMEOUT } else { WAKE_CHECK_TIMEOUT };
+            let options = RequestOptions { timeout_ms: Some(limit.as_millis() as u64), ..RequestOptions::default() };
+            let answer = self.0.clone().request_response(host_id.to_string(), COMPATIBILITY_PATH.into(), options);
+            let timed_out = match tokio::time::timeout(limit, answer).await {
+                Ok(Ok(_)) => return Ok(()),
+                Ok(Err(Failure::Request { code: Some(code), .. })) => code == "remote_timeout",
+                Ok(Err(_)) => false,
+                Err(_) => true,
+            };
+            if timed_out && self.0.state().link_is_silent(host_id, attempt, started, ask) {
+                self.0.end_link(host_id).await;
             }
         }
         self.0.ensure_connected(host_id, ask).await
@@ -1261,6 +1281,8 @@ impl TInner {
             *state.closes.entry(host_id.to_string()).or_insert(0) += 1;
             state.host_protocols.remove(host_id);
             state.last_answer_at.remove(host_id);
+            state.repairs.remove(host_id);
+            state.repaired_at.remove(host_id);
             session_id
         };
         self.set_peer_authenticated(host_id, false);
@@ -1320,6 +1342,14 @@ impl TInner {
                 self.begin_authentication(peer_id, binding.clone());
             }
             BridgeEvent::Disconnected { peer_id } => self.on_disconnected(peer_id),
+            BridgeEvent::PathLost { peer_id } => self.on_path_lost(peer_id),
+            BridgeEvent::PathRestored { peer_id } => self.on_path_restored(peer_id),
+            BridgeEvent::Heard { peer_id } => {
+                let mut state = self.state();
+                if state.active.contains_key(peer_id) {
+                    state.hear(peer_id);
+                }
+            }
             BridgeEvent::Data { peer_id, channel, data } => self.on_data(peer_id, *channel, data),
             BridgeEvent::Error { peer_id, code, message, terminal } => {
                 let signing_in = {
@@ -1456,14 +1486,27 @@ impl TInner {
                 let Some(inner) = weak.upgrade() else { return };
                 let stalled = ticked_at.elapsed() > LINK_STALL;
                 ticked_at = tokio::time::Instant::now();
-                let heard_at = {
+                let (heard_at, repair, repaired_at) = {
                     let state = inner.state();
                     if !state.active.get(&host).is_some_and(|active| active.connected && active.attempt == attempt) {
                         return;
                     }
-                    state.heard_at.get(&host).copied()
+                    (
+                        state.heard_at.get(&host).copied(),
+                        state.repairs.get(&host).copied(),
+                        state.repaired_at.get(&host).copied(),
+                    )
                 };
                 let Some(heard_at) = heard_at else { return };
+                if let Some(lost_at) = repair {
+                    asked_at = None;
+                    if lost_at.elapsed() < LINK_REPAIR_LIMIT {
+                        continue;
+                    }
+                    tracing::warn!(server_id = %host, "The path to another computer did not come back. Its connection ends.");
+                    inner.end_link(&host).await;
+                    return;
+                }
                 if stalled || asked_at.is_some_and(|asked| heard_at > asked) {
                     asked_at = None;
                 }
@@ -1477,21 +1520,54 @@ impl TInner {
                     }
                     Some(asked) => {
                         let transfers = lock(&inner.wired).as_ref().is_some_and(|wired| wired.files.has_active_transfers());
-                        let limit = if transfers { LINK_ANSWER_WITHIN_A_TRANSFER } else { LINK_ANSWER_WITHIN };
+                        let limit = if transfers {
+                            LINK_ANSWER_WITHIN_A_TRANSFER
+                        } else if repaired_at.is_some_and(|repaired| asked.duration_since(repaired) < LINK_ANSWER_AFTER_REPAIR) {
+                            LINK_ANSWER_AFTER_REPAIR
+                        } else {
+                            LINK_ANSWER_WITHIN
+                        };
                         if asked.elapsed() < limit {
                             continue;
                         }
                         tracing::warn!(server_id = %host, "Another computer does not answer. Its connection ends.");
-                        inner.on_disconnected(&host);
-                        if let Ok(bridge) = inner.bridge() {
-                            let _ = bridge.disconnect(&host).await;
-                        }
+                        inner.end_link(&host).await;
                         return;
                     }
                     None => {}
                 }
             }
         });
+    }
+
+    async fn end_link(&self, host_id: &str) {
+        self.on_disconnected(host_id);
+        if let Ok(bridge) = self.bridge() {
+            let _ = bridge.disconnect(host_id).await;
+        }
+    }
+
+    fn on_path_lost(&self, host_id: &str) {
+        {
+            let mut state = self.state();
+            if !state.active.get(host_id).is_some_and(|active| active.connected) {
+                return;
+            }
+            state.repairs.insert(host_id.to_string(), tokio::time::Instant::now());
+        }
+        self.emit(TransportEvent::Interrupted(host_id.to_string()));
+    }
+
+    fn on_path_restored(&self, host_id: &str) {
+        {
+            let mut state = self.state();
+            if state.repairs.remove(host_id).is_none() {
+                return;
+            }
+            state.repaired_at.insert(host_id.to_string(), tokio::time::Instant::now());
+            state.hear(host_id);
+        }
+        self.emit(TransportEvent::Restored(host_id.to_string()));
     }
 
     /// `#onDisconnected(hostId)`.
@@ -1503,6 +1579,8 @@ impl TInner {
                 active.tell(Wait::Failed(connect_error("host_disconnected", &text("error.remote.hostDisconnected"))));
             }
             active.connected = false;
+            state.repairs.remove(host_id);
+            state.repaired_at.remove(host_id);
             state.last_event_sequence.remove(host_id);
             state.ack_scheduled.remove(host_id);
             state.last_typing.remove(host_id);
@@ -1951,8 +2029,12 @@ impl TInner {
                     };
                 }
                 () = tokio::time::sleep(Duration::from_millis(wait.max(0.0) as u64)) => {
-                    let last = self.state().last_answer_at.get(host_id).copied().unwrap_or(0.0);
-                    match deadline.check(monotonic_ms(), last) {
+                    let now = monotonic_ms();
+                    let last = {
+                        let state = self.state();
+                        if state.repairs.contains_key(host_id) { now } else { state.last_answer_at.get(host_id).copied().unwrap_or(0.0) }
+                    };
+                    match deadline.check(now, last) {
                         codebot_team::client::remote_recovery::DeadlineCheck::Expire => {
                             return Err(request_error(504, "remote_timeout", text("error.remote.requestTimeout")));
                         }
@@ -2120,22 +2202,155 @@ mod tests {
         lock(&manager.0.connections).status_for("host-1").state
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_host_that_answers_nothing_shows_as_offline_within_15_seconds() {
-        let (manager, _folder) = linked_manager().await;
-        manager.0.webrtc.0.watch_link("host-1", 1);
-        assert_eq!(state_of_host(&manager, Duration::from_secs(12)).await, "online");
-        assert_eq!(state_of_host(&manager, Duration::from_millis(3_100)).await, "offline");
+    fn is_linked(manager: &RemoteServerManager) -> bool {
+        manager.0.webrtc.is_connected("host-1")
     }
 
-    #[tokio::test]
-    async fn a_live_check_after_a_wake_gives_up_on_a_dead_link_within_11_seconds() {
+    fn page_says(manager: &RemoteServerManager, event: BridgeEvent) {
+        manager.0.webrtc.0.on_bridge_event(&event);
+    }
+
+    fn path_lost() -> BridgeEvent {
+        BridgeEvent::PathLost { peer_id: "host-1".into() }
+    }
+
+    fn path_restored() -> BridgeEvent {
+        BridgeEvent::PathRestored { peer_id: "host-1".into() }
+    }
+
+    fn sequence(manager: &RemoteServerManager) -> u64 {
+        lock(&manager.0.connections).status_for("host-1").connection_sequence
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_host_that_answers_nothing_loses_its_link_after_30_seconds() {
+        let (manager, _folder) = linked_manager().await;
+        manager.0.webrtc.0.watch_link("host-1", 1);
+        assert_eq!(state_of_host(&manager, Duration::from_secs(28)).await, "online");
+        assert!(is_linked(&manager));
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert!(!is_linked(&manager));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_short_break_does_not_show_and_a_longer_one_shows_as_reconnecting() {
+        for (seconds, during) in [(3, "online"), (10, "connecting"), (20, "connecting"), (40, "connecting")] {
+            let (manager, _folder) = linked_manager().await;
+            manager.0.webrtc.0.watch_link("host-1", 1);
+            let before = sequence(&manager);
+            page_says(&manager, path_lost());
+            assert_eq!(state_of_host(&manager, Duration::from_secs(seconds)).await, during, "{seconds} s");
+            assert!(is_linked(&manager), "{seconds} s");
+            page_says(&manager, path_restored());
+            assert_eq!(state_of_host(&manager, Duration::from_secs(20)).await, "online", "{seconds} s");
+            assert_eq!(sequence(&manager), before, "the window does not load everything again");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_survives_a_break_of_40_seconds() {
+        let (manager, folder) = linked_manager().await;
+        let _files = linked_files(&manager, folder.path()).await;
+        let transport = Arc::clone(&manager.0.webrtc.0);
+        transport.watch_link("host-1", 1);
+        let options = RequestOptions { method: Some("GET".into()), ..RequestOptions::default() };
+        let request = tokio::spawn(transport.request_response("host-1".into(), "/v1/agents".into(), options));
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        page_says(&manager, path_lost());
+        tokio::time::sleep(Duration::from_secs(40)).await;
+        page_says(&manager, path_restored());
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(!request.is_finished(), "the request still waits for its answer on the same link");
+        request.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_host_that_is_off_shows_as_reconnecting_and_after_60_seconds_as_offline() {
+        let (manager, _folder) = linked_manager().await;
+        manager.0.webrtc.0.watch_link("host-1", 1);
+        page_says(&manager, path_lost());
+        assert_eq!(state_of_host(&manager, Duration::from_secs(4)).await, "online");
+        assert_eq!(state_of_host(&manager, Duration::from_secs(2)).await, "connecting");
+        assert_eq!(state_of_host(&manager, Duration::from_secs(53)).await, "connecting");
+        page_says(&manager, BridgeEvent::Disconnected { peer_id: "host-1".into() });
+        assert_eq!(state_of_host(&manager, Duration::from_secs(2)).await, "offline");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_repair_that_never_ends_does_not_keep_a_dead_link() {
+        let (manager, _folder) = linked_manager().await;
+        manager.0.webrtc.0.watch_link("host-1", 1);
+        page_says(&manager, path_lost());
+        tokio::time::sleep(Duration::from_secs(98)).await;
+        assert!(is_linked(&manager));
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert!(!is_linked(&manager));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_large_answer_keeps_the_link() {
+        let (manager, _folder) = linked_manager().await;
+        manager.0.webrtc.0.watch_link("host-1", 1);
+        for _ in 0..12 {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            page_says(&manager, BridgeEvent::Heard { peer_id: "host-1".into() });
+        }
+        assert!(is_linked(&manager));
+        tokio::time::sleep(Duration::from_secs(33)).await;
+        assert!(!is_linked(&manager), "a host that stops in the middle of its answer is found");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_flapping_path_keeps_the_link_and_does_not_show() {
+        let (manager, _folder) = linked_manager().await;
+        manager.0.webrtc.0.watch_link("host-1", 1);
+        for _ in 0..30 {
+            page_says(&manager, path_lost());
+            assert_eq!(state_of_host(&manager, Duration::from_secs(4)).await, "online");
+            page_says(&manager, path_restored());
+            assert_eq!(state_of_host(&manager, Duration::from_secs(4)).await, "online");
+        }
+        assert!(is_linked(&manager));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_live_check_after_a_wake_gives_a_link_30_seconds() {
         let (manager, folder) = linked_manager().await;
         let _files = linked_files(&manager, folder.path()).await;
         let transport = manager.0.webrtc.clone();
         let check = tokio::spawn(async move { transport.retry_when_online("host-1").await });
-        assert_eq!(state_of_host(&manager, Duration::from_secs(9)).await, "online");
-        assert_eq!(state_of_host(&manager, Duration::from_millis(2_000)).await, "offline");
+        tokio::time::sleep(Duration::from_secs(29)).await;
+        assert!(is_linked(&manager));
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(!is_linked(&manager));
+        check.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_live_check_after_a_wake_does_not_end_a_link_that_is_repaired() {
+        let (manager, folder) = linked_manager().await;
+        let _files = linked_files(&manager, folder.path()).await;
+        let transport = manager.0.webrtc.clone();
+        let check = tokio::spawn(async move { transport.retry_when_online("host-1").await });
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        page_says(&manager, path_lost());
+        tokio::time::sleep(Duration::from_secs(35)).await;
+        assert!(is_linked(&manager));
+        page_says(&manager, path_restored());
+        assert_eq!(state_of_host(&manager, Duration::from_secs(1)).await, "online");
+        check.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_retry_by_the_person_gives_up_on_a_dead_link_after_10_seconds() {
+        let (manager, folder) = linked_manager().await;
+        let _files = linked_files(&manager, folder.path()).await;
+        let transport = manager.0.webrtc.clone();
+        let check = tokio::spawn(async move { transport.retry("host-1").await });
+        tokio::time::sleep(Duration::from_secs(9)).await;
+        assert!(is_linked(&manager));
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(!is_linked(&manager));
         check.abort();
     }
 

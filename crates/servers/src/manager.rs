@@ -172,6 +172,7 @@ pub(crate) struct Inner {
     pub(crate) unlisted_servers: Mutex<HashSet<String>>,
     /// The hosts whose session Signal ended, until they are connected (`reconnect_after_revocation`).
     pub(crate) revoked_checks: Mutex<HashMap<String, crate::webrtc_manager::RevokedChecks>>,
+    pub(crate) breaks: Mutex<HashMap<String, crate::webrtc_manager::LinkBreak>>,
     this_computer_members_changed: Mutex<Option<MembersListener>>,
     selections: tokio::sync::Mutex<()>,
     mute_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -266,6 +267,7 @@ impl RemoteServerManager {
             registered_this_computer_servers: Mutex::new(HashSet::new()),
             unlisted_servers: Mutex::new(HashSet::new()),
             revoked_checks: Mutex::new(HashMap::new()),
+            breaks: Mutex::new(HashMap::new()),
             this_computer_members_changed: Mutex::new(None),
             selections: tokio::sync::Mutex::new(()),
             mute_timer: Mutex::new(None),

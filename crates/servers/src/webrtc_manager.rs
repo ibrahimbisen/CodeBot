@@ -53,6 +53,16 @@ pub(crate) struct RevokedChecks {
     waits: bool,
 }
 
+const BREAK_SHOWN_AFTER: Duration = Duration::from_secs(5);
+const BREAK_OFFLINE_AFTER: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy)]
+pub(crate) struct LinkBreak {
+    since: tokio::time::Instant,
+    host_waits: bool,
+    dropped: bool,
+}
+
 /// `optionalHostKeyHandovers(preview.keyHandovers)` and `followHostKeyHandovers`.
 fn follows_handovers(host_id: &str, trusted_fingerprint: &str, advertised: &str, handovers: Option<&Value>) -> bool {
     let handovers = directory::optional_host_key_handovers(handovers);
@@ -72,6 +82,8 @@ impl Inner {
         match event {
             TransportEvent::Connected(server_id) => self.on_transport_connected(&server_id),
             TransportEvent::Disconnected(server_id) => self.on_transport_disconnected(&server_id),
+            TransportEvent::Interrupted(server_id) => self.on_transport_interrupted(&server_id),
+            TransportEvent::Restored(server_id) => self.on_transport_restored(&server_id),
             TransportEvent::ConnectFailed(server_id, failure) => {
                 if !lock(&self.store).has(&server_id) {
                     return;
@@ -81,10 +93,13 @@ impl Inner {
             }
             TransportEvent::HostWaiting(server_id) => {
                 self.forget_reconnect_attempts(&server_id);
-                let offline = crate::texts::text("error.remote.hostOffline");
-                if lock(&self.connections).report_transport_error(&server_id, "host_unavailable", &offline).changed {
-                    self.emit_changed();
+                if self.hides_break(&server_id) {
+                    if let Some(link_break) = lock(&self.breaks).get_mut(&server_id) {
+                        link_break.host_waits = true;
+                    }
+                    return;
                 }
+                self.show_host_waiting(&server_id);
             }
             TransportEvent::ServiceAnswered => self.reconnect_after_service_return(),
             TransportEvent::Event(server_id, event) => self.handle_webrtc_event(&server_id, event),
@@ -111,10 +126,110 @@ impl Inner {
         }
     }
 
+    fn show_host_waiting(self: &Arc<Self>, server_id: &str) {
+        let offline = crate::texts::text("error.remote.hostOffline");
+        if lock(&self.connections).report_transport_error(server_id, "host_unavailable", &offline).changed {
+            self.emit_changed();
+        }
+    }
+
+    fn show_people_left(&self, server_id: &str) {
+        self.mark_presence_offline(server_id);
+        self.clear_live_attention(server_id);
+    }
+
+    fn hides_break(&self, server_id: &str) -> bool {
+        lock(&self.breaks).get(server_id).is_some_and(|link_break| link_break.since.elapsed() < BREAK_SHOWN_AFTER)
+            && lock(&self.connections).state_for(server_id) == Some("online")
+    }
+
+    fn start_break(self: &Arc<Self>, server_id: &str) {
+        let since = tokio::time::Instant::now();
+        {
+            let mut breaks = lock(&self.breaks);
+            if breaks.contains_key(server_id) {
+                return;
+            }
+            breaks.insert(server_id.to_string(), LinkBreak { since, host_waits: false, dropped: false });
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        let (weak, id) = (Arc::downgrade(self), server_id.to_string());
+        runtime.spawn(async move {
+            tokio::time::sleep_until(since + BREAK_SHOWN_AFTER).await;
+            let Some(this) = weak.upgrade() else { return };
+            this.show_break(&id, since);
+            drop(this);
+            tokio::time::sleep_until(since + BREAK_OFFLINE_AFTER).await;
+            let Some(this) = weak.upgrade() else { return };
+            this.end_break_offline(&id, since);
+        });
+    }
+
+    fn current_break(&self, server_id: &str, since: tokio::time::Instant) -> Option<LinkBreak> {
+        lock(&self.breaks).get(server_id).copied().filter(|link_break| link_break.since == since)
+    }
+
+    fn show_break(self: &Arc<Self>, server_id: &str, since: tokio::time::Instant) {
+        let Some(link_break) = self.current_break(server_id, since) else { return };
+        if link_break.dropped {
+            self.show_people_left(server_id);
+        }
+        if link_break.host_waits {
+            self.show_host_waiting(server_id);
+            return;
+        }
+        {
+            let mut connections = lock(&self.connections);
+            if connections.state_for(server_id) == Some("online") {
+                connections.set_state(server_id, "connecting");
+            }
+        }
+        self.emit_changed();
+    }
+
+    fn end_break_offline(self: &Arc<Self>, server_id: &str, since: tokio::time::Instant) {
+        if self.current_break(server_id, since).is_none() || self.webrtc.is_connected(server_id) {
+            return;
+        }
+        lock(&self.breaks).remove(server_id);
+        {
+            let mut connections = lock(&self.connections);
+            if connections.state_for(server_id) != Some("connecting") {
+                return;
+            }
+            connections.set_state(server_id, "offline");
+        }
+        self.emit_changed();
+    }
+
+    fn on_transport_interrupted(self: &Arc<Self>, server_id: &str) {
+        if lock(&self.connections).state_for(server_id) == Some("online") {
+            self.mark_seen_online(server_id);
+            self.start_break(server_id);
+        }
+    }
+
+    fn on_transport_restored(self: &Arc<Self>, server_id: &str) {
+        if lock(&self.breaks).remove(server_id).is_none() || self.is_reconnect_suspended(server_id) {
+            return;
+        }
+        {
+            let mut connections = lock(&self.connections);
+            if connections.state_for(server_id) != Some("connecting") {
+                return;
+            }
+            connections.set_state(server_id, "online");
+        }
+        self.emit_changed();
+    }
+
     fn report_failed_connect(self: &Arc<Self>, server_id: &str, failure: &Failure) {
         let service_away = crate::webrtc::is_service_reference(failure.reference().as_deref());
         if service_away {
             self.mark_service_away();
+        }
+        if self.hides_break(server_id) {
+            return;
         }
         let changed = {
             let mut connections = lock(&self.connections);
@@ -186,6 +301,7 @@ impl Inner {
 
     fn on_transport_connected(self: &Arc<Self>, server_id: &str) {
         lock(&self.revoked_checks).remove(server_id);
+        lock(&self.breaks).remove(server_id);
         self.transport_connected(server_id);
         self.clear_hosted_start(server_id);
         self.mark_seen_online(server_id);
@@ -285,19 +401,34 @@ impl Inner {
     }
 
     fn on_transport_disconnected(self: &Arc<Self>, server_id: &str) {
-        let was_online = lock(&self.connections).status_for(server_id).state == "online";
+        let known = lock(&self.breaks).get(server_id).copied();
+        let was_online = known.is_some() || lock(&self.connections).status_for(server_id).state == "online";
         if was_online {
             self.mark_seen_online(server_id);
         }
-        if !self.is_reconnect_suspended(server_id) {
-            lock(&self.connections).set_state(server_id, "offline");
+        let suspended = self.is_reconnect_suspended(server_id);
+        let restarting = lock(&self.connections).host_restart_for(server_id).is_some();
+        let short = known.is_none_or(|link_break| link_break.since.elapsed() + BREAK_SHOWN_AFTER < BREAK_OFFLINE_AFTER);
+        if was_online && short && !suspended && !restarting {
+            self.start_break(server_id);
+            if let Some(link_break) = lock(&self.breaks).get_mut(server_id) {
+                link_break.dropped = true;
+            }
+            if known.is_some_and(|link_break| link_break.since.elapsed() >= BREAK_SHOWN_AFTER) {
+                self.show_people_left(server_id);
+                self.emit_changed();
+            }
+        } else {
+            lock(&self.breaks).remove(server_id);
+            if !suspended {
+                lock(&self.connections).set_state(server_id, "offline");
+            }
+            self.show_people_left(server_id);
+            self.emit_changed();
         }
-        self.mark_presence_offline(server_id);
-        self.clear_live_attention(server_id);
-        self.emit_changed();
         let first_drop = self.transport_disconnected(server_id);
         self.schedule_reconnect(server_id);
-        if was_online && first_drop {
+        if was_online && first_drop && known.is_none_or(|link_break| !link_break.dropped) {
             RemoteServerManager(Arc::clone(self)).request_directory_refresh();
         }
     }
@@ -739,6 +870,9 @@ impl Inner {
     pub(crate) async fn retry_webrtc(self: &Arc<Self>, server: &StoredServer, online: bool) -> Outcome<Value> {
         let server_id = server.id();
         self.resume_reconnect(server_id);
+        if !self.webrtc.is_connected(server_id) {
+            lock(&self.breaks).remove(server_id);
+        }
         if !online || !self.webrtc.is_connected(server_id) {
             lock(&self.connections).set_state(server_id, "connecting");
             self.emit_changed();
@@ -753,9 +887,10 @@ impl Inner {
 
     pub(crate) fn show_open_link(self: &Arc<Self>, server: &StoredServer) -> bool {
         let server_id = server.id();
-        if !self.webrtc.is_connected(server_id) || self.is_reconnect_suspended(server_id) {
+        if !self.webrtc.is_connected(server_id) || self.webrtc.is_repairing(server_id) || self.is_reconnect_suspended(server_id) {
             return false;
         }
+        lock(&self.breaks).remove(server_id);
         let read = {
             let mut connections = lock(&self.connections);
             if connections.state_for(server_id) == Some("online") {
@@ -1135,6 +1270,51 @@ mod tests {
             settle(&account).await;
             assert_eq!(account.lists.load(Ordering::SeqCst), 1);
         }
+    }
+
+    fn shown(manager: &RemoteServerManager) -> &'static str {
+        lock(&manager.0.connections).status_for(HOST).state
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_new_connection_within_5_seconds_does_not_show_a_break() {
+        let account = Arc::new(Account::default());
+        let (manager, _folder) = joined(&account).await;
+        lock(&manager.0.connections).mark_connected(HOST);
+        manager.0.on_transport_event(TransportEvent::Disconnected(HOST.into()));
+        manager.0.on_transport_event(TransportEvent::ConnectFailed(HOST.into(), Failure::plain("fetch failed")));
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(shown(&manager), "online");
+        manager.0.on_transport_event(TransportEvent::Connected(HOST.into()));
+        assert_eq!(shown(&manager), "online");
+        assert!(lock(&manager.0.breaks).is_empty(), "the break ended before it showed");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lost_connection_shows_as_reconnecting_and_then_as_offline() {
+        let account = Arc::new(Account::default());
+        let (manager, _folder) = joined(&account).await;
+        lock(&manager.0.connections).mark_connected(HOST);
+        manager.0.on_transport_event(TransportEvent::Disconnected(HOST.into()));
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert_eq!(shown(&manager), "online");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(shown(&manager), "connecting");
+        tokio::time::sleep(Duration::from_secs(55)).await;
+        assert_eq!(shown(&manager), "offline");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_computer_that_left_signal_shows_as_offline_after_5_seconds() {
+        let account = Arc::new(Account::default());
+        let (manager, _folder) = joined(&account).await;
+        lock(&manager.0.connections).mark_connected(HOST);
+        manager.0.on_transport_event(TransportEvent::Disconnected(HOST.into()));
+        manager.0.on_transport_event(TransportEvent::HostWaiting(HOST.into()));
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert_eq!(shown(&manager), "online");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(shown(&manager), "offline");
     }
 
     #[tokio::test(start_paused = true)]

@@ -16,6 +16,7 @@ const AWAY_MS = Number(process.env.HR_AWAY_SECONDS ?? "180") * 1_000;
 const LIMIT_MS = Number(process.env.HR_LIMIT_SECONDS ?? "420") * 1_000;
 const TARGET_MS = 15_000;
 const HOST_LATE_MS = 6_000;
+const SILENT_HOST_SHOWN_MS = 45_000;
 const DEAD_SOCKET_LIMIT_MS = 75_000;
 const only = (process.env.HR_ONLY ?? "").split(",").filter(Boolean);
 const label = process.env.HR_LABEL ?? "run";
@@ -257,7 +258,7 @@ async function hostStopsAnswering(): Promise<void> {
   const ms = await timeToOnline(150_000);
   checks.add(
     "the other computer stops answering: shown as not connected, then online again",
-    noticed < 20_000 && ms !== null,
+    noticed < SILENT_HOST_SHOWN_MS && ms !== null,
     `not connected after ${noticed} ms; ${ms === null ? "not online after 150 s" : `online ${ms} ms after it answers again`}`,
   );
 }
