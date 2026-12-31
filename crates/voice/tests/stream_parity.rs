@@ -202,6 +202,52 @@ fn the_session_follows_typescript() {
     }
 }
 
+async fn finish_after_a_closed_segment(tail: &[u8]) -> (JoinHandle<Result<String, VoiceError>>, Arc<SocketEvents>) {
+    let opened: Opened = Arc::default();
+    let (session, _ready) =
+        ScribeSession::open("wss://scribe.test/realtime?x=1", "key-1", &opener(&opened), Arc::new(|_: String| {}));
+    let socket = Arc::clone(&opened.lock().unwrap()[0].1);
+    (socket.on_message)(json!({ "message_type": "session_started" }).to_string());
+    session.append(&audio(3_200)).unwrap();
+    (socket.on_message)(json!({ "message_type": "committed_transcript", "text": "The first part." }).to_string());
+    session.append(tail).unwrap();
+    let finish = tokio::spawn(async move { session.finish().await });
+    settle().await;
+    (finish, socket)
+}
+
+#[test]
+fn words_after_the_last_closed_segment_are_not_cut() {
+    paused_runtime().block_on(async {
+        let (finish, socket) = finish_after_a_closed_segment(&audio(3_200)).await;
+        tokio::time::advance(Duration::from_secs(3)).await;
+        settle().await;
+        assert!(!finish.is_finished());
+        (socket.on_message)(json!({ "message_type": "committed_transcript", "text": "And the end." }).to_string());
+        assert_eq!(finish.await.unwrap().unwrap(), "The first part. And the end.");
+    });
+}
+
+#[test]
+fn a_connection_that_ends_before_the_last_words_gives_an_error() {
+    paused_runtime().block_on(async {
+        let (finish, socket) = finish_after_a_closed_segment(&audio(3_200)).await;
+        (socket.on_close)();
+        assert!(finish.await.unwrap().is_err());
+    });
+}
+
+#[test]
+fn silence_after_the_last_closed_segment_ends_soon() {
+    paused_runtime().block_on(async {
+        let (finish, _socket) = finish_after_a_closed_segment(&[0; 3_200]).await;
+        tokio::time::advance(Duration::from_millis(1_500)).await;
+        settle().await;
+        assert!(finish.is_finished());
+        assert_eq!(finish.await.unwrap().unwrap(), "The first part.");
+    });
+}
+
 fn write_settings(folder: &std::path::Path, settings: &Value) -> Arc<VoicePreferenceStore> {
     let path = folder.join("voice-preference.json");
     let file = json!({ "version": 1, "modelId": settings["modelId"], "language": settings["language"] });

@@ -30,8 +30,25 @@ pub fn setup(app: &tauri::AppHandle) {
             tracing::warn!(%error, "the notifications keep the default application");
         }
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = app;
+    let handle = app.clone();
+    codebot_os::notify::listen_for_clicks(move |payload| {
+        tauri::async_runtime::spawn(open_when_the_page_listens(handle.clone(), payload));
+    });
+}
+
+const PAGE_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+const PAGE_LISTENS_WITHIN: std::time::Duration = std::time::Duration::from_secs(60);
+
+async fn open_when_the_page_listens(app: tauri::AppHandle, payload: serde_json::Value) {
+    let latest = tokio::time::Instant::now() + PAGE_LISTENS_WITHIN;
+    while !super::main_page_listens(&app) && tokio::time::Instant::now() < latest {
+        tokio::time::sleep(PAGE_POLL).await;
+    }
+    open(&app, channel_of(&payload), payload);
+}
+
+fn channel_of(payload: &serde_json::Value) -> &'static str {
+    if payload.get("workflowId").is_some() { WORKFLOW_OPENED_CHANNEL } else { OPENED_CHANNEL }
 }
 
 /// `WINDOWS_APP_USER_MODEL_ID` of `src/main/index.ts`.
@@ -143,6 +160,8 @@ mod tests {
             opened_payload("s", "a1", None, Some("c1")),
             json!({ "serverId": "s", "agentId": "a1", "threadId": null, "channelId": "c1" })
         );
+        assert_eq!(channel_of(&opened_payload("s", "a1", None, None)), OPENED_CHANNEL);
+        assert_eq!(channel_of(&workflow_opened_payload("w1")), WORKFLOW_OPENED_CHANNEL);
         assert_eq!(workflow_opened_payload("w1"), json!({ "serverId": "local", "workflowId": "w1" }));
         assert_eq!(opened_payload("s", "a", None, None).as_object().unwrap().keys().collect::<Vec<_>>(), ["serverId", "agentId", "threadId"]);
     }

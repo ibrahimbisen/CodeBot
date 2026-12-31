@@ -277,10 +277,12 @@ fn request_own_relaunch(app: &AppHandle) {
     }
 }
 
+static EXIT_RECORDED: Mutex<bool> = Mutex::new(false);
+
 /// `recordExit(reason)`: the first reason of the quit goes to the start attempts and the run marker.
 pub fn record_exit(reason: &str) {
-    static RECORDED: AtomicBool = AtomicBool::new(false);
-    if RECORDED.swap(true, Ordering::SeqCst) {
+    let mut recorded = EXIT_RECORDED.lock().unwrap_or_else(|e| e.into_inner());
+    if std::mem::replace(&mut *recorded, true) {
         return;
     }
     super::start_attempts::quitting();
@@ -289,6 +291,15 @@ pub fn record_exit(reason: &str) {
         super::run_marker::os_shutdown();
     }
     super::run_marker::quitting(reason);
+}
+
+pub fn continue_after_failed_install(app: &AppHandle) {
+    let mut recorded = EXIT_RECORDED.lock().unwrap_or_else(|e| e.into_inner());
+    if quitting(app) || !super::run_marker::keeps_running_after("update") {
+        return;
+    }
+    super::restart_guard::keeps_running(app);
+    *recorded = false;
 }
 
 #[allow(unsafe_code)]

@@ -28,6 +28,7 @@ import { EMPTY_DRAFT } from "../composer-draft";
 import type { ConversationRuntime } from "../conversation-runtime";
 import type { ComposerDraft, ConversationTarget } from "../conversation-types";
 import { type MicrophoneWatch, openMicrophone, watchMicrophone } from "../microphone";
+import { markVoiceInUse } from "../voice-in-use";
 import { voiceCaptureError, voiceTranscriptionError } from "../voice-status";
 import type { VoiceSend } from "./composer-actions";
 
@@ -128,6 +129,7 @@ export function createVoiceConversation(deps: VoiceConversationDeps) {
   let generation = 0;
   let disposed = false;
   onCleanup(holdHiddenReload("voice", () => !disposed));
+  onCleanup(markVoiceInUse());
   let turn: Turn | undefined;
   let everHeard = false;
   let ready = false;

@@ -423,6 +423,10 @@ impl Router {
         }
     }
 
+    pub fn receiver_ready(&self) -> bool {
+        self.receiver_ready
+    }
+
     /// The main page starts to load, or its renderer stopped (`onRendererLoadStarted`, `onRendererGone`).
     pub fn renderer_reset(&mut self) {
         self.receiver_ready = false;

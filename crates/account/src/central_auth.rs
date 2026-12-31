@@ -733,7 +733,13 @@ impl CentralAuth {
 
     /// `retry()`.
     pub async fn retry(&self) -> Value {
+        self.read_secret_storage_again().await;
         self.initialize().await
+    }
+
+    async fn read_secret_storage_again(&self) {
+        let cipher = Arc::clone(&self.inner.cipher);
+        blocking(move || cipher.read_again()).await;
     }
 
     async fn initialize_work(&self) -> Result<Value, AuthError> {
@@ -1176,6 +1182,7 @@ impl CentralAuth {
     async fn apply_claimed_session(&self, session: &Value) -> Result<Value, AuthError> {
         let token = session["sessionToken"].as_str().unwrap_or_default().to_owned();
         let user_id = session.pointer("/user/id").and_then(Value::as_str).map(str::to_owned);
+        self.read_secret_storage_again().await;
         let (previous_token, previous_link) = {
             let mut shared = self.shared();
             if shared.session_account_id.is_some() && shared.session_account_id != user_id {

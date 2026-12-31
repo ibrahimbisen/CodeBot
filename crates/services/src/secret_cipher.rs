@@ -149,6 +149,10 @@ impl AppCipher {
         self.storage.prepare(self.host)
     }
 
+    pub fn read_again(&self) {
+        self.storage.read_again();
+    }
+
     pub fn store_silent(&self) -> bool {
         self.storage.store_silent()
     }

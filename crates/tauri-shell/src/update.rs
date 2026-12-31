@@ -244,6 +244,8 @@ pub struct ReadinessInput {
     pub host_blockers: Vec<String>,
     pub active_browser_controls: usize,
     pub active_file_transfers: bool,
+    pub voice_in_use: bool,
+    pub terminal_command: bool,
     pub updater_busy: bool,
     pub initialization_pending: bool,
 }
@@ -264,6 +266,12 @@ pub fn check_restart_readiness(input: ReadinessInput) -> Readiness {
     }
     if input.active_file_transfers {
         reasons.push("file-transfer".into());
+    }
+    if input.voice_in_use {
+        reasons.push("voice".into());
+    }
+    if input.terminal_command {
+        reasons.push("terminal".into());
     }
     if input.updater_busy {
         reasons.push("update-operation".into());
@@ -402,6 +410,7 @@ pub trait Host: Send + Sync + 'static {
     fn readiness(&self) -> BoxFuture<'_, ReadinessInput>;
     /// `prepareForUpdateInstall`: the quit is for the update.
     fn before_install(&self) -> BoxFuture<'_, Result<(), String>>;
+    fn install_failed(&self);
     /// `checkSiblingInstances` (a packaged macOS app only); the error is the text of the refusal.
     fn siblings(&self) -> BoxFuture<'_, Result<Vec<Sibling>, String>>;
     /// The restart when idle with the target `relaunch` (`relaunchApp` when packaged, then `app.quit()`).
@@ -481,6 +490,7 @@ pub const INSTALL_RECORD_FILE: &str = "update-install.json";
 pub const ROUTINE_HOLD_FILE: &str = "routine-hold.json";
 const MAX_LOG_BYTES: u64 = 1024 * 1024;
 const MAX_DIAGNOSTIC_EVENTS: usize = 20;
+const INSTALL_TOOK_TOO_LONG: &str = "The install did not start in its time.";
 const WAIT_LOG_INTERVAL: Duration = Duration::from_secs(10 * 60);
 const OLD_INSTALLER_AGE: Duration = Duration::from_secs(60 * 60);
 
@@ -1395,23 +1405,24 @@ impl<B: Backend> Inner<B> {
             status.message = None;
             status.error_code = None;
         });
-        let handed_over = self.hand_over(generation).await;
-        match handed_over {
-            Err(error) if self.lock().install_generation == generation => {
-                log_failure("CodeBot update install failed.", &error);
-                {
-                    // The app did not quit: open the updater again, so that Retry and the next check can download
-                    // and install the update again.
-                    let mut state = self.lock();
-                    state.teardown_committed = false;
-                    state.install_started = false;
-                    state.downloaded_version = None;
-                }
-                self.set_error(FailureCode::InstallFailed, Some(text::INSTALL_FAILED));
-                Err(text::RESTART_FAILED.into())
+        let Err(error) = self.hand_over(generation).await else { return Ok(()) };
+        log_failure("CodeBot update install failed.", &error);
+        self.host.install_failed();
+        let still_waited_for = {
+            let mut state = self.lock();
+            state.teardown_committed = false;
+            state.install_started = false;
+            state.downloaded_version = None;
+            if state.checks_scheduled {
+                self.schedule_check(&mut state, self.options.timing.check_interval);
             }
-            _ => Ok(()),
+            state.install_generation == generation
+        };
+        if !still_waited_for {
+            return Ok(());
         }
+        self.set_error(FailureCode::InstallFailed, Some(text::INSTALL_FAILED));
+        Err(text::RESTART_FAILED.into())
     }
 
     async fn hand_over(self: &Arc<Self>, generation: u64) -> Result<(), BackendError> {
@@ -1420,7 +1431,7 @@ impl<B: Backend> Inner<B> {
         let pending = {
             let state = self.lock();
             if state.install_generation != generation {
-                return Ok(());
+                return Err(INSTALL_TOOK_TOO_LONG.into());
             }
             state.check_request.clone()
         };
@@ -1434,7 +1445,7 @@ impl<B: Backend> Inner<B> {
         let downloaded = {
             let state = self.lock();
             if state.install_generation != generation {
-                return Ok(());
+                return Err(INSTALL_TOOK_TOO_LONG.into());
             }
             state.downloaded_version.clone()
         };
@@ -2358,13 +2369,17 @@ pub mod tauri_backend {
         endpoint: Endpoint,
         restart: Restart<R>,
         found: Mutex<Option<Update>>,
-        /// The downloaded update and its version.
-        bytes: Mutex<Option<(String, Vec<u8>)>>,
+        downloaded: Mutex<Option<(Update, Vec<u8>)>>,
     }
 
     impl<R: Runtime> TauriBackend<R> {
         pub fn new(app: tauri::AppHandle<R>, pubkey: String, endpoint: Endpoint, restart: Restart<R>) -> Self {
-            Self { app, pubkey, endpoint, restart, found: Mutex::new(None), bytes: Mutex::new(None) }
+            Self { app, pubkey, endpoint, restart, found: Mutex::new(None), downloaded: Mutex::new(None) }
+        }
+
+        #[cfg(test)]
+        pub async fn downloaded_version(&self) -> Option<String> {
+            self.downloaded.lock().await.as_ref().map(|(update, _)| update.version.clone())
         }
 
         async fn ask(&self) -> Result<Option<Update>, BackendError> {
@@ -2428,12 +2443,6 @@ pub mod tauri_backend {
             let update = self.ask().await?;
             let version = update.as_ref().map(|update| update.version.clone());
             *self.found.lock().await = update;
-            // A check that finds the same release keeps its download: the hourly check while an update is ready
-            // must not remove the files that the install needs.
-            let mut bytes = self.bytes.lock().await;
-            if bytes.as_ref().map(|(downloaded, _)| downloaded) != version.as_ref() {
-                *bytes = None;
-            }
             Ok(version)
         }
 
@@ -2444,6 +2453,7 @@ pub mod tauri_backend {
                 *found = self.ask().await?;
             }
             let update = found.as_ref().ok_or("No update was found.")?;
+            *self.downloaded.lock().await = None;
             let mut received: u64 = 0;
             let bytes = update
                 .download(
@@ -2457,25 +2467,20 @@ pub mod tauri_backend {
                 )
                 .await
                 .map_err(error)?;
-            *self.bytes.lock().await = Some((update.version.clone(), bytes));
+            *self.downloaded.lock().await = Some((update.clone(), bytes));
             Ok(())
         }
 
         async fn install(&self) -> Result<(), BackendError> {
-            let found = self.found.lock().await;
-            let mut downloaded = self.bytes.lock().await;
-            let (Some(update), Some((_, bytes))) = (found.as_ref(), downloaded.as_ref()) else {
-                return Err("The update is not downloaded.".into());
-            };
+            let mut downloaded = self.downloaded.lock().await;
             if !cfg!(windows) {
+                let (update, bytes) = downloaded.as_ref().ok_or("The update is not downloaded.")?;
                 update.install(bytes).map_err(error)?;
                 (self.restart)(&self.app, None);
                 return Ok(());
             }
-            let update = update.clone();
-            if let Some((_, bytes)) = downloaded.take() {
-                (self.restart)(&self.app, Some(Box::new(move || update.install(bytes).map_err(|error| error.to_string()))));
-            }
+            let (update, bytes) = downloaded.take().ok_or("The update is not downloaded.")?;
+            (self.restart)(&self.app, Some(Box::new(move || update.install(bytes).map_err(|error| error.to_string()))));
             Ok(())
         }
     }
@@ -2526,6 +2531,8 @@ impl Host for ShellHost {
                 // The agents' browser actions (`browser.getControlState().sessions`).
                 active_browser_controls: crate::browser::running_agent_calls(&self.app),
                 active_file_transfers: services.servers().has_active_transfers().await,
+                voice_in_use: crate::features::voice_in_use::held(&self.app).await,
+                terminal_command: crate::terminal::command_running(),
                 updater_busy: false,
                 initialization_pending: !agents.initialization_succeeded(),
             }
@@ -2537,6 +2544,10 @@ impl Host for ShellHost {
             crate::features::lifecycle::record_exit("update");
             Ok(())
         })
+    }
+
+    fn install_failed(&self) {
+        crate::features::lifecycle::continue_after_failed_install(&self.app);
     }
 
     fn siblings(&self) -> BoxFuture<'_, Result<Vec<Sibling>, String>> {

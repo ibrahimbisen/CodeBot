@@ -50,7 +50,12 @@ import type { ComposerPasteResult, ComposerSelection } from "../conversation/Com
 import type { VoicePhase } from "../conversation/VoiceRecordingMorph";
 import { SidebarAgentIndicator, SidebarPinnedAvatar } from "../sidebar/SidebarAgentIndicator";
 import type { SidebarAgentState } from "../sidebar/sidebar-types";
-import type { AgentDockChatAnswers, AgentDockChatModel, AgentDockChatVoice } from "./AgentDockChat";
+import type {
+  AgentDockChatAnswers,
+  AgentDockChatModel,
+  AgentDockChatVoice,
+  AgentDockKeptRecording,
+} from "./AgentDockChat";
 import { AgentDockShelf, type AgentDockShelfItem, type AgentDockShelfResult } from "./AgentDockShelf";
 import {
   addCenterY,
@@ -188,6 +193,7 @@ export interface AgentDockVoice {
   onCancel: () => void;
   onFinish: () => void;
   onSend: () => void;
+  kept: (seatKey: string) => AgentDockKeptRecording | undefined;
 }
 
 export interface AgentDockNotice {
@@ -881,6 +887,9 @@ export function AgentDock(props: AgentDockProps) {
       onCancel: () => voice.onCancel(),
       onFinish: () => voice.onFinish(),
       onSend: () => voice.onSend(),
+      get kept() {
+        return voice.kept(id);
+      },
     };
   }
 

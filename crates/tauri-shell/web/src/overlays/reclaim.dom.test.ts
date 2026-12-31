@@ -33,6 +33,13 @@ describe("reclaim answer of an overlay page", () => {
     expect(pageHoldsNothing()).toBe(true);
   });
 
+  it("keeps a voice recording that waits for another try", () => {
+    document.documentElement.setAttribute("data-voice-in-use", "");
+    expect(pageHoldsNothing()).toBe(false);
+    document.documentElement.removeAttribute("data-voice-in-use");
+    expect(pageHoldsNothing()).toBe(true);
+  });
+
   it("does not count check boxes", () => {
     const box = document.createElement("input");
     box.type = "checkbox";

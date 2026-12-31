@@ -187,6 +187,12 @@ impl PictureInPicture {
         self.finish(host, "hide");
     }
 
+    pub fn on_renderer_gone(&mut self, host: &dyn Host, label: &str) {
+        if self.owns(label) {
+            self.finish(host, "hide");
+        }
+    }
+
     /// `close` (also `destroy`): no event.
     pub fn close(&mut self, host: &dyn Host) {
         let Some(label) = self.live_label(host) else { return };
@@ -375,6 +381,21 @@ mod tests {
         host.log.borrow_mut().clear();
         assert!(pip.open(&host, None, None).is_err());
         assert!(targets(&host).is_empty(), "a failed open sets no target");
+    }
+
+    #[test]
+    fn a_dead_renderer_closes_the_window_and_tells_the_main_window() {
+        let host = host();
+        let mut pip = PictureInPicture::new();
+        pip.open(&host, None, None).unwrap();
+        pip.on_renderer_gone(&host, "island-1-1");
+        assert!(host.exists(LABEL));
+        pip.on_renderer_gone(&host, LABEL);
+        assert!(!host.exists(LABEL));
+        assert!(!pip.is_open());
+        assert_eq!(host.sent_to("main", CHANNEL_EVENT), vec![json!({ "type": "hide" })]);
+        pip.open(&host, None, None).unwrap();
+        assert_eq!(pip.label(), Some("pip-2"));
     }
 
     #[test]

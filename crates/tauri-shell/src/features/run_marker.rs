@@ -232,6 +232,7 @@ fn system_uptime() -> Option<Duration> {
 struct Inner {
     record: Record,
     heartbeat: Option<Sender<()>>,
+    every: Duration,
 }
 
 /// `RunMarker`: the marker of this run.
@@ -260,13 +261,19 @@ impl RunMarker {
             slept: false,
             os_shutdown: false,
         };
-        let marker = Arc::new(RunMarker { path, inner: Mutex::new(Inner { record, heartbeat: None }) });
+        let marker = Arc::new(RunMarker { path, inner: Mutex::new(Inner { record, heartbeat: None, every }) });
         {
             let inner = marker.inner.lock().unwrap_or_else(|e| e.into_inner());
             marker.write(&inner.record);
         }
+        marker.start_heartbeat(&mut marker.inner.lock().unwrap_or_else(|e| e.into_inner()));
+        (marker, previous)
+    }
+
+    fn start_heartbeat(self: &Arc<Self>, inner: &mut Inner) {
+        let every = inner.every;
         let (stop, stopped) = mpsc::channel::<()>();
-        let beat = Arc::downgrade(&marker);
+        let beat = Arc::downgrade(self);
         let started = std::thread::Builder::new().name("codebot-run-marker".into()).spawn(move || {
             while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(every) {
                 let Some(marker) = beat.upgrade() else { return };
@@ -274,9 +281,21 @@ impl RunMarker {
             }
         });
         if started.is_ok() {
-            marker.inner.lock().unwrap_or_else(|e| e.into_inner()).heartbeat = Some(stop);
+            inner.heartbeat = Some(stop);
         }
-        (marker, previous)
+    }
+
+    pub fn keeps_running_after(self: &Arc<Self>, reason: &str) -> bool {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.record.state != State::Quitting || inner.record.quit_reason.as_deref() != Some(reason) {
+            return false;
+        }
+        self.change(&mut inner, |record| {
+            record.state = State::Running;
+            record.quit_reason = None;
+        });
+        self.start_heartbeat(&mut inner);
+        true
     }
 
     pub fn suspend(&self) {
@@ -427,6 +446,10 @@ pub fn quitting(reason: &str) {
     }
 }
 
+pub fn keeps_running_after(reason: &str) -> bool {
+    current().is_some_and(|marker| marker.keeps_running_after(reason))
+}
+
 /// `forceExitAfterShutdownDeadline`.
 pub fn quit_timed_out() {
     if let Some(marker) = current() {
@@ -525,6 +548,28 @@ mod tests {
         let after_quit = marker.record().heartbeat_at;
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(marker.record().heartbeat_at, after_quit);
+    }
+
+    #[test]
+    fn a_failed_install_puts_the_marker_back_and_the_heartbeat_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let (marker, _) = RunMarker::start_with(&options(dir.path(), 5_000.0, 0.0), Duration::from_millis(20));
+        assert!(!marker.keeps_running_after("update"));
+        marker.quitting("update");
+        assert_eq!(read_record(dir.path())["state"], "quitting");
+        assert!(marker.keeps_running_after("update"));
+        assert_eq!(read_record(dir.path())["state"], "running");
+        assert_eq!(read_record(dir.path())["quitReason"], serde_json::Value::Null);
+        let resumed = marker.record().heartbeat_at;
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while marker.record().heartbeat_at <= resumed {
+            assert!(std::time::Instant::now() < deadline, "no heartbeat");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        marker.quitting("menu");
+        assert!(!marker.keeps_running_after("update"));
+        assert_eq!(read_record(dir.path())["state"], "quitting");
+        assert_eq!(read_record(dir.path())["quitReason"], "menu");
     }
 
     #[test]

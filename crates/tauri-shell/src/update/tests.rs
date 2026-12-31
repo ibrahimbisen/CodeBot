@@ -16,6 +16,7 @@ fn source(path: &str) -> String {
 enum Answer<T> {
     Ok(T),
     Fail(BackendError),
+    FailAfter(Duration, BackendError),
     Hang,
 }
 
@@ -59,6 +60,10 @@ async fn answer<T>(answer: Option<Answer<T>>, default: T) -> Result<T, BackendEr
         None => Ok(default),
         Some(Answer::Ok(value)) => Ok(value),
         Some(Answer::Fail(error)) => Err(error),
+        Some(Answer::FailAfter(delay, error)) => {
+            tokio::time::sleep(delay).await;
+            Err(error)
+        }
         Some(Answer::Hang) => std::future::pending().await,
     }
 }
@@ -103,6 +108,7 @@ struct FakeHost {
     readiness: Mutex<ReadinessInput>,
     siblings: Mutex<Option<Result<Vec<Sibling>, String>>>,
     before_install: AtomicUsize,
+    failed_installs: AtomicUsize,
     relaunches: AtomicUsize,
     holds: AtomicUsize,
     releases: AtomicUsize,
@@ -138,6 +144,9 @@ impl Host for FakeHost {
     fn before_install(&self) -> BoxFuture<'_, Result<(), String>> {
         self.before_install.fetch_add(1, Ordering::SeqCst);
         Box::pin(async { Ok(()) })
+    }
+    fn install_failed(&self) {
+        self.failed_installs.fetch_add(1, Ordering::SeqCst);
     }
     fn siblings(&self) -> BoxFuture<'_, Result<Vec<Sibling>, String>> {
         let answer = self.siblings.lock().unwrap().clone().unwrap_or(Ok(Vec::new()));
@@ -327,13 +336,24 @@ fn the_readiness_lists_what_a_restart_would_stop() {
         host_blockers: vec!["host".into()],
         active_browser_controls: 1,
         active_file_transfers: true,
+        voice_in_use: true,
+        terminal_command: true,
         updater_busy: true,
         initialization_pending: true,
     });
     assert!(!readiness.safe_to_restart);
     assert_eq!(
         readiness.reasons,
-        ["agent:a", "host", "browser-control", "file-transfer", "update-operation", "initialization"]
+        [
+            "agent:a",
+            "host",
+            "browser-control",
+            "file-transfer",
+            "voice",
+            "terminal",
+            "update-operation",
+            "initialization"
+        ]
     );
     assert!(check_restart_readiness(ReadinessInput::default()).safe_to_restart);
     let ts = source("src/main/update-readiness.ts");
@@ -647,6 +667,27 @@ async fn a_failed_install_reports_the_restart_failure() {
     assert_eq!(rig.updates.install().await.unwrap_err(), text::RESTART_FAILED);
     let status = rig.updates.status();
     assert_eq!((status.error_code, status.message.as_deref()), (Some(FailureCode::InstallFailed), Some(text::INSTALL_FAILED)));
+    assert_eq!(rig.host.failed_installs.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_install_that_fails_late_lets_the_next_update_install() {
+    let rig = rig(manual());
+    ready(&rig, "1.1.0").await;
+    rig.fake.install_answer(Answer::FailAfter(Duration::from_secs(400), "cancelled".into()));
+    let updates = rig.updates.clone();
+    let install = tokio::spawn(async move { updates.install().await });
+    tokio::time::sleep(Duration::from_secs(301)).await;
+    settle().await;
+    assert_eq!(rig.updates.status().error_code, Some(FailureCode::InstallFailed));
+    assert_eq!(rig.host.failed_installs.load(Ordering::SeqCst), 0);
+    install.await.unwrap().unwrap();
+    assert_eq!(rig.host.failed_installs.load(Ordering::SeqCst), 1);
+    rig.fake.found(Some("1.1.0"));
+    assert_eq!(rig.updates.check().await.phase, Phase::Available);
+    assert_eq!(rig.updates.download().await.phase, Phase::Ready);
+    assert_eq!(rig.updates.install().await.unwrap().phase, Phase::Installing);
+    assert_eq!(rig.fake.state().install_calls, 2);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1166,6 +1207,10 @@ mod mock_feed {
 
     /// Serves `/tauri-latest.json` (when `manifest`) and `/app.tar.gz` on a free local port; returns the feed URL.
     fn serve(signature: &'static str, manifest: bool) -> url::Url {
+        serve_feed(signature, manifest, true)
+    }
+
+    fn serve_feed(signature: &'static str, manifest: bool, has_this_system: bool) -> url::Url {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
@@ -1175,7 +1220,11 @@ mod mock_feed {
                 let read = stream.read(&mut request).unwrap_or(0);
                 let line = String::from_utf8_lossy(&request[..read]).lines().next().unwrap_or("").to_owned();
                 let (status, body): (&str, Vec<u8>) = if line.starts_with("GET /tauri-latest.json") && manifest {
-                    let target = tauri_plugin_updater::target().unwrap();
+                    let target = if has_this_system {
+                        tauri_plugin_updater::target().unwrap()
+                    } else {
+                        "another-system".to_owned()
+                    };
                     let body = json!({
                         "version": "9.9.9",
                         "notes": "mock",
@@ -1227,6 +1276,24 @@ mod mock_feed {
         let status = updates.download().await;
         assert_eq!((status.phase, status.progress), (Phase::Ready, Some(100)), "{status:?}");
         assert!(host.statuses.lock().unwrap().iter().any(|status| status.phase == Phase::Downloading && status.progress == Some(100)));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_later_check_without_an_update_keeps_the_download() {
+        let app = mock_app();
+        let feed = Arc::new(Mutex::new(serve(GOOD, true)));
+        let current = Arc::clone(&feed);
+        let backend = TauriBackend::new(
+            app.handle().clone(),
+            PUBKEY.to_owned(),
+            Box::new(move || Some(current.lock().unwrap().clone())),
+            Box::new(|_, _| panic!("the test never installs")),
+        );
+        assert_eq!(backend.check().await.unwrap().as_deref(), Some("9.9.9"));
+        backend.download(&|_| {}).await.unwrap();
+        *feed.lock().unwrap() = serve_feed(GOOD, true, false);
+        assert_eq!(backend.check().await.unwrap(), None);
+        assert_eq!(backend.downloaded_version().await.as_deref(), Some("9.9.9"));
     }
 
     #[tokio::test(flavor = "multi_thread")]

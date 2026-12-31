@@ -76,6 +76,7 @@ struct TestCipher {
     no_storage: AtomicBool,
     keyring_changed: AtomicBool,
     silent: AtomicBool,
+    opens_at_the_next_read: AtomicBool,
 }
 
 impl SessionCipher for TestCipher {
@@ -96,6 +97,11 @@ impl SessionCipher for TestCipher {
     }
     fn store_silent(&self) -> bool {
         self.silent.load(Ordering::SeqCst)
+    }
+    fn read_again(&self) {
+        if self.opens_at_the_next_read.load(Ordering::SeqCst) {
+            self.no_storage.store(false, Ordering::SeqCst);
+        }
     }
 }
 
@@ -319,6 +325,22 @@ async fn a_silent_password_store_gives_its_reason_and_keeps_the_stored_session()
     setup.cipher.silent.store(true, Ordering::SeqCst);
     let (auth, _) = setup.auth();
     assert_eq!(auth.initialize().await, json!({ "status": "signed_out", "reason": "secret_store_unanswered" }));
+    assert!(setup.file.exists());
+    auth.dispose().await;
+}
+
+#[tokio::test]
+async fn a_retry_reads_the_password_store_again_and_restores_the_session() {
+    let setup = Setup::new(Service::new(|request| match request.url.path() {
+        "/v1/me" => reply(200, user("Ada")),
+        _ => reply(404, Value::Null),
+    }));
+    setup.store("legacy-token");
+    setup.cipher.no_storage.store(true, Ordering::SeqCst);
+    setup.cipher.opens_at_the_next_read.store(true, Ordering::SeqCst);
+    let (auth, _) = setup.auth();
+    assert_eq!(auth.initialize().await["status"], "signed_out");
+    assert_eq!(auth.retry().await["status"], "signed_in");
     assert!(setup.file.exists());
     auth.dispose().await;
 }
