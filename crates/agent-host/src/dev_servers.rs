@@ -107,6 +107,11 @@ impl PortWatch {
         self.waited = Duration::ZERO;
         self.has_ports = has_ports;
     }
+
+    fn failed(&mut self) {
+        self.checks = self.checks.saturating_add(1);
+        self.equal = 0;
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -944,6 +949,7 @@ impl DevServers {
             }
             let found = listening_ports(pid).await;
             let guessed = if found.is_none() { self.guessed_ports(id, generation).await } else { Vec::new() };
+            let readable = found.is_some();
             let mut changed = false;
             if let Some(server) = self.lock().get_mut(id).filter(|server| server.generation == generation) {
                 if !server.running() {
@@ -969,7 +975,11 @@ impl DevServers {
                     server.ports = ports;
                     changed = true;
                 }
-                watch.checked(changed, !server.ports.is_empty());
+                if readable {
+                    watch.checked(changed, !server.ports.is_empty());
+                } else {
+                    watch.failed();
+                }
             }
             if changed {
                 self.changed();
@@ -1479,6 +1489,20 @@ mod tests {
         assert!(watch.due(PortNews { output: true, new_port: true }));
         watch.checked(true, true);
         assert!(watch.due(quiet));
+    }
+
+    #[test]
+    fn ports_that_could_not_be_read_are_read_again_soon() {
+        let mut watch = PortWatch::default();
+        let quiet = PortNews::default();
+        assert_eq!(port_checks(&mut watch, Duration::from_secs(30), quiet), 30);
+        assert!(!watch.due(quiet), "the ports are settled");
+        for _ in 0..20 {
+            watch.failed();
+            assert!(watch.due(quiet));
+            assert_eq!(watch.tick(), SLOW_PORT_INTERVAL);
+        }
+        assert_eq!(port_checks(&mut watch, Duration::from_secs(60), quiet), 6);
     }
 
     #[test]
