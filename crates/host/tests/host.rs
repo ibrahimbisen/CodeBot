@@ -174,7 +174,7 @@ impl MemberStores for People {
 
 /// The Team API without a server. It counts how often the people of the host hear about each other.
 #[derive(Default)]
-struct Api(LocalTeamApi, std::sync::atomic::AtomicUsize);
+struct Api(LocalTeamApi, std::sync::atomic::AtomicUsize, std::sync::atomic::AtomicUsize);
 
 impl TeamApi for Api {
     fn start(&self) -> BoxFuture<'_, HostResult<Option<u16>>> {
@@ -194,6 +194,9 @@ impl TeamApi for Api {
     }
     fn refresh_presence(&self) {
         self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn end_all_tools(&self) {
+        self.2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -243,6 +246,21 @@ async fn a_start_that_fails_while_the_account_service_is_away_is_tried_again() {
     *f.account.fail_register.lock().unwrap() = false;
     tokio::time::sleep(std::time::Duration::from_secs(61)).await;
     assert_eq!(f.service.get_status().to_value()["phase"], "online");
+}
+
+#[tokio::test]
+async fn the_terminals_of_other_devices_end_when_the_host_stops_or_leaves_the_account() {
+    let f = fixture_with(true, SELF_HOSTED_API_URL, Some(Arc::new(Link))).await;
+    rpc::handle(&f.service, "host:configure", &json!({ "serverName": "Studio" })).await.expect("configured");
+    let started = rpc::handle(&f.service, "host:start", &Value::Null).await.expect("a status");
+    assert_eq!(started["phase"], "online");
+    let ended = || f.api.2.load(std::sync::atomic::Ordering::SeqCst);
+    let before = ended();
+    f.service.unpublish_local_server().await.expect("not published");
+    let after_unpublish = ended();
+    assert!(after_unpublish > before);
+    rpc::handle(&f.service, "host:stop", &Value::Null).await.expect("stopped");
+    assert!(ended() > after_unpublish);
 }
 
 async fn fixture_with(signed_in: bool, api_url: &'static str, webrtc: Option<Arc<dyn WebRtcGateway>>) -> Fixture {

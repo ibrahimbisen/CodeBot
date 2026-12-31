@@ -28,6 +28,7 @@ import {
   SelectValue,
   SettingsSection,
   ShieldCheck,
+  SquareTerminal,
   Text,
   Trash2,
   UserRoundPlus,
@@ -67,6 +68,11 @@ function category(change: ServerAuditChange): Exclude<AuditFilter, "all"> {
     case "member-role":
     case "chat-person-added":
     case "chat-person-removed":
+    case "terminal-opened":
+    case "terminal-closed":
+    case "dev-server-started":
+    case "dev-server-restarted":
+    case "project-scripts-saved":
       return "members";
     case "agent-level":
     case "project-shared":
@@ -189,6 +195,16 @@ function changeLine(entry: ServerAuditEntry, t: AppTranslate, show: (value: Valu
         member: show(member(change.member)),
         channel: show(role(change.channel.name)),
       });
+    case "terminal-opened":
+      return t("server.audit.terminalOpened", { member: show(member(change.member)) });
+    case "terminal-closed":
+      return t("server.audit.terminalClosed", { member: show(member(change.member)) });
+    case "dev-server-started":
+      return t("server.audit.devServerStarted", { member: show(member(change.member)) });
+    case "dev-server-restarted":
+      return t("server.audit.devServerRestarted", { member: show(member(change.member)) });
+    case "project-scripts-saved":
+      return t("server.audit.projectScriptsSaved", { member: show(member(change.member)) });
   }
 }
 
@@ -226,6 +242,12 @@ function changeMark(change: ServerAuditChange): { icon: () => JSX.Element; tone:
       return { icon: () => <UserRoundPlus />, tone: "success" };
     case "chat-person-removed":
       return { icon: () => <LogOut />, tone: "danger" };
+    case "terminal-opened":
+    case "terminal-closed":
+    case "dev-server-started":
+    case "dev-server-restarted":
+    case "project-scripts-saved":
+      return { icon: () => <SquareTerminal />, tone: "accent" };
   }
 }
 

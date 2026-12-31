@@ -5,6 +5,7 @@ import {
   type AgentReasoningEffort,
   agentNextProviderAccountId,
   DEFAULT_PROVIDER_ACCOUNT_ID,
+  type DevServer,
   providerDisplayName,
   workspaceAccessEnforced,
 } from "@codebot/contracts/ipc";
@@ -16,7 +17,7 @@ import { DRAFT_THREAD_ID, MAIN_THREAD_ID } from "@codebot/ui/features/conversati
 import { Show } from "solid-js";
 import { actionToast } from "../../action-toast";
 import { DevServersChip } from "../dev-servers/DevServersChip";
-import { devServersPort } from "../dev-servers/dev-servers-store";
+import { openRemoteDevServer, usesDevServers } from "../dev-servers/dev-servers-store";
 import { useConversationTerminal, useTerminalToggle } from "../terminal/terminal-scope";
 import { useConversationViewScope } from "./conversation-scope";
 import { memberBelowManage } from "./project-scope";
@@ -58,7 +59,13 @@ export function ConversationHeader() {
   const terminal = useTerminalToggle(terminalTarget);
   const devServersTarget = () => {
     const target = terminalTarget();
-    return devServersPort() && target?.cwd ? { scope: target.scope, folder: target.cwd } : null;
+    return usesDevServers(props.server) && target?.cwd ? { scope: target.scope, folder: target.cwd } : null;
+  };
+  const openServerPage = async (server: DevServer, port: number): Promise<void> => {
+    const { server: host, agent } = props;
+    if (!host || !agent) return;
+    await openRemoteDevServer(host.id, server.id, port, agent);
+    setActiveRightPanel("browser");
   };
   const settingsHidden = () => memberBelowManage(props.agent?.id);
   const runningThreads = () => props.threads?.running ?? 0;
@@ -204,7 +211,14 @@ export function ConversationHeader() {
       terminal={terminal()}
       devServers={
         <Show when={devServersTarget()} keyed>
-          {(target) => <DevServersChip scope={target.scope} folder={target.folder} agentId={props.agent?.id} />}
+          {(target) => (
+            <DevServersChip
+              scope={target.scope}
+              folder={target.folder}
+              agentId={props.agent?.id}
+              onOpenPage={props.server?.kind === "remote" ? openServerPage : undefined}
+            />
+          )}
         </Show>
       }
       subagents={props.runningSubagents}

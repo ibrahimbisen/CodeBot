@@ -271,6 +271,47 @@ fn failure(error: ServiceFailure) -> HttpError {
     error.own_text(500)
 }
 
+fn check_owner_agent(view: &AgentView, agent: Option<&str>) -> Result<(), HttpError> {
+    if agent.is_some_and(|owner| view.hidden.contains(owner)) {
+        return Err(HttpError::new(404, text("error.team.agentNotFound")));
+    }
+    if !view.admin && !agent.is_some_and(|owner| view.made(owner)) {
+        return Err(HttpError::new(403, text("error.team.browserOwnAgentOnly")));
+    }
+    Ok(())
+}
+
+fn check_owner_thread(tabs: &Value, view: &AgentView, hidden: &dyn Fn(&str) -> bool, thread: Option<&str>, with_agent: bool) -> Result<(), HttpError> {
+    if thread.is_some_and(|thread| !may_own_thread(tabs, view, hidden, thread, with_agent)) {
+        return Err(HttpError::new(404, text("error.team.agentNotFound")));
+    }
+    Ok(())
+}
+
+pub async fn open_page(
+    browser: &Arc<dyn TeamBrowser>,
+    view: &AgentView,
+    url: String,
+    agent: Option<String>,
+    thread: Option<String>,
+) -> Result<String, HttpError> {
+    let tabs = browser.list_tabs().await;
+    let hidden_ids = hidden_tabs(&tabs, view);
+    let hidden = |id: &str| hidden_ids.iter().any(|hidden| hidden == id);
+    check_owner_agent(view, agent.as_deref())?;
+    check_owner_thread(&tabs, view, &hidden, thread.as_deref(), agent.is_some())?;
+    let same = |tab: &&Value| {
+        tab["url"] == url.as_str() && tab["ownerAgentId"].as_str() == agent.as_deref() && tab["ownerThreadId"].as_str() == thread.as_deref()
+    };
+    let open = tabs.as_array().and_then(|tabs| tabs.iter().find(same)).and_then(|tab| tab["id"].as_str()).map(str::to_string);
+    if let Some(id) = open {
+        browser.tab_action(id.clone(), TabAction::Activate).await.map_err(failure)?;
+        return Ok(id);
+    }
+    let tab = browser.open(url, thread, agent, true).await.map_err(failure)?;
+    tab["id"].as_str().map(str::to_string).ok_or_else(|| HttpError::new(500, text("error.team.requestFailed")))
+}
+
 /// `routeBrowser`. `None`: not a browser route (or no browser in this app).
 pub async fn route_browser(
     request: &RouteRequest<'_>,
@@ -355,19 +396,10 @@ pub async fn route_browser(
                 Some(_) => return Err(HttpError::new(400, "focus must be a boolean.")),
             };
             let owner_agent_id = nullable_string(&body, "ownerAgentId", IDENTIFIER_LIMIT)?;
-            if owner_agent_id.as_ref().is_some_and(|owner| view.hidden.contains(owner)) {
-                return Err(HttpError::new(404, text("error.team.agentNotFound")));
-            }
-            if !view.admin && !owner_agent_id.as_ref().is_some_and(|owner| view.made(owner)) {
-                return Err(HttpError::new(403, text("error.team.browserOwnAgentOnly")));
-            }
+            check_owner_agent(view, owner_agent_id.as_deref())?;
             let url = string_field(&body, "url", false, URL_LIMIT)?;
             let thread = nullable_string(&body, "ownerThreadId", IDENTIFIER_LIMIT)?;
-            if let Some(thread) = &thread
-                && !may_own_thread(&tabs, view, &hidden, thread, owner_agent_id.is_some())
-            {
-                return Err(HttpError::new(404, text("error.team.agentNotFound")));
-            }
+            check_owner_thread(&tabs, view, &hidden, thread.as_deref(), owner_agent_id.is_some())?;
             let opened = browser.open(url, thread, owner_agent_id, focus).await.map_err(failure)?;
             Ok(Some(RouteAnswer::Json(201, opened)))
         }

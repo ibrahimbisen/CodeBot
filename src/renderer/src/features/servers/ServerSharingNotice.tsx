@@ -2,6 +2,7 @@ import type { HostBorrowOverview } from "@codebot/contracts/ipc";
 import { Button, UserCheck } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createSignal, onSettled, Show, untrack } from "solid-js";
+import { pollWhileVisible } from "../../poll-while-visible";
 
 const POLL_MS = 20_000;
 
@@ -28,10 +29,7 @@ export function ServerSharingNotice(props: { serverId: string | null; onOpen: (b
     (serverId) => load(serverId),
   );
 
-  onSettled(() => {
-    const timer = window.setInterval(() => load(untrack(() => props.serverId)), POLL_MS);
-    return () => window.clearInterval(timer);
-  });
+  onSettled(() => pollWhileVisible(() => load(untrack(() => props.serverId)), POLL_MS));
 
   const borrowers = () => overview()?.members.filter((member) => member.runningAgentIds.length > 0) ?? [];
 

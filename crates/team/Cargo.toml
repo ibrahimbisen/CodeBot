@@ -25,6 +25,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 # net, io-util: the sockets of the browser egress streams (egress_link.rs).
 tokio = { version = "1", features = ["rt", "macros", "sync", "time", "net", "io-util"] }
 regex = "1"
+tracing = "0.1"
 # Request bodies are read like `JSON.parse` reads them (lone surrogates, bytes that are not UTF-8).
 codebot-line-json = { path = "../line-json" }
 # Time zone names (`tz.rs`) and `Date.parse` (`jsdate`) are shared with the routine schedules.

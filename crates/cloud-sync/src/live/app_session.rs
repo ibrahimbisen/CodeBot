@@ -4,7 +4,7 @@ use super::file::{
 };
 use super::scope::{TaskScope, within};
 use super::text::decode_live_text;
-use super::types::{AppPage, LiveDav, Session, Status, StatusListener, TryLive};
+use super::types::{AppPage, HIDDEN_POLL, LiveDav, Session, Status, StatusListener, TryLive};
 use super::unsaved::{Rest, Unsaved, merge_kept};
 use crate::dav::{Failure, LiveFile, MAX_FILE_BYTES, Reason, phase_of_failure};
 use crate::js;
@@ -312,7 +312,7 @@ impl Session for AppSession {
         self.0.scope.spawn(async move {
             loop {
                 inner.tick().await;
-                tokio::time::sleep(inner.poll).await;
+                inner.until_next_check().await;
             }
         });
     }
@@ -587,6 +587,20 @@ impl Inner {
         self.show(load);
     }
 
+    async fn until_next_check(&self) {
+        let checked = tokio::time::Instant::now();
+        loop {
+            tokio::time::sleep(self.poll).await;
+            let unsaved = {
+                let state = self.lock();
+                (state.can_edit || state.could_edit) && state.unsaved()
+            };
+            if checked.elapsed() >= HIDDEN_POLL || unsaved || !self.page.hidden().await {
+                return;
+            }
+        }
+    }
+
     async fn tick(self: &Arc<Self>) {
         let reload_pending = {
             let mut state = self.lock();
@@ -793,5 +807,121 @@ impl Inner {
             }
         })
         .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dav::{Head, List};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    #[derive(Default)]
+    struct Cloud {
+        checks: AtomicUsize,
+        locked: AtomicBool,
+        refuses: AtomicBool,
+        saved: Mutex<Vec<String>>,
+    }
+
+    impl Cloud {
+        fn has(&self, note: &str) -> bool {
+            self.saved.lock().unwrap().last().is_some_and(|text| text.contains(note))
+        }
+    }
+
+    #[async_trait]
+    impl LiveDav for Cloud {
+        async fn search(&self) -> Result<List, Failure> {
+            unimplemented!()
+        }
+
+        async fn get(&self, _path: &str, _max_bytes: usize) -> Result<LiveFile, Failure> {
+            unimplemented!()
+        }
+
+        async fn head(&self, _path: &str) -> Result<Head, Failure> {
+            self.checks.fetch_add(1, Ordering::SeqCst);
+            Ok(Head { etag: "1".into(), can_edit: !self.locked.load(Ordering::SeqCst), file_id: "7".into() })
+        }
+
+        async fn put(&self, _path: &str, text: &str, _if_match: Option<&str>) -> Result<String, Failure> {
+            if self.refuses.load(Ordering::SeqCst) {
+                return Err(Failure { reason: Reason::Unreachable, message: "offline".into() });
+            }
+            self.saved.lock().unwrap().push(text.to_owned());
+            Ok("1".into())
+        }
+    }
+
+    #[derive(Default)]
+    struct Page {
+        hidden: AtomicBool,
+    }
+
+    #[async_trait]
+    impl AppPage for Page {
+        fn load(&self, _html: &str, _storage: &Storage, _restore: Option<&str>) {}
+
+        async fn dump(&self) -> Option<Storage> {
+            None
+        }
+
+        async fn editing(&self) -> bool {
+            false
+        }
+
+        async fn try_live(&self, _next: &Storage, _previous: &Storage) -> TryLive {
+            TryLive::Reload
+        }
+
+        async fn ui_state(&self) -> Option<String> {
+            None
+        }
+
+        async fn hidden(&self) -> bool {
+            self.hidden.load(Ordering::SeqCst)
+        }
+    }
+
+    fn note(text: &str) -> Storage {
+        [("note".to_owned(), text.to_owned())].into_iter().collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_hidden_page_sends_an_edit_that_waited_at_the_next_normal_check() {
+        let (cloud, page) = (Arc::new(Cloud::default()), Arc::new(Page::default()));
+        let session = AppSession::new(AppSessionOptions {
+            dav: Arc::clone(&cloud) as Arc<dyn LiveDav>,
+            page: Arc::clone(&page) as Arc<dyn AppPage>,
+            path: "a.live".into(),
+            file: LiveFile { etag: "1".into(), bytes: encode_live_app("<p>app</p>", &note("old")).into_bytes() },
+            on_status: Arc::new(|_| {}),
+            poll: None,
+            restore: Vec::new(),
+        });
+        let seconds = |count: u64| tokio::time::sleep(Duration::from_millis(count * 1000 + 100));
+        session.start().await;
+        seconds(2).await;
+        cloud.locked.store(true, Ordering::SeqCst);
+        seconds(2).await;
+        page.hidden.store(true, Ordering::SeqCst);
+        session.storage_changed(note("while-locked"));
+        seconds(2).await;
+        assert!(cloud.saved.lock().unwrap().is_empty());
+        cloud.locked.store(false, Ordering::SeqCst);
+        seconds(2).await;
+        assert!(cloud.has("while-locked"));
+        cloud.refuses.store(true, Ordering::SeqCst);
+        session.storage_changed(note("while-offline"));
+        seconds(2).await;
+        assert!(!cloud.has("while-offline"));
+        cloud.refuses.store(false, Ordering::SeqCst);
+        seconds(2).await;
+        assert!(cloud.has("while-offline"));
+        let before = cloud.checks.load(Ordering::SeqCst);
+        seconds(60).await;
+        assert!(cloud.checks.load(Ordering::SeqCst) - before <= 4, "a hidden page without an edit asks less often");
+        session.dispose().await;
     }
 }
