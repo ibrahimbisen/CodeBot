@@ -17,19 +17,20 @@ fn entry(name: &str, text: String) -> ZipEntry {
 }
 
 #[tokio::test]
-async fn an_import_tells_about_a_damaged_part_and_a_missing_file() {
+async fn an_import_tells_about_a_damaged_part_a_message_and_a_missing_file() {
     let folder = tempfile::tempdir().unwrap();
     let zip = folder.path().join("in.zip");
     let index = json!({
         "threads": [{
             "main": true, "title": "", "titleSource": "auto", "origin": "user", "archived": false, "routineKey": null,
-            "parts": ["agents/a/history/chat-1-1.json"],
+            "parts": ["agents/a/history/chat-1-1.json", "agents/a/history/chat-1-2.json"],
         }],
         "files": [{ "id": "f1", "path": "agents/a/history/files/1", "name": "a.txt", "mimeType": "text/plain" }],
     });
     let entries = vec![
         entry("agents/a/history/index.json", index.to_string()),
         entry("agents/a/history/chat-1-1.json", "[{half".into()),
+        entry("agents/a/history/chat-1-2.json", json!([{ "no": "message" }]).to_string()),
     ];
     write_zip(&zip, entries, Box::new(|| 1_770_000_000_000)).unwrap();
     let archive = read_archive(&zip, &archive_limits()).unwrap();
@@ -48,5 +49,5 @@ async fn an_import_tells_about_a_damaged_part_and_a_missing_file() {
     let mut warnings = Vec::new();
     import_history(&archive, &Nothing, &input, &mut warnings).await.unwrap();
     let told = |key: &str| source_text(key, &[("name", "Alpha"), ("count", "1")]);
-    assert_eq!(warnings, [told("error.import.transferChatPartsSkipped"), told("error.import.transferChatFilesSkipped")]);
+    assert_eq!(warnings, [told("error.import.transferChatPartsSkipped"), told("error.import.transferMessagesSkipped"), told("error.import.transferChatFilesSkipped")]);
 }

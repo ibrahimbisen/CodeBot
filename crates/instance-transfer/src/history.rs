@@ -240,11 +240,12 @@ fn decode_index(value: &Value, folder: &str) -> Option<(Vec<Value>, Vec<Value>)>
     Some((threads, files))
 }
 
-fn decode_part(bytes: Option<&Vec<u8>>, valid: fn(&Value) -> bool) -> Option<Vec<Value>> {
+fn decode_part(bytes: Option<&Vec<u8>>, valid: fn(&Value) -> bool) -> Option<(Vec<Value>, usize)> {
     let Some(Value::Array(items)) = parsed(bytes) else { return None };
-    let empty = items.is_empty();
+    let all = items.len();
     let messages: Vec<Value> = items.into_iter().filter(valid).collect();
-    (empty || !messages.is_empty()).then_some(messages)
+    let removed = all - messages.len();
+    Some((messages, removed))
 }
 
 #[cfg(unix)]
@@ -348,14 +349,17 @@ async fn import_threads(
     warnings: &mut Vec<String>,
 ) -> Outcome<()> {
     let (extracted, skipped) = extract_message_files(archive, files, directory).await;
-    let (mut failed, mut damaged) = (0usize, 0usize);
+    let (mut failed, mut damaged, mut removed) = (0usize, 0usize, 0usize);
     for thread in threads {
         let one: Outcome<()> = async {
             let mut messages = Vec::new();
             for part in thread["parts"].as_array().into_iter().flatten().filter_map(Value::as_str) {
                 let read = read_entries(archive, [part], PART_MAX_BYTES)?;
                 match decode_part(read.get(part), codebot_db::validators::is_conversation_message) {
-                    Some(part) => messages.extend(part),
+                    Some((part, unread)) => {
+                        messages.extend(part);
+                        removed += unread;
+                    }
                     None => damaged += 1,
                 }
             }
@@ -378,6 +382,7 @@ async fn import_threads(
     }
     warn_of(warnings, "error.import.transferChatsSkipped", input.agent_name, failed);
     warn_of(warnings, "error.import.transferChatPartsSkipped", input.agent_name, damaged);
+    warn_of(warnings, "error.import.transferMessagesSkipped", input.agent_name, removed);
     warn_of(warnings, "error.import.transferChatFilesSkipped", input.agent_name, skipped);
     Ok(())
 }
@@ -527,7 +532,7 @@ async fn import_channel_parts(
 ) -> Outcome<()> {
     let own: Vec<Value> = input.files.iter().filter(|file| file["path"].as_str().is_some_and(|path| path.starts_with(input.prefix))).cloned().collect();
     let (files, skipped) = extract_message_files(archive, own, directory).await;
-    let mut damaged = 0usize;
+    let (mut damaged, mut removed) = (0usize, 0usize);
     let mut threads: Map<String, Value> = Map::new();
     let mut ids: Map<String, Value> = Map::new();
     for part in input.parts {
@@ -536,10 +541,11 @@ async fn import_channel_parts(
         }
         let read = read_entries(archive, [part.as_str()], PART_MAX_BYTES)?;
         let valid = codebot_agent_host::channels::contract::is_channel_message;
-        let entries: Vec<Value> = decode_part(read.get(part.as_str()), valid).unwrap_or_else(|| {
+        let Some((entries, unread)) = decode_part(read.get(part.as_str()), valid) else {
             damaged += 1;
-            Vec::new()
-        });
+            continue;
+        };
+        removed += unread;
         let mut batch: Vec<Value> = Vec::new();
         for entry in entries {
             let mut author = entry["author"].clone();
@@ -628,6 +634,7 @@ async fn import_channel_parts(
         }
     }
     warn_of(warnings, "error.import.transferChatPartsSkipped", input.channel_name, damaged);
+    warn_of(warnings, "error.import.transferMessagesSkipped", input.channel_name, removed);
     warn_of(warnings, "error.import.transferChatFilesSkipped", input.channel_name, skipped);
     Ok(())
 }

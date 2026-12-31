@@ -1004,6 +1004,10 @@
   "one": "The choices of {count} member could not be saved.",
   "other": "The choices of {count} members could not be saved."
  },
+ "error.import.transferMessagesSkipped": {
+  "one": "{name}: {count} message could not be read, so it is not imported.",
+  "other": "{name}: {count} messages could not be read, so they are not imported."
+ },
  "error.import.transferModelMissing": "{name}: the model \"{model}\" is not available here yet, so the agent uses the default model. Choose the model again when its provider is ready.",
  "error.import.transferNewer": "A newer version of CodeBot made this file. Update CodeBot and try again.",
  "error.import.transferNoSpace": "There is not enough free disk space on the server for this transfer file.",

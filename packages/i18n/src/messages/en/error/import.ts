@@ -138,6 +138,10 @@ export const messages = defineMessages("error.import", {
     one: "{name}: {count} part of a chat is damaged, so its messages are not imported.",
     other: "{name}: {count} parts of chats are damaged, so their messages are not imported.",
   },
+  "error.import.transferMessagesSkipped": {
+    one: "{name}: {count} message could not be read, so it is not imported.",
+    other: "{name}: {count} messages could not be read, so they are not imported.",
+  },
   "error.import.transferChatFilesSkipped": {
     one: "{name}: {count} file of a chat was not found or could not be saved, so it is not copied.",
     other: "{name}: {count} files of chats were not found or could not be saved, so they are not copied.",
