@@ -369,6 +369,41 @@ fn remote_sessions_live_in_memory_only() {
     assert!(store.authenticate(&unknown.session_token).is_none());
 }
 
+#[test]
+fn a_change_of_the_access_of_a_person_ends_the_live_sessions_of_that_person() {
+    let (mut store, _io, _now) = configured();
+    let owner_id = store.owner_member_id().unwrap();
+    let invite = store.create_invite(TeamRole::Admin, None, false).unwrap();
+    let person = store.accept_invite(&invite.token, "ada", "correct horse battery").unwrap().member;
+    let connect = |store: &mut TeamStore, session: &str, member: &str| {
+        let input = RemoteSessionInput {
+            session_id: session.into(),
+            membership_id: member.into(),
+            user_id: "user-1".into(),
+            role: TeamRole::Admin,
+            expires_at: Some(START + 60_000),
+        };
+        store.open_remote_session(input).unwrap().session_token
+    };
+    let of_owner = connect(&mut store, "session-owner", &owner_id);
+    let first = connect(&mut store, "session-1", &person.id);
+    assert_eq!(store.remote_sessions_of(&person.id), ["session-1"]);
+    let life = store.session_life("session-1").unwrap();
+    assert_eq!((life.expires_at, life.stored), (START + 60_000, false));
+    store.update_member(&person.id, Some(TeamRole::Admin), None).unwrap();
+    assert!(store.authenticate(&first).is_some(), "nothing changed");
+    store.update_member(&person.id, Some(TeamRole::Member), None).unwrap();
+    assert!(store.authenticate(&first).is_none());
+    assert!(store.session_life("session-1").is_none());
+    let second = connect(&mut store, "session-2", &person.id);
+    store.update_member(&person.id, None, Some(true)).unwrap();
+    assert!(store.authenticate(&second).is_none());
+    let third = connect(&mut store, "session-3", &person.id);
+    store.remove_member(&person.id).unwrap();
+    assert!(store.authenticate(&third).is_none());
+    assert!(store.authenticate(&of_owner).is_some());
+}
+
 /// A copy of a TS remote session (`team:host.handle`) is listed and revoked like one, never authenticates, and the
 /// lists keep the order the sessions were opened in (a JS `Map`), not the order of their times.
 #[test]

@@ -558,6 +558,12 @@ pub struct SessionInfo {
     pub session_expires_at: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionLife {
+    pub expires_at: i64,
+    pub stored: bool,
+}
+
 /// A WebRTC peer's session: lives in memory only.
 #[derive(Debug, Clone)]
 struct RemoteSession {
@@ -1634,7 +1640,8 @@ impl TeamStore {
             .iter()
             .find(|candidate| candidate.id == member_id)
             .ok_or_else(|| StoreError::new(MSG_MEMBER_NOT_FOUND))?;
-        if member.role == TeamRole::Owner {
+        let role_before = member.role;
+        if role_before == TeamRole::Owner {
             return Err(StoreError::new(MSG_OWNER_CANNOT_CHANGE));
         }
         if disabled == Some(false) && member.disabled {
@@ -1646,7 +1653,7 @@ impl TeamStore {
             return Err(StoreError::new(MSG_INVALID_ROLE));
         }
         let id = member.id.clone();
-        self.commit(|store| {
+        let updated = self.commit(|store| {
             let host = store.host_mut()?;
             let Some(member) = host.members.iter_mut().find(|candidate| candidate.id == id) else {
                 return Err(StoreError::new(MSG_MEMBER_NOT_FOUND));
@@ -1663,7 +1670,11 @@ impl TeamStore {
                 host.sessions.retain(|session| session.member_id != id);
             }
             Ok(summary)
-        })
+        })?;
+        if updated.disabled || updated.role != role_before {
+            self.close_remote_sessions_of(&updated.id);
+        }
+        Ok(updated)
     }
 
     /// `removeMember`.
@@ -1682,7 +1693,9 @@ impl TeamStore {
             host.members.retain(|candidate| candidate.id != member_id);
             host.sessions.retain(|session| session.member_id != member_id);
             Ok(())
-        })
+        })?;
+        self.close_remote_sessions_of(member_id);
+        Ok(())
     }
 
     /// `revokeSession`: also closes a remote session with that id.
@@ -1776,6 +1789,24 @@ impl TeamStore {
     /// `closeRemoteSession`.
     pub fn close_remote_session(&mut self, session_id: &str) {
         self.remote_sessions.retain(|_, session| session.session_id != session_id);
+    }
+
+    fn close_remote_sessions_of(&mut self, member_id: &str) {
+        self.remote_sessions.retain(|_, session| session.member.id != member_id);
+    }
+
+    pub fn remote_sessions_of(&self, member_id: &str) -> Vec<String> {
+        let own = self.remote_in_order().into_iter().filter(|session| session.member.id == member_id);
+        own.map(|session| session.session_id.clone()).collect()
+    }
+
+    pub fn session_life(&self, session_id: &str) -> Option<SessionLife> {
+        let life = |expires_at: &str, stored| SessionLife { expires_at: date_ms(expires_at).unwrap_or(0), stored };
+        if let Some(remote) = self.remote_in_order().into_iter().rev().find(|session| session.session_id == session_id) {
+            return Some(life(&remote.session_expires_at, false));
+        }
+        let session = self.host().ok()?.sessions.iter().find(|session| session.id == session_id)?;
+        Some(life(&session.expires_at, true))
     }
 
     /// `isStoredOwnerSession`: a stored session of the owner.
