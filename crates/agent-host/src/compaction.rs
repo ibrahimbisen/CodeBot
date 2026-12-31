@@ -147,6 +147,8 @@ impl ProviderDirectory for Directory {
     }
 }
 
+const TOKEN_COUNTS_DELAY_MS: f64 = 5_000.0;
+
 /// The hooks of the runner (`ContextCompactionOptions`).
 struct Hooks(Weak<AgentHost>);
 
@@ -298,7 +300,7 @@ impl Compaction {
                 Arc::new(Hooks(weak.clone())),
                 Arc::new(Directory(weak)),
                 Arc::new(SystemClock),
-                CompactionOptions::default(),
+                CompactionOptions { usage_change_delay_ms: Some(TOKEN_COUNTS_DELAY_MS), ..CompactionOptions::default() },
             )
         };
         if self.runner.set(runner.clone()).is_err() {

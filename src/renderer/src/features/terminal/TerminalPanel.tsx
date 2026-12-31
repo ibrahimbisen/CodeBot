@@ -1,9 +1,10 @@
-import { Button, Columns2, Eraser, IconButton, Plus, SquareTerminal, Trash2, X } from "@codebot/ui";
+import { Badge, Button, Columns2, Eraser, IconButton, Plus, SquareTerminal, Trash2, X } from "@codebot/ui";
 import { PanelResizer } from "@codebot/ui/components/PanelResizer";
 import { onCloseTab } from "@codebot/ui/features/window/close-tab";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createSignal, For, onSettled, Show } from "solid-js";
 import { readPanelWidth, savePanelWidth } from "../../components/panel-width-storage";
+import { setRemoteTerminalTexts } from "./remote-terminal-port";
 import {
   activateTerminalPane,
   activateTerminalTab,
@@ -32,6 +33,12 @@ export function TerminalPanel(props: { scope: string; cwd: string | null }) {
   setTerminalTexts({
     exited: (code) => t("panel.terminal.exited", { code: code === null ? "?" : String(code) }),
     failed: (reason) => `${t("panel.terminal.failed")} ${reason}`,
+  });
+  setRemoteTerminalTexts({
+    gap: t("panel.terminal.outputDropped"),
+    refused: t("panel.terminal.inputRefused"),
+    closed: t("panel.terminal.endedOnServer"),
+    forbidden: t("panel.terminal.accessEnded"),
   });
   const [height, setHeight] = createSignal(readPanelWidth(HEIGHT_KEY, HEIGHT_DEFAULT, HEIGHT_MIN, HEIGHT_MAX));
   const state = () => terminalScope(props.scope);
@@ -231,6 +238,11 @@ function TerminalPaneView(props: { pane: string; active: boolean; onActivate: ()
       onPointerDown={props.onActivate}
     >
       <div class="terminal-pane-body" ref={container} />
+      <div class="terminal-pane-link" role="status">
+        <Show when={terminalPane(props.pane)?.lost}>
+          <Badge variant="secondary">{t("panel.terminal.reconnecting")}</Badge>
+        </Show>
+      </div>
     </section>
   );
 }

@@ -485,7 +485,8 @@ impl codebot_app_services::HostService for SharedHost {
         self.service.agent_visible_to_members(agent_id)
     }
 
-    /// `describeRestartBlockers()`: a connected remote desktop, an open browser view, a member's file transfer.
+    /// `describeRestartBlockers()`: a connected remote desktop, an open browser view, a member's file transfer, a
+    /// command in a terminal of another device.
     async fn describe_restart_blockers(&self) -> Vec<String> {
         let routes = self.api.routes();
         let mut reasons = Vec::new();
@@ -499,6 +500,9 @@ impl codebot_app_services::HostService for SharedHost {
         }
         if self.service.has_active_transfers() {
             reasons.push("file-transfer".to_owned());
+        }
+        if routes.remote_tools().is_some_and(|tools| tools.command_running()) {
+            reasons.push("terminal".to_owned());
         }
         reasons
     }

@@ -24,6 +24,7 @@ pub const LINK_LIMIT: usize = 2048;
 const MESSAGE_TYPES: [&str; 7] = ["storage", "local", "idle", "ready", "save", "error", "too-large"];
 const APP_SCRIPT_TIMEOUT: Duration = Duration::from_secs(8);
 const DOC_SCRIPT_TIMEOUT: Duration = Duration::from_secs(12);
+const HIDDEN_TIMEOUT: Duration = Duration::from_secs(2);
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
 const GESTURE_MS: i64 = 1_000;
 const DOWNLOAD_GESTURE_MS: i64 = 5_000;
@@ -229,6 +230,10 @@ impl LivePageView {
             Some(Ok(result)) if self.lock().load.as_ref().map(|load| load.number) == number => result,
             _ => Value::Null,
         }
+    }
+
+    async fn hidden(&self) -> bool {
+        self.run("document.visibilityState === \"hidden\"", HIDDEN_TIMEOUT).await == Value::Bool(true)
     }
 
     pub fn close(&self) {
@@ -583,6 +588,10 @@ impl AppPage for AppView {
             .await;
         valid_ui_state(&value)
     }
+
+    async fn hidden(&self) -> bool {
+        self.view.hidden().await
+    }
 }
 
 struct DocView {
@@ -664,6 +673,10 @@ impl DocPage for DocView {
     async fn serialize(&self) -> Result<Option<String>, Failure> {
         let text = self.script("return live.serialize();").await;
         Ok(text.as_str().filter(|text| js::length(text) <= MESSAGE_LIMIT).map(str::to_owned))
+    }
+
+    async fn hidden(&self) -> bool {
+        self.view.hidden().await
     }
 }
 

@@ -72,6 +72,11 @@ const KNOWN_CHANGES = new Map<string, AdminDecoder>([
   ["project-trust", fields({ kind: kind("project-trust"), project: name })],
   ["chat-person-added", fields({ kind: kind("chat-person-added"), channel: name, member: name })],
   ["chat-person-removed", fields({ kind: kind("chat-person-removed"), channel: name, member: name })],
+  ["terminal-opened", fields({ kind: kind("terminal-opened"), member: name })],
+  ["terminal-closed", fields({ kind: kind("terminal-closed"), member: name })],
+  ["dev-server-started", fields({ kind: kind("dev-server-started"), member: name })],
+  ["dev-server-restarted", fields({ kind: kind("dev-server-restarted"), member: name })],
+  ["project-scripts-saved", fields({ kind: kind("project-scripts-saved"), member: name })],
 ]);
 
 const change: AdminDecoder = (value) => {

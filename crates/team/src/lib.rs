@@ -18,6 +18,7 @@ pub mod wire_native;
 pub mod v1_adapter;
 pub mod v1_http;
 pub mod conversation;
+pub mod conversation_changes;
 pub mod v2_adapter;
 pub mod tz;
 pub mod ipc;

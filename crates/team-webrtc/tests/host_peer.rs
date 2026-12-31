@@ -76,7 +76,11 @@ async fn fake_team_api(seen: Seen, scope: mpsc::UnboundedSender<String>) -> u16 
                         let _ = scope.send(text.to_string());
                         socket.send(Message::text(r#"{"type":"vault-changed"}"#)).await.unwrap();
                     }
-                    while let Some(Ok(_)) = socket.next().await {}
+                    while let Some(Ok(message)) = socket.next().await {
+                        if message.to_text().is_ok_and(|text| text.contains("runtime-snapshot-request")) {
+                            return;
+                        }
+                    }
                     return;
                 }
                 // Read the head (the test requests have no body).
@@ -267,6 +271,13 @@ async fn signs_in_forwards_requests_and_streams_events() {
     let (channel, event) = next_send(&mut commands).await;
     assert_eq!(channel, "events");
     assert_eq!(event, json!({ "version": 2, "type": "event", "sequence": 1, "payload": { "type": "vault-changed" } }));
+
+    data(&poster, "events", json!({ "version": 2, "type": "event-control", "control": { "type": "runtime-snapshot-request" } }));
+    let (channel, reset) = next_send(&mut commands).await;
+    assert_eq!(channel, "events");
+    assert_eq!(reset, json!({ "version": 2, "type": "event-reset", "nextSequence": 2 }), "the local socket ended and came back");
+    let (_, event) = next_send(&mut commands).await;
+    assert_eq!(event, json!({ "version": 2, "type": "event", "sequence": 2, "payload": { "type": "vault-changed" } }));
 
     // A lost data channel ends the authentication of the peer.
     poster.post(json!({ "type": "peer-disconnected", "peerId": "peer-1" }), None);

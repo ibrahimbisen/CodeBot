@@ -19,6 +19,9 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # REV-RT: request lines from `JSON.stringify` with a lone UTF-16 surrogate (QA-RT bug #6), shared with other line readers.
 codebot-line-json = { path = "../line-json" }
 
+[target.'cfg(windows)'.dependencies]
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }
+
 [dev-dependencies]
 codebot-contracts = { path = "../contracts" }
 

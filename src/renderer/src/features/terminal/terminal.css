@@ -262,6 +262,14 @@
   overflow: hidden;
 }
 
+.terminal-pane-link {
+  position: absolute;
+  top: var(--codebot-space-1-5);
+  right: var(--codebot-space-1-5);
+  z-index: 1;
+  pointer-events: none;
+}
+
 .terminal-host {
   position: absolute;
   inset: 0;

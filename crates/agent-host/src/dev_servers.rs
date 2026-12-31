@@ -1,5 +1,9 @@
 use crate::background_processes::AGENT_PROCESS_VARIABLE;
 use crate::providers::confinement::{ProcessConfinement, StatePaths, confine_spawn_target};
+#[cfg(not(windows))]
+use codebot_bridge::process_tree::descendants;
+#[cfg(windows)]
+use codebot_bridge::process_tree::{running_tree, stop_now};
 use codebot_bridge::{paths, process};
 use codebot_providers::process::SpawnTarget;
 use regex::Regex;
@@ -25,6 +29,10 @@ const SHUTDOWN_GRACE: Duration = Duration::from_millis(1_500);
 const FAST_PORT_CHECKS: u32 = 30;
 const FAST_PORT_INTERVAL: Duration = Duration::from_secs(1);
 const SLOW_PORT_INTERVAL: Duration = Duration::from_secs(5);
+const SETTLED_PORT_CHECKS: u32 = 6;
+const PORTLESS_CHECKS: u32 = 120;
+const OUTPUT_PORT_INTERVAL: Duration = Duration::from_secs(15);
+const QUIET_PORT_INTERVAL: Duration = Duration::from_secs(60);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(not(any(windows, target_os = "linux")))]
 const PORT_PROBE_TIMEOUT: Duration = Duration::from_secs(12);
@@ -51,11 +59,13 @@ pub struct Launch {
 
 struct Server {
     launch: Launch,
+    started_by: Option<String>,
     status: &'static str,
     pid: Option<u32>,
     ports: Vec<u16>,
     known_ports: BTreeSet<u16>,
     log_ports: BTreeSet<u16>,
+    news: PortNews,
     lsof_works: bool,
     started_at: u64,
     exit_code: Option<i32>,
@@ -68,6 +78,45 @@ struct Server {
     path_source: PathSource,
     /// The root page of the first port was checked for a folder list.
     probed: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+struct PortNews {
+    output: bool,
+    new_port: bool,
+}
+
+#[derive(Default)]
+struct PortWatch {
+    checks: u32,
+    equal: u32,
+    waited: Duration,
+    has_ports: bool,
+}
+
+impl PortWatch {
+    fn tick(&self) -> Duration {
+        if self.checks < FAST_PORT_CHECKS { FAST_PORT_INTERVAL } else { SLOW_PORT_INTERVAL }
+    }
+
+    fn due(&mut self, news: PortNews) -> bool {
+        self.waited += self.tick();
+        let settled = if self.has_ports { SETTLED_PORT_CHECKS } else { PORTLESS_CHECKS };
+        let quiet = if news.output { OUTPUT_PORT_INTERVAL } else { QUIET_PORT_INTERVAL };
+        self.checks < FAST_PORT_CHECKS || news.new_port || self.equal < settled || self.waited >= quiet
+    }
+
+    fn checked(&mut self, changed: bool, has_ports: bool) {
+        self.checks = self.checks.saturating_add(1);
+        self.equal = if changed { 0 } else { self.equal.saturating_add(1) };
+        self.waited = Duration::ZERO;
+        self.has_ports = has_ports;
+    }
+
+    fn failed(&mut self) {
+        self.checks = self.checks.saturating_add(1);
+        self.equal = 0;
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -86,6 +135,8 @@ struct SavedServer {
     started_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     confinement: Option<ProcessConfinement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    started_by: Option<String>,
 }
 
 /// Where the page of a server comes from, weakest first.
@@ -533,6 +584,7 @@ impl DevServers {
                     ports: server.ports.clone(),
                     started_at: server.started_at,
                     confinement: server.launch.confinement.clone(),
+                    started_by: server.started_by.clone(),
                 })
             })
             .collect();
@@ -592,11 +644,13 @@ impl DevServers {
                 };
                 let mut server = Server {
                     launch,
+                    started_by: entry.started_by,
                     status: "running",
                     pid: Some(entry.pid),
                     known_ports: entry.ports.iter().copied().collect(),
                     ports: entry.ports,
                     log_ports: BTreeSet::new(),
+                    news: PortNews::default(),
                     lsof_works: true,
                     started_at: entry.started_at,
                     exit_code: None,
@@ -696,7 +750,25 @@ impl DevServers {
         self.lock().values().any(|server| server.runs(command, cwd))
     }
 
+    pub fn starters(&self) -> Vec<String> {
+        let people: BTreeSet<String> =
+            self.lock().values().filter(|server| server.running() && !server.stopping).filter_map(|server| server.started_by.clone()).collect();
+        people.into_iter().collect()
+    }
+
+    pub fn started_by(&self, person: &str) -> Vec<String> {
+        self.lock()
+            .iter()
+            .filter(|(_, server)| server.running() && server.started_by.as_deref() == Some(person))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     pub async fn start(&'static self, launch: Launch) -> Result<Value, String> {
+        self.start_for(launch, None).await.map(|(server, _)| server)
+    }
+
+    pub async fn start_for(&'static self, launch: Launch, person: Option<String>) -> Result<(Value, bool), String> {
         let launch = validate_launch(launch)?;
         let explicit = launch.path.clone();
         let existing = {
@@ -705,6 +777,9 @@ impl DevServers {
                 .iter_mut()
                 .find(|(_, server)| server.runs(&launch.command, &launch.cwd))
                 .map(|(id, server)| {
+                    if person.is_none() {
+                        server.started_by = None;
+                    }
                     if explicit.is_some() {
                         server.path.clone_from(&explicit);
                         server.path_source = PathSource::Pinned;
@@ -716,7 +791,7 @@ impl DevServers {
             if explicit.is_some() {
                 self.changed();
             }
-            return Ok(existing);
+            return Ok((existing, false));
         }
         let id = format!("dev-{}", uuid::Uuid::new_v4().simple());
         let (path, path_source) = match explicit {
@@ -730,11 +805,13 @@ impl DevServers {
             id.clone(),
             Server {
                 launch,
+                started_by: person,
                 status: "starting",
                 pid: None,
                 ports: Vec::new(),
                 known_ports: BTreeSet::new(),
                 log_ports: BTreeSet::new(),
+                news: PortNews::default(),
                 lsof_works: true,
                 started_at: now_ms(),
                 exit_code: None,
@@ -747,7 +824,7 @@ impl DevServers {
             },
         );
         self.spawn(&id, 0).await;
-        self.info(&id).ok_or_else(|| "The dev server is gone.".to_string())
+        self.info(&id).map(|server| (server, true)).ok_or_else(|| "The dev server is gone.".to_string())
     }
 
     async fn spawn(&'static self, id: &str, generation: u64) {
@@ -870,8 +947,9 @@ impl DevServers {
             let mut servers = self.lock();
             let Some(server) = servers.get_mut(id).filter(|server| server.generation == generation) else { return };
             server.append(text);
+            server.news.output = true;
             for port in ports_in_text(text) {
-                server.log_ports.insert(port);
+                server.news.new_port |= server.log_ports.insert(port);
                 if !server.lsof_works && !server.ports.contains(&port) {
                     server.ports.push(port);
                     server.ports.sort_unstable();
@@ -886,20 +964,23 @@ impl DevServers {
     }
 
     async fn watch_ports(&'static self, id: &str, generation: u64, pid: u32) {
-        let mut checks = 0_u32;
+        let mut watch = PortWatch::default();
         loop {
-            let interval = if checks < FAST_PORT_CHECKS { FAST_PORT_INTERVAL } else { SLOW_PORT_INTERVAL };
-            tokio::time::sleep(interval).await;
-            checks = checks.saturating_add(1);
-            let alive = self
-                .lock()
-                .get(id)
-                .is_some_and(|server| server.generation == generation && server.running() && !server.stopping);
-            if !alive {
-                return;
+            tokio::time::sleep(watch.tick()).await;
+            {
+                let mut servers = self.lock();
+                let alive = servers
+                    .get_mut(id)
+                    .filter(|server| server.generation == generation && server.running() && !server.stopping);
+                let Some(server) = alive else { return };
+                if !watch.due(server.news) {
+                    continue;
+                }
+                server.news = PortNews::default();
             }
             let found = listening_ports(pid).await;
             let guessed = if found.is_none() { self.guessed_ports(id, generation).await } else { Vec::new() };
+            let readable = found.is_some();
             let mut changed = false;
             if let Some(server) = self.lock().get_mut(id).filter(|server| server.generation == generation) {
                 if !server.running() {
@@ -924,6 +1005,11 @@ impl DevServers {
                 if ports != server.ports {
                     server.ports = ports;
                     changed = true;
+                }
+                if readable {
+                    watch.checked(changed, !server.ports.is_empty());
+                } else {
+                    watch.failed();
                 }
             }
             if changed {
@@ -965,13 +1051,8 @@ impl DevServers {
         #[cfg(windows)]
         {
             let _ = hard;
-            let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
-            let mut command = std::process::Command::new(Path::new(&root).join("System32").join("taskkill.exe"));
-            for member in std::iter::once(&pid).chain(tree.iter().filter(|member| **member != pid)) {
-                command.arg("/pid").arg(member.to_string());
-            }
-            command.arg("/F").stdout(Stdio::null()).stderr(Stdio::null());
-            let _ = codebot_bridge::process::hide_console(&mut command).status();
+            let programs: Vec<u32> = std::iter::once(pid).chain(tree.iter().copied().filter(|member| *member != pid)).collect();
+            stop_now(&programs);
         }
     }
 
@@ -1119,12 +1200,17 @@ impl DevServers {
     }
 
     pub async fn restart(&'static self, id: &str) -> Result<Value, String> {
+        self.restart_for(id, None).await
+    }
+
+    pub async fn restart_for(&'static self, id: &str, person: Option<String>) -> Result<Value, String> {
         let known: Option<BTreeSet<u16>> = self.lock().get(id).filter(|server| !server.ports.is_empty()).map(|server| server.ports.iter().copied().collect());
         self.stop(id).await?;
         let generation = {
             let mut servers = self.lock();
             let server = servers.get_mut(id).ok_or_else(|| format!("There is no dev server {id}."))?;
             server.generation += 1;
+            server.started_by = person.filter(|_| server.started_by.is_some());
             server.status = "starting";
             server.pid = None;
             server.ports.clear();
@@ -1132,6 +1218,7 @@ impl DevServers {
                 server.known_ports = known;
             }
             server.log_ports.clear();
+            server.news = PortNews::default();
             server.exit_code = None;
             server.stopping = false;
             server.probed = false;
@@ -1283,27 +1370,7 @@ async fn run_probe_within(limit: Duration, program: &str, args: &[&str]) -> Opti
 
 #[cfg(windows)]
 async fn process_tree(root: u32) -> Vec<u32> {
-    let rows = tokio::task::spawn_blocking(|| {
-        let mut system = sysinfo::System::new();
-        system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-        system
-            .processes()
-            .iter()
-            .filter_map(|(pid, process)| Some((pid.as_u32(), process.parent()?.as_u32(), process.start_time())))
-            .collect::<Vec<_>>()
-    })
-    .await
-    .unwrap_or_default();
-    descendants(root, &real_children(&rows))
-}
-
-#[cfg(any(windows, test))]
-fn real_children(rows: &[(u32, u32, u64)]) -> Vec<(u32, u32, u32)> {
-    let started: HashMap<u32, u64> = rows.iter().map(|(pid, _, start)| (*pid, *start)).collect();
-    rows.iter()
-        .filter(|(_, parent, start)| started.get(parent).is_some_and(|parent| start >= parent))
-        .map(|(pid, parent, _)| (*pid, *parent, 0))
-        .collect()
+    tokio::task::spawn_blocking(move || running_tree(root)).await.unwrap_or_else(|_| vec![root])
 }
 
 #[cfg(not(windows))]
@@ -1324,28 +1391,6 @@ fn process_rows(table: &str) -> Vec<(u32, u32, u32)> {
             Some((parts.next()??, parts.next()??, parts.next()??))
         })
         .collect()
-}
-
-/// `root`, its process group and all their children. `rows` is `(pid, parent, group)`.
-fn descendants(root: u32, rows: &[(u32, u32, u32)]) -> Vec<u32> {
-    let mut tree: Vec<u32> = vec![root];
-    let mut seen: HashSet<u32> = HashSet::from([root]);
-    for (pid, _, group) in rows {
-        if *group == root && seen.insert(*pid) {
-            tree.push(*pid);
-        }
-    }
-    let mut index = 0;
-    while index < tree.len() {
-        let parent = tree[index];
-        for (pid, ppid, _) in rows {
-            if *ppid == parent && seen.insert(*pid) {
-                tree.push(*pid);
-            }
-        }
-        index += 1;
-    }
-    tree
 }
 
 /// The listening TCP ports of `tree` in the text of `netstat -ano`. A listening row has no peer (`0.0.0.0:0` or
@@ -1406,8 +1451,57 @@ async fn listening_ports(root: u32) -> Option<Vec<u16>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProcessConfinement, SavedServer};
+    use super::{PortNews, PortWatch, ProcessConfinement, SLOW_PORT_INTERVAL, SavedServer};
     use serde_json::json;
+    use std::time::Duration;
+
+    fn port_checks(watch: &mut PortWatch, time: Duration, news: PortNews) -> u32 {
+        let (mut spent, mut checks) = (Duration::ZERO, 0);
+        while spent < time {
+            spent += watch.tick();
+            if watch.due(news) {
+                watch.checked(false, true);
+                checks += 1;
+            }
+        }
+        checks
+    }
+
+    #[test]
+    fn a_quiet_dev_server_gets_few_port_checks() {
+        let mut watch = PortWatch::default();
+        let quiet = PortNews::default();
+        assert_eq!(port_checks(&mut watch, Duration::from_secs(30), quiet), 30);
+        assert_eq!(port_checks(&mut watch, Duration::from_secs(600), quiet), 10);
+        let busy = PortNews { output: true, new_port: false };
+        assert_eq!(port_checks(&mut watch, Duration::from_secs(600), busy), 40);
+        assert!(watch.due(PortNews { output: true, new_port: true }));
+        watch.checked(true, true);
+        assert!(watch.due(quiet));
+    }
+
+    #[test]
+    fn ports_that_could_not_be_read_are_read_again_soon() {
+        let mut watch = PortWatch::default();
+        let quiet = PortNews::default();
+        assert_eq!(port_checks(&mut watch, Duration::from_secs(30), quiet), 30);
+        assert!(!watch.due(quiet), "the ports are settled");
+        for _ in 0..20 {
+            watch.failed();
+            assert!(watch.due(quiet));
+            assert_eq!(watch.tick(), SLOW_PORT_INTERVAL);
+        }
+        assert_eq!(port_checks(&mut watch, Duration::from_secs(60), quiet), 6);
+    }
+
+    #[test]
+    fn a_dev_server_without_a_port_is_checked_often_at_first() {
+        let mut watch = PortWatch::default();
+        for _ in 0..100 {
+            assert!(watch.due(PortNews::default()));
+            watch.checked(false, false);
+        }
+    }
 
     #[test]
     fn a_saved_server_keeps_the_sandbox_of_its_agent() {
@@ -1423,18 +1517,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_server_keeps_the_person_who_started_it_from_another_device() {
+        let servers: &'static super::DevServers = Box::leak(Box::default());
+        let folder = tempfile::tempdir().unwrap();
+        let launch = super::Launch {
+            name: "web".into(),
+            command: if cfg!(windows) { "ping -n 60 127.0.0.1".into() } else { "sleep 60".into() },
+            cwd: folder.path().display().to_string(),
+            agent_id: None,
+            script_id: None,
+            path: None,
+            confinement: None,
+        };
+        let (server, new) = servers.start_for(launch.clone(), Some("ada".into())).await.unwrap();
+        let id = server["id"].as_str().unwrap().to_string();
+        assert!(new);
+        assert_eq!((servers.starters(), servers.started_by("ada")), (vec!["ada".to_string()], vec![id.clone()]));
+        assert_eq!(serde_json::to_value(servers.saved_servers()).unwrap()[0]["startedBy"], "ada");
+        let (_, new) = servers.start_for(launch.clone(), Some("ben".into())).await.unwrap();
+        assert!(!new);
+        assert_eq!(servers.starters(), ["ada"]);
+        servers.start(launch).await.unwrap();
+        assert!(servers.starters().is_empty(), "this computer uses the server now");
+        servers.restart_for(&id, Some("ben".into())).await.unwrap();
+        assert!(servers.starters().is_empty(), "a restart from another device does not take the server");
+        servers.stop(&id).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn a_known_port_counts_only_while_a_server_answers_on_it() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let open = listener.local_addr().unwrap().port();
         assert_eq!(super::answering_ports([open].into()).await, [open]);
         drop(listener);
         assert!(super::answering_ports([open].into()).await.is_empty());
-    }
-
-    #[test]
-    fn a_program_with_the_reused_number_of_its_parent_is_no_child() {
-        let rows = [(40, 4, 900), (44, 40, 905), (48, 44, 905), (52, 40, 100), (56, 52, 950), (60, 44, 0)];
-        assert_eq!(super::descendants(40, &super::real_children(&rows)), [40, 44, 48]);
     }
 
     #[test]

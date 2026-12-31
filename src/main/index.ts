@@ -123,6 +123,7 @@ import { projectIpcHandlers } from "./ipc/project-handlers";
 import { providerAdminIpcHandlers } from "./ipc/provider-admin-handlers";
 import { providerDetectionIpcHandlers } from "./ipc/provider-detection-handlers";
 import { providerIpcHandlers } from "./ipc/provider-handlers";
+import { remoteToolsIpcHandlers } from "./ipc/remote-tools-handlers";
 import { replyIpcHandlers } from "./ipc/reply-handlers";
 import { routineFeedIpcHandlers } from "./ipc/routine-feed-handlers";
 import { routineIpcHandlers } from "./ipc/routine-handlers";
@@ -943,6 +944,7 @@ function registerIpcHandlers({
       }),
       ...macAutomationIpcHandlers({ platform: process.platform }),
       ...terminalIpcHandlers(),
+      ...remoteToolsIpcHandlers(),
       ...memoryUsageIpcHandlers(),
       ...chatInvitationIpcHandlers(),
       ...devServerIpcHandlers(),

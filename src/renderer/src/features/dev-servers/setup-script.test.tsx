@@ -1,6 +1,7 @@
 import type { ProjectScripts } from "@codebot/contracts/ipc";
 import { render, screen, waitFor } from "@solidjs/testing-library";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { projectScopeKey } from "../terminal/terminal-sessions";
 import { answerSetupQuestion, runSetupScript, saveProjectScripts } from "./dev-servers-store";
 import { SetupScriptQuestion } from "./SetupScriptQuestion";
 
@@ -12,7 +13,7 @@ function scripts(command: string, runSetupOnNewChat = true): ProjectScripts {
   return { scripts: [setup], setupScriptId: "setup", runSetupOnNewChat };
 }
 
-const newChat = (project = "p1") => runSetupScript(`project:local:${project}`, `/${project}`);
+const newChat = (project = "p1") => runSetupScript(projectScopeKey("local", project), `/${project}`);
 const started = () => start.mock.calls.map(([launch]) => launch.command);
 
 beforeEach(async () => {
@@ -77,10 +78,10 @@ describe("the setup script of a new chat", () => {
 
   it("starts a command that the user saved in the dialog without a question", async () => {
     render(() => <SetupScriptQuestion />);
-    await saveProjectScripts("project:local:p1", "/p1", scripts("make setup", false));
+    await saveProjectScripts(projectScopeKey("local", "p1"), "/p1", scripts("make setup", false));
     await newChat();
     expect(started()).toEqual([]);
-    await saveProjectScripts("project:local:p1", "/p1", scripts("make setup"));
+    await saveProjectScripts(projectScopeKey("local", "p1"), "/p1", scripts("make setup"));
     await newChat();
     expect(started()).toEqual(["make setup"]);
     expect(screen.queryByText("make setup")).toBeNull();

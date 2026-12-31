@@ -472,7 +472,7 @@ async fn local_server_processes_stream_lines_take_input_and_stop() {
     let path = std::env::var("PATH").unwrap();
     // Lines cut at "\n" only (a CR stays, TypeScript drops the one before "\n" like for a Node child), the environment
     // it got, one control line back, then it ends on SIGTERM.
-    let script = r#"printf 'one\r\ntwo\rthree\n'; echo "env:${FOO:-none}:${HOME:-none}"; read line; echo "got:$line"; trap 'exit 7' TERM; while true; do sleep 0.05; done"#;
+    let script = r#"printf 'one\r\ntwo\rthree\n'; echo "env:${FOO:-none}:${HOME:-none}"; trap 'exit 7' TERM; read line; echo "got:$line"; while true; do sleep 0.05; done"#;
     let spawned = h
         .call_raw(SPAWN, Value::Null, json!({ "id": "p-1", "executable": "/bin/sh", "args": ["-c", script], "env": { "PATH": path, "FOO": "bar" } }))
         .await

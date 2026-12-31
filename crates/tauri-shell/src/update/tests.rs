@@ -356,6 +356,10 @@ fn the_readiness_lists_what_a_restart_would_stop() {
         ]
     );
     assert!(check_restart_readiness(ReadinessInput::default()).safe_to_restart);
+    for terminal_command in [false, true] {
+        let input = ReadinessInput { host_blockers: vec!["terminal".into()], terminal_command, ..ReadinessInput::default() };
+        assert_eq!(check_restart_readiness(input).reasons, ["terminal"]);
+    }
     let ts = source("src/main/update-readiness.ts");
     for reason in ["\"browser-control\"", "\"file-transfer\"", "\"update-operation\"", "\"initialization\""] {
         assert!(ts.contains(reason), "{reason}");

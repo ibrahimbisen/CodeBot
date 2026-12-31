@@ -810,6 +810,7 @@ impl TeamApi for LoopbackTeamApi {
     }
 
     fn refresh_presence(&self) {
+        self.inner.check_tools();
         self.inner.refresh_presence();
     }
 
@@ -831,6 +832,20 @@ impl TeamApi for LoopbackTeamApi {
 
     fn session_closed(&self, session_id: &str) {
         self.inner.forget_phone(session_id);
+    }
+
+    fn end_member_tools(&self, member_id: &str) {
+        self.inner.end_member_tools(member_id);
+    }
+
+    fn end_session_tools(&self, session_id: &str) {
+        self.inner.end_session_tools(session_id);
+    }
+
+    fn end_all_tools(&self) {
+        if let Some(tools) = self.inner.routes.remote_tools() {
+            tools.end_all();
+        }
     }
 
     fn set_local_typing(&self, agent_id: Option<String>, typing: bool) -> bool {
@@ -1169,6 +1184,24 @@ impl Inner {
         }
     }
 
+    fn check_tools(&self) {
+        if let Some(tools) = self.routes.remote_tools() {
+            tools.sweep();
+        }
+    }
+
+    fn end_member_tools(&self, member_id: &str) {
+        if let Some(tools) = self.routes.remote_tools() {
+            tools.end_member(member_id);
+        }
+    }
+
+    fn end_session_tools(&self, session_id: &str) {
+        if let Some(tools) = self.routes.remote_tools() {
+            tools.end_session(session_id);
+        }
+    }
+
     fn forget_phone(&self, session_id: &str) {
         if let Some(live) = self.routes.live_activity() {
             live.remove(session_id);
@@ -1183,11 +1216,16 @@ impl Inner {
         for effect in effects {
             let done = match effect {
                 Effect::RefreshPresence => {
+                    self.check_tools();
                     self.refresh_presence();
                     Ok(())
                 }
-                Effect::RevokeRemoteScreenMember { member_id } => self.screen.revoke_member(member_id).await,
+                Effect::RevokeRemoteScreenMember { member_id } => {
+                    self.end_member_tools(&member_id);
+                    self.screen.revoke_member(member_id).await
+                }
                 Effect::RevokeRemoteScreenSession { session_id } => {
+                    self.end_session_tools(&session_id);
                     self.forget_phone(&session_id);
                     self.screen.revoke_team_session(session_id).await
                 }

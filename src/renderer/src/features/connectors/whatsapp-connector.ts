@@ -8,6 +8,7 @@ import { sourceText } from "@codebot/i18n/source";
 import { WHATSAPP_LINK_IDLE } from "@codebot/ui/features/settings/WhatsAppIntegrationPanel";
 import { currentText } from "@codebot/ui/text";
 import { createSignal, onCleanup, untrack } from "solid-js";
+import { pollWhileVisible } from "../../poll-while-visible";
 import {
   type ConnectorAnalyticsAction,
   type ConnectorController,
@@ -172,8 +173,7 @@ export function createWhatsAppConnector(
     reload,
     watch: () => {
       reload();
-      const timer = setInterval(reload, POLL_MS);
-      return () => clearInterval(timer);
+      return pollWhileVisible(reload, POLL_MS);
     },
     detail: {
       id: "whatsapp",
