@@ -8,9 +8,12 @@
 #![cfg(unix)]
 
 use codebot_agent_host::host::{AgentHost, AgentHostConfig};
+use codebot_agent_host::tools::default_gate;
 use codebot_app_services::AppServices;
 use codebot_db::endpoints::MainDb;
 use codebot_runtime::host_ports::HostCall;
+use codebot_runtime::prompts::START_TASK_ON_REQUEST;
+use codebot_runtime::tool_catalog::Gate;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
@@ -67,6 +70,51 @@ fn ran_without_velm(test: &str) -> bool {
     true
 }
 
+fn host_in(root: &Path) -> Arc<AgentHost> {
+    AgentHost::new(AgentHostConfig {
+        user_data: root.join("data"),
+        home: root.join("home"),
+        app_version: "0.0.0".into(),
+        db: Arc::new(MainDb::new(None)),
+        services: AppServices::not_ready(),
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_text_of_start_task_changes_when_threads_open_on_request() {
+    if ran_without_velm("only_the_text_of_start_task_changes_when_threads_open_on_request") {
+        return;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let host = host_in(folder.path());
+    let fixture = fixture();
+    let mut checked = 0;
+    for case in fixture["cases"].as_array().unwrap() {
+        if case["port"] != "toolCatalog.visibleDynamicTools" {
+            continue;
+        }
+        let mut want = case["answer"].clone();
+        for namespace in want.as_array_mut().unwrap() {
+            for tool in namespace["tools"].as_array_mut().unwrap() {
+                if tool["name"] == "start_task" {
+                    assert_ne!(tool["description"], START_TASK_ON_REQUEST);
+                    tool["description"] = json!(START_TASK_ON_REQUEST);
+                    checked += 1;
+                }
+            }
+        }
+        let call = HostCall {
+            scope: "threads",
+            ctx: None,
+            name: "toolCatalog.visibleDynamicTools".to_string(),
+            args: case["args"].as_array().unwrap().clone(),
+        };
+        let got = host.run(move |host| async move { host.ports().handle_async(&call).await }).await.expect("the agent thread runs");
+        assert_eq!(got.expect("the tools"), want, "{}", case["args"]);
+    }
+    assert_eq!(checked, 6);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_engine_port_answers_match_electron() {
     if ran_without_velm("the_engine_port_answers_match_electron") {
@@ -77,13 +125,8 @@ async fn the_engine_port_answers_match_electron() {
     let root = std::fs::canonicalize(folder.path()).unwrap();
     let root_text = root.display().to_string();
     make_tree(&root);
-    let host = AgentHost::new(AgentHostConfig {
-        user_data: root.join("data"),
-        home: root.join("home"),
-        app_version: "0.0.0".into(),
-        db: Arc::new(MainDb::new(None)),
-        services: AppServices::not_ready(),
-    });
+    let host = host_in(&root);
+    host.tools().set_gate(Arc::new(|| Gate { threads_on_request: false, ..default_gate() }));
     // `ChannelStore.memberFolders`: one channel per agent with its folders.
     let channels = with_root(&fixture["channelFolders"], &root_text);
     host.with_db(|db| {
