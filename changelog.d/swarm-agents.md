@@ -24,3 +24,5 @@
 - Older turns of a Claude chat show again when a later message has a cut emoji.
 - A question of a Muse agent stays open for a late answer.
 - When a phone sends `/clear` or `/compact` again because it got no answer, the command runs only once.
+- The late end of the program of a closed chat no longer stops the other chats of that provider. When a chat cannot open
+  because an agent program ended, the error says how it ended and shows its last output.
