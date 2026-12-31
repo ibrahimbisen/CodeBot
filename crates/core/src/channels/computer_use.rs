@@ -64,6 +64,7 @@ const PACKAGED_BUNDLE_IDENTIFIER: &str = "app.codebot.desktop";
 /// `DEVELOPMENT_BUNDLE_IDENTIFIER` of `application-services.ts` (Electron's own id in a development run).
 const DEVELOPMENT_BUNDLE_IDENTIFIER: &str = "com.github.Electron";
 const DISPLAY_HOLD_MS: f64 = 600_000.0;
+const HIGHLIGHT_SEARCH_MS: f64 = 90_000.0;
 /// `MAX_LOG_BYTES` of `remote-diagnostics.ts`.
 const MAX_LOG_BYTES: u64 = 1024 * 1024;
 
@@ -207,11 +208,6 @@ impl ComputerUse {
         }
     }
 
-    /// One tick of the highlight (`application-services.ts`): `active` is `cuaDriver.mcpServerForProviders()` (the
-    /// highlight runs only then; when it goes, the reads are closed as `computerUseReads.close()`), `idle` is "no
-    /// turn runs", `target` is `readTarget(previous)` and `pointer` is `readPointer()` on the desktop. `holdDisplay` is
-    /// `ComputerUseDisplayAwake`: the display stays on while a running turn uses the computer. Never starts the driver.
-    /// A failed read of the driver fails the tick (the controller hides).
     pub async fn highlight_read(
         &self,
         turn_started_at: Option<f64>,
@@ -224,7 +220,10 @@ impl ComputerUse {
             self.reads.close().await;
             return Ok(json!({ "active": false, "idle": idle, "target": null, "pointer": null, "holdDisplay": false }));
         };
-        let target = match turn_started_at {
+        let called_at = *self.tool_called_at.lock().unwrap_or_else(PoisonError::into_inner);
+        let searched_turn = turn_started_at.filter(|_| searches_window(turn_started_at, called_at, now_ms()));
+        let idle = searched_turn.is_none();
+        let target = match searched_turn {
             Some(started_at) => {
                 self.read_target(supervisor, started_at, previous.as_ref(), own_covering_window_ids).await?
             }
@@ -233,7 +232,6 @@ impl ComputerUse {
         let pointer = supervisor.last_pointer(highlight::CURSOR_MAX_AGE_MS).and_then(|pointer| {
             highlight::pointer_on_desktop(&pointer, &self.windows.lock().unwrap_or_else(PoisonError::into_inner))
         });
-        let called_at = *self.tool_called_at.lock().unwrap_or_else(PoisonError::into_inner);
         let hold = holds_display(turn_started_at, called_at, now_ms());
         Ok(json!({ "active": true, "idle": idle, "target": target, "pointer": pointer, "holdDisplay": hold }))
     }
@@ -270,8 +268,16 @@ fn now_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as f64
 }
 
+fn used_within(limit_ms: f64, turn_started_at: Option<f64>, called_at: Option<f64>, now: f64) -> bool {
+    turn_started_at.zip(called_at).is_some_and(|(started, called)| called >= started && now - called < limit_ms)
+}
+
 fn holds_display(turn_started_at: Option<f64>, called_at: Option<f64>, now: f64) -> bool {
-    turn_started_at.zip(called_at).is_some_and(|(started, called)| called >= started && now - called < DISPLAY_HOLD_MS)
+    used_within(DISPLAY_HOLD_MS, turn_started_at, called_at, now)
+}
+
+fn searches_window(turn_started_at: Option<f64>, called_at: Option<f64>, now: f64) -> bool {
+    used_within(HIGHLIGHT_SEARCH_MS, turn_started_at, called_at, now)
 }
 
 /// A `Target` the shell sends back as `previous` (only its window id is read).
@@ -488,6 +494,16 @@ mod tests {
         assert!(!holds_display(None, Some(2.0 * minute), 3.0 * minute), "no turn runs");
         assert!(!holds_display(Some(minute), None, 3.0 * minute), "no Computer Use call");
         assert!(!holds_display(Some(3.0 * minute), Some(2.0 * minute), 4.0 * minute), "a call of an earlier turn");
+    }
+
+    #[test]
+    fn the_highlight_looks_for_a_window_only_after_a_computer_use_call() {
+        let second = 1_000.0;
+        assert!(!searches_window(Some(second), None, 2.0 * second), "a turn that does not use the computer");
+        assert!(searches_window(Some(second), Some(2.0 * second), 3.0 * second));
+        assert!(!searches_window(Some(second), Some(2.0 * second), 92.0 * second), "the last call is long ago");
+        assert!(!searches_window(Some(3.0 * second), Some(2.0 * second), 4.0 * second), "a call of an earlier turn");
+        assert!(!searches_window(None, Some(2.0 * second), 3.0 * second), "no turn runs");
     }
 
     #[test]
