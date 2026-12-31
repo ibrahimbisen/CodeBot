@@ -31,6 +31,8 @@ const RETRY: Duration = Duration::from_millis(100);
 /// How long a second start waits for the answer.
 const ANSWER_WAIT: Duration = Duration::from_secs(5);
 const MAX_MESSAGE: u64 = 1 << 20;
+#[cfg(not(windows))]
+const SOCKET_CHECK: Duration = if cfg!(test) { Duration::from_millis(100) } else { Duration::from_secs(60) };
 const ANSWER: &[u8] = b"ok\n";
 
 /// What a second start gives to the running app (`second-instance`: `argv`, `workingDirectory`).
@@ -306,15 +308,30 @@ pub async fn serve(endpoint: Endpoint, handler: Handler) {
 }
 
 #[cfg(not(windows))]
-async fn listen(endpoint: &Endpoint, handler: Handler) -> std::io::Result<()> {
+fn bind(endpoint: &Endpoint) -> std::io::Result<(tokio::net::UnixListener, u32)> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     // This process has the lock, so a file that is there is left from an app that ended.
     let _ = std::fs::remove_file(&endpoint.0);
     let listener = tokio::net::UnixListener::bind(&endpoint.0)?;
     std::fs::set_permissions(&endpoint.0, std::fs::Permissions::from_mode(0o600))?;
     let uid = std::fs::metadata(&endpoint.0)?.uid();
+    Ok((listener, uid))
+}
+
+#[cfg(not(windows))]
+async fn listen(endpoint: &Endpoint, handler: Handler) -> std::io::Result<()> {
+    let (mut listener, mut uid) = bind(endpoint)?;
     loop {
-        let (stream, _) = listener.accept().await?;
+        let Ok(accepted) = tokio::time::timeout(SOCKET_CHECK, listener.accept()).await else {
+            if !Path::new(&endpoint.0).exists() {
+                match bind(endpoint) {
+                    Ok(bound) => (listener, uid) = bound,
+                    Err(error) => tracing::warn!(%error, "a second start cannot reach this app now"),
+                }
+            }
+            continue;
+        };
+        let (stream, _) = accepted?;
         // Only a start of the same user.
         if stream.peer_cred().map(|peer| peer.uid()).ok() != Some(uid) {
             continue;
@@ -382,6 +399,21 @@ mod tests {
         remove_endpoint(owner.endpoint());
         drop(owner);
         assert!(matches!(claim(first.path(), &message("c"), Duration::from_secs(5)), Claim::Owner(_)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_socket_that_the_system_cleaned_up_comes_back() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let Claim::Owner(owner) = claim(folder.path(), &message("a"), Duration::ZERO) else { panic!() };
+        let handler: Handler = Arc::new(|_| {});
+        let task = runtime.spawn(serve(owner.endpoint().clone(), handler));
+        assert!(matches!(claim(folder.path(), &message("b"), Duration::from_secs(5)), Claim::Forwarded));
+        remove_endpoint(owner.endpoint());
+        assert!(matches!(claim(folder.path(), &message("c"), Duration::from_secs(5)), Claim::Forwarded));
+        task.abort();
+        remove_endpoint(owner.endpoint());
     }
 
     #[test]
