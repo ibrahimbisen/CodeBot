@@ -24,6 +24,8 @@
     "./background-commands": "./src/background-commands.ts",
     "./agent-notifications": "./src/agent-notifications.ts",
     "./channel-notifications": "./src/channel-notifications.ts",
+    "./web-path-noise": "./src/web-path-noise.ts",
+    "./web-path-session": "./src/web-path-session.ts",
     "./webrtc-framing": "./src/webrtc-framing.ts",
     "./remote-video-track": "./src/remote-video-track.ts",
     "./workspace-preferences": "./src/workspace-preferences.ts",
@@ -56,6 +58,8 @@
     "typecheck": "bun ../../scripts/type-checker.ts --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@noble/ciphers": "catalog:",
+    "@noble/curves": "catalog:",
     "@noble/ed25519": "3.2.0",
     "@noble/hashes": "catalog:",
     "@codebot/contracts": "workspace:*",

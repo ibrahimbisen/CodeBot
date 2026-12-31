@@ -1,4 +1,4 @@
-import { isBoolean, isDynamicRecord, isNumber, isString } from "../runtime-values";
+import { type DynamicRecord, isBoolean, isDynamicRecord, isNumber, isString } from "../runtime-values";
 import { decodeDiscordDelivery } from "./discord-api";
 import { DISCORD_ROUTE_GUILDS_LIMIT } from "./discord-route";
 import { GITHUB_DELIVERY_BODY_BYTES_LIMIT, GITHUB_DELIVERY_ID_PATTERN, GITHUB_EVENT_PATTERN } from "./github-route";
@@ -18,6 +18,7 @@ import {
   TELEGRAM_UPDATE_BYTES_LIMIT,
   type TelegramCallResult,
 } from "./telegram-route";
+import { type WebPathRefusal, webPathId, webPathRefusal, webPathToken } from "./web-path";
 import {
   STANDARD_WEBHOOK_SIGNATURE_PATTERN,
   STANDARD_WEBHOOKS_FORMAT,
@@ -26,6 +27,22 @@ import {
   WEBHOOK_SIGNATURE_PATTERN,
   WEBHOOK_TIMESTAMP_PATTERN,
 } from "./webhook-route";
+
+function webPathOffer(value: DynamicRecord): SignalServerMessage | null {
+  if (!webPathId(value.pathId) || !webPathToken(value.token)) return null;
+  try {
+    return {
+      type: "web-path-offer",
+      version: SIGNAL_PROTOCOL_VERSION,
+      connectionId: identifier(value.connectionId),
+      pathId: value.pathId,
+      token: value.token,
+      expiresInMs: duration(value.expiresInMs),
+    };
+  } catch {
+    return null;
+  }
+}
 
 export function decodeSignalServerMessage(value: unknown): SignalServerMessage | null {
   if (!isDynamicRecord(value) || value.version !== SIGNAL_PROTOCOL_VERSION || !isString(value.type)) invalid();
@@ -47,6 +64,16 @@ export function decodeSignalServerMessage(value: unknown): SignalServerMessage |
       };
     case "host-waiting":
       return { type: kind, version, resumeToken: identifier(value.resumeToken) };
+    case "web-path-offer":
+      return webPathOffer(value);
+    case "web-path-refused":
+      return {
+        type: kind,
+        version,
+        connectionId: identifier(value.connectionId),
+        reason: refusal(value.reason),
+        retryAfterMs: duration(value.retryAfterMs),
+      };
     case "peer-ready":
       return {
         type: kind,
@@ -219,6 +246,10 @@ function duration(value: unknown): number {
   const candidate = integer(value);
   if (candidate < 0 || candidate > 86_400_000) invalid();
   return candidate;
+}
+
+function refusal(value: unknown): WebPathRefusal {
+  return webPathRefusal(value) ?? invalid();
 }
 
 function flag(value: unknown): boolean {

@@ -42,6 +42,7 @@ const SERVICES = packageTests(
   "conversation-ownership",
   "conversation-live-window-order",
   "team-webrtc-wire-parity",
+  "web-path-protocol",
   "remote-viewer-proxy",
   "remote-video-track",
   "remote-desktop-sound-monitors",

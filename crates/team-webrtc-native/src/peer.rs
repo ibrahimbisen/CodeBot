@@ -6,6 +6,7 @@ use codebot_team::framing::{CHANNEL_EVENTS, CHANNEL_FILES, CHANNEL_RPC};
 use codebot_team_webrtc::messages::{IcePolicy, IceServer, IceUrls};
 use codebot_team_webrtc::page::{PageInbox, PageMessage, Payload};
 use codebot_team_webrtc::texts;
+use codebot_team_webrtc::web_link;
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -57,6 +58,8 @@ const DESKTOP_LABEL: &str = "codebot.remote-desktop.signal.v1";
 const INPUT_LABEL: &str = "codebot.remote-desktop.input.v1";
 const INPUT_READY_MARKER: &str = "codebot-input-ready";
 const EGRESS_LABEL: &str = "codebot.browser-egress.v1";
+const LOSSES: [&str; 6] =
+    ["no-path", "ice-restarts", "channel-closed", "bad-data", "identity-changed", "frame-timeout"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -169,6 +172,8 @@ struct Connection {
 struct Peer {
     id: String,
     parent: Option<String>,
+    path_id: Option<String>,
+    connected_as: String,
     clients: HashMap<String, String>,
     role: Role,
     signal_url: String,
@@ -213,6 +218,8 @@ impl Peer {
         Self {
             id,
             parent: None,
+            path_id: None,
+            connected_as: String::new(),
             clients: HashMap::new(),
             role,
             signal_url,
@@ -460,6 +467,19 @@ impl Actor {
                 }
                 None => Err("The WebRTC peer does not exist.".to_string()),
             },
+            "release-peer" => {
+                self.release(&peer_id, text("pathId"));
+                Ok(true)
+            }
+            "close-connection" => {
+                if text("connection").is_none_or(|connection| self.is_connected_as(&peer_id, &connection)) {
+                    self.end_connection(&peer_id, "this-side");
+                }
+                Ok(true)
+            }
+            "send" if text("connection").is_some_and(|connection| !self.is_connected_as(&peer_id, &connection)) => {
+                Err(failure(NOT_OPEN))
+            }
             "send" => self.send(&peer_id, text("channel").as_deref(), data, &command_id),
             "open-egress" => self.open_egress(&peer_id).await.map(|()| true),
             "close-egress" => {
@@ -678,6 +698,9 @@ impl Actor {
         });
         if state.role == Role::Host {
             hello["multiplex"] = json!(true);
+            if !state.private_network {
+                hello["capabilities"] = json!([web_link::CAPABILITY]);
+            }
         }
         if state.wait_for_host || state.keeps_link() {
             hello["waitForHost"] = json!(true);
@@ -929,6 +952,7 @@ impl Actor {
                     | ServerMessage::Candidate { connection_id, .. }
                     | ServerMessage::IceRestart { connection_id, .. }
                     | ServerMessage::Disconnect { connection_id } => connection_id.clone(),
+                    ServerMessage::WebPathOffer(offer) => offer.connection_id.clone(),
                     _ => return Ok(()),
                 };
                 if !is_root_host {
@@ -1201,6 +1225,20 @@ impl Actor {
     async fn relayed(&mut self, peer: &str, message: ServerMessage) -> Result<(), Failure> {
         let Some(state) = self.peers.get_mut(peer) else { return Ok(()) };
         match message {
+            ServerMessage::WebPathOffer(offer) => {
+                if state.parent.is_some() && !state.private_network {
+                    state.path_id = Some(offer.path_id.clone());
+                    self.post(json!({
+                        "type": "web-path-offer",
+                        "peerId": peer,
+                        "connectionId": offer.connection_id,
+                        "pathId": offer.path_id,
+                        "token": offer.token,
+                        "expiresInMs": offer.expires_in.as_millis() as u64,
+                    }));
+                }
+                Ok(())
+            }
             ServerMessage::Disconnect { connection_id } if state.connection_id.as_deref() == Some(&connection_id) => {
                 if state.parent.is_some() {
                     state.connection_id = None;
@@ -1214,6 +1252,17 @@ impl Actor {
             ServerMessage::Description { offer: true, connection_id, channel, sdp }
                 if channel == "team" && state.connection_id.as_deref() == Some(&connection_id) =>
             {
+                let known = state
+                    .connection
+                    .as_ref()
+                    .and_then(|connection| connection.remote_sdp.as_deref())
+                    .and_then(network::fingerprint);
+                let other_identity =
+                    known.zip(network::fingerprint(&sdp)).is_some_and(|(known, offered)| known != offered);
+                if state.parent.is_some() && other_identity {
+                    self.end_connection(peer, "identity-changed");
+                }
+                let Some(state) = self.peers.get_mut(peer) else { return Ok(()) };
                 let current = state.connection.as_ref().and_then(|connection| connection.remote_sdp.as_deref());
                 let restarts = current.is_some_and(|current| network::ice_ufrag(current) != network::ice_ufrag(&sdp));
                 if restarts && !state.count_restart() {
@@ -1590,6 +1639,7 @@ impl Actor {
                 let remote = connection.remote_sdp.as_deref().and_then(network::fingerprint);
                 match (local, remote) {
                     (Some(local), Some(remote)) => {
+                        state.connected_as = remote.clone();
                         let connection_id = state.connection_id.clone();
                         self.post(json!({
                             "type": "peer-connected",
@@ -1631,7 +1681,11 @@ impl Actor {
                         return;
                     }
                     Err(error) => {
+                        let kept = state.path_id.is_some();
                         self.fail_peer(peer, error);
+                        if kept {
+                            return self.end_connection(peer, "bad-data");
+                        }
                         self.disconnect_connection(peer);
                         self.dropped(peer, "bad-data");
                         return;
@@ -1710,10 +1764,45 @@ impl Actor {
         state.decoders.clear();
         state.open_channels.clear();
         state.input_ready = false;
+        state.connected_as.clear();
+    }
+
+    fn is_connected_as(&self, peer: &str, connection: &str) -> bool {
+        self.peers.get(peer).is_some_and(|state| state.connected_as == connection)
+    }
+
+    fn release(&mut self, peer: &str, path_id: Option<String>) {
+        let Some(state) = self.peers.get_mut(peer).filter(|state| state.path_id.is_some() && state.path_id == path_id)
+        else {
+            return;
+        };
+        state.path_id = None;
+        if state.connection.is_none() {
+            self.disconnect(peer, "no-path");
+        }
+    }
+
+    fn end_connection(&mut self, peer: &str, reason: &str) {
+        let Some(state) = self.peers.get_mut(peer).filter(|state| state.connection.is_some()) else { return };
+        let connection_id = state.connection_id.clone();
+        state.path_lost = false;
+        state.client_lost_at = None;
+        let egress = state.channels.contains_key(&Kind::Egress);
+        self.close_connection(peer);
+        if let Some(state) = self.peers.get_mut(peer) {
+            state.connection_id = connection_id;
+        }
+        if egress {
+            self.post(json!({ "type": "egress-closed", "peerId": peer }));
+        }
+        self.post(json!({ "type": "peer-connection-closed", "peerId": peer, "reason": reason }));
     }
 
     fn disconnect(&mut self, peer: &str, reason: &str) {
         let Some(state) = self.peers.get(peer) else { return };
+        if state.path_id.is_some() && LOSSES.contains(&reason) {
+            return self.end_connection(peer, reason);
+        }
         let parent = state.parent.clone();
         for child in state.clients.values().cloned().collect::<Vec<_>>() {
             self.disconnect(&child, reason);

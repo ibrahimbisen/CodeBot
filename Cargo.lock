@@ -2011,6 +2011,7 @@ dependencies = [
  "bytes",
  "codebot-contracts",
  "codebot-team",
+ "codebot-tls",
  "futures-util",
  "http-body-util",
  "hyper",
@@ -2021,10 +2022,12 @@ dependencies = [
  "serde_json",
  "subtle",
  "tokio",
+ "tokio-rustls",
  "tokio-tungstenite",
  "tracing",
  "url",
  "uuid",
+ "x25519-dalek",
 ]
 
 [[package]]
@@ -2034,15 +2037,12 @@ dependencies = [
  "bytes",
  "codebot-team",
  "codebot-team-webrtc",
- "codebot-tls",
  "futures-util",
  "serde_json",
  "tokio",
- "tokio-rustls",
  "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
- "url",
  "uuid",
  "webrtc",
 ]

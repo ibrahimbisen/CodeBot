@@ -196,3 +196,9 @@ a place in the list above.
   the server wins. When an edit lost, when the page would be too large, or when another document is at the path, the
   file stays with `.kept` at the end of its name, the app does not merge it again, and the page says so. In all other
   cases the file goes after the server has the changes. A read-only page keeps its file.
+
+- **D26. A web path as the last backup.** The owner asked on 2026-12-30 for a path that works on strict networks,
+  such as hotels, without Tailscale. Chat, live updates, control and files up to 25 MiB can go as normal secure web
+  traffic through the user's own server, only when a direct path and a relay do not work. The server cannot read or
+  change them. It is off by default, needs no public address for each computer, and never carries remote desktop. See
+  [Web path](../architecture/web-path.md).

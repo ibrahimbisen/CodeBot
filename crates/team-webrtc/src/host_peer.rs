@@ -12,7 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
@@ -40,7 +40,7 @@ use futures_util::future::{BoxFuture, Shared};
 use futures_util::{FutureExt, SinkExt, StreamExt, TryStreamExt};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Value, json};
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{Notify, OwnedSemaphorePermit, mpsc};
 use tokio::task::AbortHandle;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -51,13 +51,14 @@ use crate::bridge::{Bridge, ListenerId};
 use crate::caps::*;
 use crate::codec::{self, DesktopControl};
 use crate::error::{ErrorKind, RtcError, RtcResult};
-use crate::files::{FileTransfer, ReceivedFile};
+use crate::files::{FileLane, FileTransfer, ReceivedFile};
 use crate::hooks::{HostHooks, VerifiedTicket};
 use crate::messages::{Binding, BridgeEvent, Channel, IncomingConnection, PathKind, Role};
 use crate::page::Payload;
+use crate::web_link::{FILE_BYTES_LIMIT, Greeting, Link, LinkChannel, LinkError, LinkId};
+use crate::web_path::{self, LinkEvent, LinkHandle, WebPathOffer};
 use crate::{js, texts};
 
-type Preparation = Shared<BoxFuture<'static, RtcResult<()>>>;
 type RequestBody = UnsyncBoxBody<Bytes, std::io::Error>;
 
 const MAXIMUM_BUFFERED_EVENTS: usize = 2_000;
@@ -95,6 +96,49 @@ struct Completion {
     claims: VerifiedTicket,
     client_nonce: String,
     host_nonce: String,
+}
+
+#[derive(Default)]
+struct SignIn {
+    connection: u64,
+    binding: Option<Binding>,
+    early: Option<AuthFrame>,
+    completion: Option<Completion>,
+    signed_in: bool,
+    checking: bool,
+    next: Option<AuthFrame>,
+    path_lost: bool,
+}
+
+impl SignIn {
+    fn name(&self) -> String {
+        self.binding.as_ref().map(|binding| binding.remote_fingerprint.clone()).unwrap_or_default()
+    }
+
+    fn start_again(&mut self, connection: u64, binding: Option<Binding>) {
+        *self = Self { connection, binding, ..Self::default() };
+    }
+
+    fn session_closed(&mut self) {
+        if std::mem::take(&mut self.signed_in) {
+            self.completion = None;
+        }
+    }
+}
+
+struct HostLink {
+    link_id: LinkId,
+    handle: LinkHandle,
+    sign_in: SignIn,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Route {
+    #[default]
+    Rtc,
+    Opening(u64),
+    Link(u64),
+    Moving(u64),
 }
 
 struct EventsSocket {
@@ -139,15 +183,79 @@ struct State {
     event_sender: Option<String>,
     desktop_sockets: IndexMap<String, DesktopSocket>,
     session_expiration_timer: Option<AbortHandle>,
-    /// `#sessionPreparation`: the session that `auth-complete` opens; RPC, events and desktop data wait for it.
-    session_preparation: Option<Preparation>,
-    pending_connection: Option<(u64, IncomingConnection)>,
-    peer_binding: Option<(u64, Binding)>,
-    early_sign_in: Option<AuthFrame>,
-    session_binding: Option<Binding>,
-    authentication_completion: Option<Completion>,
+    announced: Option<(u64, IncomingConnection)>,
+    announced_again: bool,
+    rtc: SignIn,
+    links: Vec<HostLink>,
+    route: Route,
+    joining: Option<(u64, AbortHandle)>,
+    path_id: Option<String>,
+    closing: Option<u64>,
+    events_lost: bool,
+    failed_moves: u64,
+    lost_session: Option<String>,
     disposing: bool,
     path: Option<(String, PathKind)>,
+}
+
+impl State {
+    fn sign_in(&mut self, connection: u64) -> Option<&mut SignIn> {
+        if self.rtc.connection == connection {
+            return Some(&mut self.rtc);
+        }
+        self.links.iter_mut().map(|link| &mut link.sign_in).find(|sign_in| sign_in.connection == connection)
+    }
+
+    fn link(&self, connection: u64) -> Option<LinkHandle> {
+        self.links.iter().find(|link| link.sign_in.connection == connection).map(|link| link.handle.clone())
+    }
+
+    fn take_link(&mut self, connection: u64) -> Option<HostLink> {
+        let index = self.links.iter().position(|link| link.sign_in.connection == connection)?;
+        Some(self.links.swap_remove(index))
+    }
+
+    fn uses_link(&self) -> bool {
+        match self.route {
+            Route::Rtc => false,
+            Route::Opening(connection) => connection != self.rtc.connection,
+            Route::Link(_) | Route::Moving(_) => true,
+        }
+    }
+
+    fn carries_session(&self, connection: u64) -> bool {
+        match self.route {
+            Route::Rtc => self.rtc.connection == connection && self.rtc.signed_in,
+            Route::Opening(active) | Route::Link(active) | Route::Moving(active) => active == connection,
+        }
+    }
+
+    fn waits_for_move(&self) -> bool {
+        self.rtc.signed_in && matches!(self.route, Route::Link(_))
+    }
+
+    fn is_stranded(&self) -> bool {
+        matches!(self.route, Route::Link(connection) if self.link(connection).is_none())
+    }
+
+    fn has_web_path(&self) -> bool {
+        !self.links.is_empty() || self.joining.is_some()
+    }
+
+    fn end_links(&mut self) {
+        for link in self.links.drain(..) {
+            link.handle.end();
+        }
+        if let Some((_, joining)) = self.joining.take() {
+            joining.abort();
+        }
+    }
+}
+
+enum Lane {
+    Rtc(String),
+    Link(LinkHandle),
+    Wait,
 }
 
 struct Inner {
@@ -159,6 +267,7 @@ struct Inner {
     next_id: AtomicU64,
     operations: AtomicUsize,
     idle: Notify,
+    route_changed: Notify,
     disposal: Mutex<Option<Shared<BoxFuture<'static, ()>>>>,
     /// The ordered queue of the desktop and input messages of this peer: one worker handles them one after the other.
     desktop_queue: Mutex<Option<mpsc::UnboundedSender<Payload>>>,
@@ -498,18 +607,19 @@ impl HostPeer {
     /// `new TeamWebRtcHostPeer(options, { peerId, hostId, localApiPort })`.
     pub fn new(config: Arc<HostPeerConfig>, peer_id: &str, host_id: &str, local_api_port: u16) -> Self {
         let directory = config.transfer_directory.join(peer_directory_name(peer_id));
-        let accept: Arc<Mutex<Option<std::sync::Weak<Inner>>>> = Arc::new(Mutex::new(None));
+        let accept: Arc<Mutex<Option<Weak<Inner>>>> = Arc::new(Mutex::new(None));
         let accept_check = accept.clone();
         let hooks = config.hooks.clone();
-        let files = FileTransfer::new(
+        let files = FileTransfer::with_lane(
             config.bridge.clone(),
+            Arc::new(PeerLane(accept.clone())),
             directory,
             None,
             Box::new(move |candidate: &str| {
                 let weak = accept_check.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
                 weak.and_then(|weak| weak.upgrade()).is_some_and(|inner| {
                     let state = inner.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                    state.peer_id.as_deref() == Some(candidate) && state.local_session_token.is_some()
+                    state.peer_id.as_deref() == Some(candidate) && state.rtc.signed_in
                 })
             }),
             Some(Arc::new(move || hooks.activity())),
@@ -528,6 +638,7 @@ impl HostPeer {
             next_id: AtomicU64::new(1),
             operations: AtomicUsize::new(0),
             idle: Notify::new(),
+            route_changed: Notify::new(),
             disposal: Mutex::new(None),
             desktop_queue: Mutex::new(None),
         }));
@@ -543,6 +654,7 @@ impl HostPeer {
                 }
                 BridgeEvent::Data { peer_id, channel, data } => peer.on_data(peer_id, *channel, data.clone()),
                 BridgeEvent::Disconnected { peer_id } => peer.on_disconnected(peer_id),
+                BridgeEvent::ConnectionClosed { peer_id } => peer.on_connection_closed(peer_id),
                 BridgeEvent::PathLost { peer_id } => peer.on_path(peer_id, true),
                 BridgeEvent::PathRestored { peer_id } => peer.on_path(peer_id, false),
                 BridgeEvent::Path { peer_id, path } => peer.state().path = Some((peer_id.clone(), *path)),
@@ -622,7 +734,7 @@ impl HostPeer {
         let matches = {
             let state = self.state();
             state.local_session_id.as_deref() == Some(session_id)
-                || state.pending_connection.as_ref().is_some_and(|(_, pending)| pending.session_id == session_id)
+                || state.announced.as_ref().is_some_and(|(_, announced)| announced.session_id == session_id)
         };
         if !matches {
             return;
@@ -637,7 +749,10 @@ impl HostPeer {
     /// `#setPeerAuthenticated(peerId, authenticated)`.
     fn set_peer_authenticated(&self, peer_id: &str, authenticated: bool) {
         self.0.files.set_peer_authenticated(peer_id, authenticated && self.hooks().accepts_files());
-        let membership = if authenticated { self.state().session_membership_id.clone() } else { None };
+        let membership = {
+            let state = self.state();
+            state.session_membership_id.clone().filter(|_| authenticated && !state.uses_link())
+        };
         self.hooks().peer_member_changed(peer_id, membership.as_deref());
     }
 
@@ -664,11 +779,12 @@ impl HostPeer {
             state.responses.clear();
             state.response_characters = 0;
             state.peer_id = None;
-            state.pending_connection = None;
-            state.peer_binding = None;
-            state.early_sign_in = None;
+            state.announced = None;
+            state.rtc = SignIn::default();
+            state.end_links();
             state.disposing = true;
         }
+        self.0.route_changed.notify_waiters();
         let peer = self.clone();
         let task = tokio::spawn(async move {
             peer.0.files.stop().await;
@@ -699,48 +815,74 @@ impl HostPeer {
         }
         let id = self.next_id();
         if Some(&connection.session_id) == state.local_session_id.as_ref() && state.local_session_token.is_some() {
-            state.pending_connection = Some((id, connection));
+            state.announced = Some((id, connection));
+            state.announced_again = true;
             return;
         }
+        let other_session =
+            state.announced.as_ref().is_some_and(|(_, known)| known.session_id != connection.session_id);
+        if other_session {
+            state.end_links();
+        }
+        state.rtc.completion = None;
         drop(state);
         self.close_local_session(true);
-        self.state().pending_connection = Some((id, connection));
+        let mut state = self.state();
+        state.announced = Some((id, connection));
+        state.announced_again = true;
     }
 
     /// `#onConnected(peerId, binding)`.
     fn on_connected(&self, peer_id: &str, binding: Option<Binding>) {
-        let reused = {
+        let kept = {
             let mut state = self.state();
             if state.peer_id.as_deref() != Some(peer_id) {
                 return;
             }
-            let id = self.next_id();
-            state.peer_binding = binding.clone().map(|binding| (id, binding));
-            let same_session = state.pending_connection.as_ref().is_some_and(|(_, pending)| {
-                Some(&pending.session_id) == state.local_session_id.as_ref()
-            });
-            if !same_session || state.local_session_token.is_none() {
+            state.closing = None;
+            let kept = state.rtc.signed_in && state.rtc.binding == binding;
+            if state.rtc.binding.is_none() {
+                state.rtc.binding = binding;
+            } else if state.rtc.binding != binding {
+                let connection = self.next_id();
+                state.rtc.start_again(connection, binding);
+            }
+            if kept {
+                if !std::mem::take(&mut state.announced_again) {
+                    return;
+                }
+            } else if (state.uses_link() && !state.is_stranded()) || state.local_session_token.is_none() {
                 return;
             }
-            let same_binding = matches!((&state.session_binding, &binding), (Some(kept), Some(binding)) if kept == binding);
-            if same_binding {
-                state.pending_connection = None;
-            }
-            same_binding
+            kept
         };
-        if reused {
+        if kept {
             self.set_peer_authenticated(peer_id, true);
-            return;
+        } else {
+            self.close_local_session(false);
         }
-        let peer = self.clone();
-        self.dispatch(async move { peer.close_local_session(false) });
     }
 
     /// `#onData(peerId, channel, data)`.
     fn on_data(&self, peer_id: &str, channel: Channel, data: Payload) {
-        if self.state().peer_id.as_deref() != Some(peer_id) {
-            return;
-        }
+        let connection = {
+            let state = self.state();
+            if state.peer_id.as_deref() != Some(peer_id) || state.closing.is_some() {
+                return;
+            }
+            state.rtc.connection
+        };
+        self.take_data(peer_id, connection, channel, data, None);
+    }
+
+    fn take_data(
+        &self,
+        peer_id: &str,
+        connection: u64,
+        channel: Channel,
+        data: Payload,
+        room: Option<OwnedSemaphorePermit>,
+    ) {
         let auth = match (&channel, &data) {
             (Channel::Rpc, Payload::Text(text)) => decode_auth_frame(text.as_str()).ok(),
             _ => None,
@@ -751,27 +893,38 @@ impl HostPeer {
             Some(frame @ AuthFrame::Init { .. }) => {
                 {
                     let mut state = self.state();
-                    if state.pending_connection.is_some() && state.peer_binding.is_none() {
-                        state.early_sign_in = Some(frame);
+                    if state.rtc.connection == connection && state.announced.is_some() && state.rtc.binding.is_none() {
+                        state.rtc.early = Some(frame);
                         tracing::debug!(target: LOG, "A sign-in message came before all channels were open. It waits for them.");
                         return;
                     }
                 }
-                self.start_authentication(&peer_id, frame);
+                self.start_authentication(&peer_id, connection, frame);
                 return;
             }
             Some(frame @ AuthFrame::Complete { .. }) => {
                 self.dispatch(async move {
-                    if let Err(error) = peer.complete_authentication(&peer_id, frame).await {
-                        peer.reject_authentication(&peer_id, "auth-complete", &error).await;
+                    if let Err(error) = peer.complete_authentication(&peer_id, connection, frame).await {
+                        peer.reject_authentication(&peer_id, connection, "auth-complete", &error).await;
                     }
                 });
                 return;
             }
             _ => {}
         }
-        if self.state().local_session_token.is_none() {
-            self.dispatch(async move { peer.fail_protocol(&peer_id).await });
+        let (signed_in, is_rtc) = {
+            let mut state = self.state();
+            let is_rtc = state.rtc.connection == connection;
+            (state.sign_in(connection).is_some_and(|sign_in| sign_in.signed_in), is_rtc)
+        };
+        if !signed_in {
+            self.dispatch(async move { peer.fail_protocol(&peer_id, connection, true).await });
+            return;
+        }
+        if channel == Channel::Files {
+            if !is_rtc {
+                self.0.files.take(&peer_id, data, room);
+            }
             return;
         }
         if matches!(channel, Channel::Desktop | Channel::Input) {
@@ -780,44 +933,73 @@ impl HostPeer {
         }
         let Payload::Text(text) = data else {
             if matches!(channel, Channel::Rpc | Channel::Events) {
-                self.dispatch(async move { peer.fail_protocol(&peer_id).await });
+                self.dispatch(async move { peer.fail_protocol(&peer_id, connection, true).await });
             }
             return;
         };
         match channel {
             Channel::Rpc => self.dispatch(async move {
                 if peer.handle_rpc(&text).await.is_err() {
-                    peer.fail_protocol(&peer_id).await;
+                    peer.fail_protocol(&peer_id, connection, true).await;
                 }
             }),
             Channel::Events => self.dispatch(async move {
                 if peer.handle_event_control(&text).await.is_err() {
-                    peer.fail_protocol(&peer_id).await;
+                    peer.fail_protocol(&peer_id, connection, true).await;
                 }
             }),
             _ => {}
         }
     }
 
-    fn start_authentication(&self, peer_id: &str, frame: AuthFrame) {
+    fn start_authentication(&self, peer_id: &str, connection: u64, frame: AuthFrame) {
+        {
+            let mut state = self.state();
+            let Some(sign_in) = state.sign_in(connection) else { return };
+            if sign_in.checking {
+                sign_in.next = Some(frame);
+                return;
+            }
+            sign_in.checking = true;
+        }
         let (peer, peer_id) = (self.clone(), peer_id.to_string());
         self.dispatch(async move {
-            if let Err(error) = peer.handle_authentication(&peer_id, frame).await {
-                peer.reject_authentication(&peer_id, "auth-init", &error).await;
+            let mut frame = frame;
+            loop {
+                let result = peer.handle_authentication(&peer_id, connection, frame).await;
+                let next = {
+                    let mut state = peer.state();
+                    let Some(sign_in) = state.sign_in(connection) else { return };
+                    let completed = result.is_ok() && sign_in.signed_in && sign_in.completion.is_none();
+                    let next = sign_in.next.take().filter(|_| !completed);
+                    if next.is_some() {
+                        sign_in.completion = None;
+                    } else {
+                        sign_in.checking = false;
+                    }
+                    next
+                };
+                match (next, result) {
+                    (Some(next), _) => frame = next,
+                    (None, Ok(())) => return,
+                    (None, Err(error)) => {
+                        return peer.reject_authentication(&peer_id, connection, "auth-init", &error).await;
+                    }
+                }
             }
         });
     }
 
     fn continue_early_sign_in(&self, peer_id: &str) {
-        let frame = {
+        let (connection, frame) = {
             let mut state = self.state();
             if state.peer_id.as_deref() != Some(peer_id) {
                 return;
             }
-            state.early_sign_in.take()
+            (state.rtc.connection, state.rtc.early.take())
         };
         if let Some(frame) = frame {
-            self.start_authentication(peer_id, frame);
+            self.start_authentication(peer_id, connection, frame);
         }
     }
 
@@ -829,77 +1011,304 @@ impl HostPeer {
         self.set_peer_authenticated(peer_id, false);
         {
             let mut state = self.state();
-            state.session_preparation = None;
-            state.pending_connection = None;
-            state.peer_binding = None;
-            state.early_sign_in = None;
+            state.announced = None;
+            state.closing = None;
+            state.end_links();
+            let connection = self.next_id();
+            state.rtc.start_again(connection, None);
             state.peer_capabilities.clear();
-            state.authentication_completion = None;
         }
+        self.close_local_session(false);
+    }
+
+    fn on_connection_closed(&self, peer_id: &str) {
+        let active = {
+            let mut state = self.state();
+            if state.peer_id.as_deref() != Some(peer_id) {
+                return;
+            }
+            state.closing = None;
+            let active = state.carries_session(state.rtc.connection) || state.is_stranded();
+            let connection = self.next_id();
+            state.rtc.start_again(connection, None);
+            active
+        };
+        if active {
+            self.close_local_session(false);
+        }
+    }
+
+    pub fn open_web_path(&self, address: String, offer: WebPathOffer) {
+        let line = self.next_id();
         let peer = self.clone();
-        self.dispatch(async move { peer.close_local_session(false) });
+        let mut state = self.state();
+        if state.peer_id.is_none() || state.disposing {
+            return;
+        }
+        state.path_id = Some(offer.path_id.clone());
+        let task = tokio::spawn(async move {
+            match web_path::join(&address, &offer).await {
+                Ok((socket, greeting)) => match peer.take_line(line, &offer, greeting) {
+                    Some(link) => {
+                        let out = link.attach(line, greeting);
+                        web_path::carry(socket, line, link, out).await;
+                    }
+                    None => web_path::refuse(socket, &greeting).await,
+                },
+                Err(reason) => {
+                    tracing::warn!(target: LOG, "A web path did not open: {reason}");
+                    peer.stop_joining(line);
+                }
+            }
+            peer.release_peer();
+        });
+        if let Some((_, earlier)) = state.joining.replace((line, task.abort_handle())) {
+            earlier.abort();
+        }
+    }
+
+    pub fn end_web_path(&self) {
+        let used = {
+            let mut state = self.state();
+            state.end_links();
+            state.uses_link() && !state.rtc.signed_in
+        };
+        if used {
+            self.close_local_session(false);
+        }
+        self.release_peer();
+    }
+
+    fn stop_joining(&self, line: u64) {
+        self.state().joining.take_if(|(joining, _)| *joining == line);
+    }
+
+    fn take_line(&self, line: u64, offer: &WebPathOffer, greeting: Greeting) -> Option<LinkHandle> {
+        let mut state = self.state();
+        state.joining.take_if(|(joining, _)| *joining == line)?;
+        let session_id = match &state.announced {
+            Some((_, announced)) if announced.connection_id == offer.connection_id => announced.session_id.clone(),
+            _ => return None,
+        };
+        if let Some(known) = state.links.iter().find(|link| link.link_id == *greeting.link_id()) {
+            return Some(known.handle.clone());
+        }
+        if matches!(greeting, Greeting::Resume { .. }) {
+            return None;
+        }
+        state.links.retain(|link| {
+            if !link.sign_in.signed_in {
+                link.handle.end();
+            }
+            link.sign_in.signed_in
+        });
+        let connection = self.next_id();
+        let weak = Arc::downgrade(&self.0);
+        let link_id = *greeting.link_id();
+        let link = Link::host(&self.0.host_id, &session_id, link_id, tokio::time::Instant::now().into_std());
+        let handle = LinkHandle::start(link, move |event| {
+            if let Some(inner) = weak.upgrade() {
+                HostPeer(inner).on_link_event(connection, event);
+            }
+        });
+        let sign_in = SignIn { connection, ..SignIn::default() };
+        state.links.push(HostLink { link_id, handle: handle.clone(), sign_in });
+        Some(handle)
+    }
+
+    fn on_link_event(&self, connection: u64, event: LinkEvent) {
+        let Some(peer_id) = self.current_peer() else { return };
+        match event {
+            LinkEvent::Open(binding) => {
+                if let Some(sign_in) = self.state().sign_in(connection) {
+                    sign_in.binding = Some(binding);
+                }
+            }
+            LinkEvent::Data(channel, data, room) => {
+                if self.state().link(connection).is_some() {
+                    self.take_data(&peer_id, connection, channel, data, room);
+                }
+            }
+            LinkEvent::Line(connected) => {
+                let session = {
+                    let state = self.state();
+                    state.local_session_id.clone().filter(|_| state.route == Route::Link(connection))
+                };
+                if let Some(session_id) = session {
+                    self.report_path(session_id, !connected);
+                }
+            }
+            LinkEvent::Ended => {
+                let used = {
+                    let mut state = self.state();
+                    if state.take_link(connection).is_none() {
+                        return;
+                    }
+                    let moves = state.route == Route::Moving(connection) || state.waits_for_move();
+                    !moves && state.carries_session(connection)
+                };
+                if used {
+                    self.close_local_session(false);
+                }
+                self.release_peer();
+            }
+        }
+    }
+
+    fn release_peer(&self) {
+        let (peer_id, path_id) = {
+            let mut state = self.state();
+            if state.has_web_path() {
+                return;
+            }
+            let Some(path_id) = state.path_id.take() else { return };
+            let Some(peer_id) = state.peer_id.clone() else { return };
+            (peer_id, path_id)
+        };
+        let peer = self.clone();
+        self.dispatch(async move {
+            let _ = peer.bridge().release_peer(&peer_id, &path_id).await;
+        });
+    }
+
+    async fn send(&self, peer_id: &str, session_id: &str, channel: Channel, data: Payload) -> RtcResult<()> {
+        let failed_moves = self.state().failed_moves;
+        loop {
+            let changed = self.0.route_changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            let lane = {
+                let state = self.state();
+                let lost_order = channel != Channel::Rpc && state.failed_moves != failed_moves;
+                if lost_order || state.local_session_id.as_deref() != Some(session_id) {
+                    return Err(RtcError::text("error.remote.sessionNotReady"));
+                }
+                match state.route {
+                    Route::Rtc if state.rtc.signed_in => Lane::Rtc(state.rtc.name()),
+                    Route::Rtc => return Err(RtcError::text("error.remote.sessionNotReady")),
+                    Route::Opening(_) | Route::Moving(_) => Lane::Wait,
+                    Route::Link(connection) => state.link(connection).map_or(Lane::Wait, Lane::Link),
+                }
+            };
+            let link = match lane {
+                Lane::Rtc(name) => return self.bridge().send_on(peer_id, name, channel, data).await,
+                Lane::Link(link) => link,
+                Lane::Wait => {
+                    changed.await;
+                    continue;
+                }
+            };
+            let Some(link_channel) = link_channel(channel) else { return Ok(()) };
+            match link.send(link_channel, data.clone()).await {
+                Ok(()) => return Ok(()),
+                Err(LinkError::Ended | LinkError::Closed) if self.waits_for_route(session_id) => {
+                    tokio::task::yield_now().await;
+                }
+                Err(error) => return Err(RtcError::plain(error.to_string())),
+            }
+        }
+    }
+
+    fn waits_for_route(&self, session_id: &str) -> bool {
+        let state = self.state();
+        state.local_session_id.as_deref() == Some(session_id)
+            && (matches!(state.route, Route::Moving(_)) || state.waits_for_move() || state.route == Route::Rtc)
+    }
+
+    fn is_session(&self, session_id: Option<&str>) -> bool {
+        self.state().local_session_id.as_deref() == session_id
+    }
+
+    async fn send_sign_in(&self, peer_id: &str, connection: u64, frame_out: &AuthFrame) -> RtcResult<()> {
+        let data = Payload::Text(frame(frame_out.to_value()));
+        let lane = {
+            let state = self.state();
+            if state.rtc.connection == connection {
+                Lane::Rtc(state.rtc.name())
+            } else {
+                state.link(connection).map_or(Lane::Wait, Lane::Link)
+            }
+        };
+        match lane {
+            Lane::Rtc(name) => self.bridge().send_on(peer_id, name, Channel::Rpc, data).await,
+            Lane::Link(link) => {
+                link.send(LinkChannel::Rpc, data).await.map_err(|error| RtcError::plain(error.to_string()))
+            }
+            Lane::Wait => Err(RtcError::plain("Remote authentication was cancelled.")),
+        }
     }
 
     /// `#onPathLost` / `#onPathRestored`.
     fn on_path(&self, peer_id: &str, lost: bool) {
         let session = {
-            let state = self.state();
+            let mut state = self.state();
             if state.peer_id.as_deref() != Some(peer_id) {
+                return;
+            }
+            state.rtc.path_lost = lost;
+            if state.uses_link() {
                 return;
             }
             state.local_session_id.clone()
         };
         if let Some(session_id) = session {
-            self.hooks().path_changed(&session_id, lost);
+            self.report_path(session_id, lost);
         }
     }
 
-    /// `if (this.#sessionPreparation) yield* Deferred.await(this.#sessionPreparation)`.
-    async fn await_preparation(&self) -> RtcResult<()> {
-        let preparation = self.state().session_preparation.clone();
-        match preparation {
-            Some(preparation) => preparation.await,
-            None => Ok(()),
-        }
+    fn report_path(&self, session_id: String, lost: bool) {
+        self.hooks().path_changed(&session_id, lost);
+        self.state().lost_session = lost.then_some(session_id);
+    }
+
+    fn report_new_path(&self) {
+        let (session_id, lost) = {
+            let mut state = self.state();
+            let lost = state.route == Route::Rtc && state.rtc.path_lost;
+            let known = state.lost_session.take();
+            let Some(session_id) = state.local_session_id.clone() else { return };
+            if lost == (known.as_ref() == Some(&session_id)) {
+                state.lost_session = known;
+                return;
+            }
+            (session_id, lost)
+        };
+        self.report_path(session_id, lost);
     }
 
     /// `#handleAuthentication(peerId, frame)`.
-    async fn handle_authentication(&self, peer_id: &str, frame_in: AuthFrame) -> RtcResult<()> {
+    async fn handle_authentication(&self, peer_id: &str, connection: u64, frame_in: AuthFrame) -> RtcResult<()> {
         let AuthFrame::Init { ticket, client_public_key, client_nonce, signature } = frame_in else {
             return Ok(());
         };
-        let (pending, binding) = {
-            let state = self.state();
-            let ready = state.pending_connection.is_some()
-                && state.peer_binding.is_some()
-                && self.hooks().has_verify_client_ticket()
-                && state.authentication_completion.is_none()
-                && state.session_preparation.is_none();
-            if !ready {
-                return Err(RtcError::plain("Remote authentication is not ready."));
-            }
-            (state.pending_connection.clone(), state.peer_binding.clone())
+        let ready = {
+            let mut state = self.state();
+            let again = state.announced_again && state.rtc.connection == connection;
+            let binding = state
+                .sign_in(connection)
+                .filter(|sign_in| sign_in.completion.is_none() && (again || !sign_in.signed_in))
+                .and_then(|sign_in| sign_in.binding.clone());
+            state.announced.clone().zip(binding).filter(|_| self.hooks().has_verify_client_ticket())
         };
-        let (Some((pending_id, pending)), Some((binding_id, binding))) = (pending, binding) else {
+        let Some(((announced_id, announced), binding)) = ready else {
             return Err(RtcError::plain("Remote authentication is not ready."));
         };
         let claims = self.hooks().verify_client_ticket(ticket.clone()).await?;
-        {
-            let state = self.state();
-            let unchanged = state.peer_id.as_deref() == Some(peer_id)
-                && state.pending_connection.as_ref().map(|(id, _)| *id) == Some(pending_id)
-                && state.peer_binding.as_ref().map(|(id, _)| *id) == Some(binding_id);
-            if !unchanged {
-                return Err(RtcError::plain("Remote authentication was cancelled."));
-            }
+        let unchanged = |state: &mut State| {
+            state.peer_id.as_deref() == Some(peer_id)
+                && state.announced.as_ref().map(|(id, _)| *id) == Some(announced_id)
+                && state.sign_in(connection).is_some()
+        };
+        if !unchanged(&mut self.state()) {
+            return Err(RtcError::plain("Remote authentication was cancelled."));
         }
         if claims.host_id != self.0.host_id
-            || claims.session_id != pending.session_id
-            || claims.user_id != pending.user_id
-            || claims.membership_id != pending.membership_id
-            || claims.role != pending.role
+            || claims.session_id != announced.session_id
+            || claims.user_id != announced.user_id
+            || claims.membership_id != announced.membership_id
+            || claims.role != announced.role
             || claims.client_public_key != client_public_key
-            || claims.session_expires_at != pending.session_expires_at as f64
+            || claims.session_expires_at != announced.session_expires_at as f64
         {
             return Err(RtcError::plain("The client ticket does not match the Signal connection."));
         }
@@ -927,8 +1336,16 @@ impl HostPeer {
             client_fingerprint: &binding.remote_fingerprint,
             host_fingerprint: &binding.local_fingerprint,
         });
-        self.state().authentication_completion =
-            Some(Completion { claims, client_nonce: client_nonce.clone(), host_nonce: nonce.clone() });
+        {
+            let mut state = self.state();
+            if !unchanged(&mut state) {
+                return Err(RtcError::plain("Remote authentication was cancelled."));
+            }
+            if let Some(sign_in) = state.sign_in(connection) {
+                sign_in.completion =
+                    Some(Completion { claims, client_nonce: client_nonce.clone(), host_nonce: nonce.clone() });
+            }
+        }
         let signature = self
             .0
             .config
@@ -937,52 +1354,177 @@ impl HostPeer {
             .sign_remote_authentication(&response_transcript)
             .map_err(|error| RtcError::plain(error.to_string()))?;
         let ready = AuthFrame::Ready { client_nonce, host_nonce: nonce, signature };
-        self.bridge().send(peer_id, Channel::Rpc, Payload::Text(frame(ready.to_value()))).await
+        self.send_sign_in(peer_id, connection, &ready).await
     }
 
     /// `#completeAuthentication(peerId, frame)`.
-    async fn complete_authentication(&self, peer_id: &str, frame_in: AuthFrame) -> RtcResult<()> {
+    async fn complete_authentication(&self, peer_id: &str, connection: u64, frame_in: AuthFrame) -> RtcResult<()> {
         let AuthFrame::Complete { client_nonce, host_nonce } = frame_in else { return Ok(()) };
-        let (claims, done) = {
+        let (claims, is_rtc, moves_from) = {
             let mut state = self.state();
-            let valid = state.authentication_completion.as_ref().is_some_and(|completion| {
-                completion.client_nonce == client_nonce && completion.host_nonce == host_nonce
-            }) && state.session_preparation.is_none();
-            if !valid {
-                return Err(RtcError::plain("The authentication completion is invalid."));
-            }
-            let Some(completion) = state.authentication_completion.take() else {
+            let completion = state
+                .sign_in(connection)
+                .ok_or_else(|| RtcError::plain("Remote authentication was cancelled."))?
+                .completion
+                .take_if(|completion| completion.client_nonce == client_nonce && completion.host_nonce == host_nonce);
+            let Some(completion) = completion else {
                 return Err(RtcError::plain("The authentication completion is invalid."));
             };
-            let (done, preparation) = oneshot::channel::<RtcResult<()>>();
-            let preparation = preparation
-                .map(|result| result.unwrap_or_else(|_| Err(RtcError::plain("The remote session did not open."))))
-                .boxed()
-                .shared();
-            state.session_preparation = Some(preparation);
-            (completion.claims, done)
+            let is_rtc = state.rtc.connection == connection;
+            let same_session = state.local_session_token.is_some()
+                && state.local_session_id.as_ref() == Some(&completion.claims.session_id);
+            let moves_from = match state.route {
+                Route::Link(link) if is_rtc && same_session => Some(link),
+                _ => None,
+            };
+            (completion.claims, is_rtc, moves_from)
         };
-        let opened = self.open_incoming_session(peer_id, &claims);
-        let _ = done.send(opened.clone());
-        // A failed preparation stays until the failure closes the session (TS leaves the failed deferred too).
-        opened?;
-        self.state().session_preparation = None;
-        let binding = {
-            let state = self.state();
+        if !is_rtc {
+            self.make_room_for_link(peer_id, connection);
+        }
+        self.open_incoming_session(peer_id, &claims)?;
+        let announces_first = {
+            let mut state = self.state();
             if state.local_session_token.is_none() {
                 return Err(RtcError::plain("The remote session did not open."));
             }
-            match &state.peer_binding {
-                Some((_, binding)) => binding.clone(),
-                None => return Err(RtcError::plain("The WebRTC fingerprint binding is unavailable.")),
+            match state.sign_in(connection) {
+                Some(sign_in) if sign_in.binding.is_some() => sign_in.signed_in = true,
+                _ => return Err(RtcError::plain("The connection of the sign-in is gone.")),
+            }
+            let announces_first = is_rtc && state.path_id.is_none();
+            if !announces_first && moves_from.is_none() {
+                state.route = Route::Opening(connection);
+            }
+            announces_first
+        };
+        let confirmed = AuthFrame::Confirmed { client_nonce, host_nonce };
+        if announces_first {
+            self.set_peer_authenticated(peer_id, true);
+            self.report_new_path();
+        } else if moves_from.is_none() {
+            self.0.files.set_peer_authenticated(peer_id, self.hooks().accepts_files());
+        }
+        self.send_sign_in(peer_id, connection, &confirmed).await?;
+        if is_rtc {
+            self.state().announced_again = false;
+        }
+        if let Some(link) = moves_from {
+            return self.move_from_link(peer_id, connection, link).await;
+        }
+        if !announces_first {
+            let link = {
+                let mut state = self.state();
+                if state.route != Route::Opening(connection) {
+                    return Err(RtcError::plain("The connection of the sign-in is gone."));
+                }
+                state.route = if is_rtc { Route::Rtc } else { Route::Link(connection) };
+                state.link(connection)
+            };
+            if let Some(link) = link {
+                link.set_signed_in(true);
+            }
+            self.set_peer_authenticated(peer_id, true);
+            self.report_new_path();
+            self.0.route_changed.notify_waiters();
+        }
+        Ok(())
+    }
+
+    fn make_room_for_link(&self, peer_id: &str, connection: u64) {
+        let closing = {
+            let mut state = self.state();
+            state.links.retain(|link| {
+                let kept = link.sign_in.connection == connection || !link.sign_in.signed_in;
+                if !kept {
+                    link.handle.end();
+                }
+                kept
+            });
+            if state.rtc.signed_in { Some(self.start_closing(&mut state)) } else { None }
+        };
+        self.close_local_session(false);
+        if let Some((close, name)) = closing {
+            let (peer, peer_id) = (self.clone(), peer_id.to_string());
+            self.dispatch(async move { peer.close_rtc(&peer_id, close, &name).await });
+        }
+    }
+
+    fn start_closing(&self, state: &mut State) -> (u64, String) {
+        let name = state.rtc.name();
+        let close = self.next_id();
+        state.rtc.start_again(close, None);
+        state.closing = Some(close);
+        (close, name)
+    }
+
+    async fn close_rtc(&self, peer_id: &str, close: u64, name: &str) {
+        let _ = self.bridge().close_connection(peer_id, name).await;
+        self.state().closing.take_if(|closing| *closing == close);
+    }
+
+    async fn move_from_link(&self, peer_id: &str, connection: u64, from: u64) -> RtcResult<()> {
+        let link = {
+            let mut state = self.state();
+            if state.route != Route::Link(from) || !state.rtc.signed_in || state.rtc.connection != connection {
+                return Err(RtcError::plain("The connection of the sign-in is gone."));
+            }
+            state.route = Route::Moving(from);
+            state.link(from)
+        };
+        let finished = match link {
+            Some(link) => link.finish().await.is_ok(),
+            None => false,
+        };
+        let moved = {
+            let mut state = self.state();
+            if state.route != Route::Moving(from) {
+                return Ok(());
+            }
+            let moved = state.rtc.signed_in && state.rtc.connection == connection;
+            if moved {
+                state.route = Route::Rtc;
+                if !finished {
+                    self.0.files.set_peer_authenticated(peer_id, false);
+                    state.failed_moves += 1;
+                    state.events_lost = state.events_socket.is_some() || state.next_event_sequence > 1;
+                    if let Some(link) = state.take_link(from) {
+                        link.handle.end();
+                    }
+                }
+            }
+            moved
+        };
+        if !moved {
+            self.end_web_path();
+            return Err(RtcError::plain("The connection of the sign-in is gone."));
+        }
+        if !finished {
+            tracing::warn!(target: LOG, "The web path ended before the move was complete. The WebRTC connection continues.");
+        }
+        self.set_peer_authenticated(peer_id, true);
+        self.report_new_path();
+        self.0.route_changed.notify_waiters();
+        if !finished {
+            self.start_event_sender();
+            self.release_peer();
+        }
+        Ok(())
+    }
+
+    fn start_event_sender(&self) {
+        let session_id = {
+            let mut state = self.state();
+            match state.local_session_id.clone() {
+                Some(session_id) if state.event_sender.as_ref() != Some(&session_id) => {
+                    state.event_sender = Some(session_id.clone());
+                    session_id
+                }
+                _ => return,
             }
         };
-        self.state().session_binding = Some(binding);
-        self.set_peer_authenticated(peer_id, true);
-        let confirmed = AuthFrame::Confirmed { client_nonce, host_nonce };
-        self.bridge().send(peer_id, Channel::Rpc, Payload::Text(frame(confirmed.to_value()))).await?;
-        self.state().pending_connection = None;
-        Ok(())
+        let peer = self.clone();
+        self.dispatch(async move { peer.send_events(&session_id).await });
     }
 
     /// `#openIncomingSession(peerId, connection)`.
@@ -1002,6 +1544,7 @@ impl HostPeer {
             state.next_event_sequence = 1;
             state.events_sent_through = 0;
             state.event_reset_pending = false;
+            state.events_lost = false;
             (claims.session_expires_at * 1_000.0) as i64
         };
         if expires_at <= now_ms() {
@@ -1060,18 +1603,19 @@ impl HostPeer {
 
     /// `#handleRpc(data)`.
     async fn handle_rpc(&self, data: &str) -> RtcResult<()> {
-        self.await_preparation().await?;
         let Some(peer_id) = self.current_peer() else { return Ok(()) };
         let request = match decode_rpc_frame(data) {
             Ok(request @ RpcFrame::Request { .. }) => request,
             _ => return Err(RtcError::plain("The client sent an invalid RPC frame.")),
         };
         let RpcFrame::Request { request_id, operation, payload } = request else { return Ok(()) };
-        let cached = self.state().responses.get(&request_id).cloned();
+        let (cached, session_id) = {
+            let state = self.state();
+            (state.responses.get(&request_id).cloned(), state.local_session_id.clone())
+        };
         if let Some(cached) = cached {
-            return self.bridge().send(&peer_id, Channel::Rpc, Payload::Text(cached)).await;
+            return self.send_response(&peer_id, session_id.as_deref(), cached).await;
         }
-        let session_id = self.state().local_session_id.clone();
         let key = format!("{}\0{request_id}", session_id.as_deref().unwrap_or("null"));
         let response = {
             let mut state = self.state();
@@ -1121,7 +1665,13 @@ impl HostPeer {
                 return Ok(());
             }
         }
-        self.bridge().send(&peer_id, Channel::Rpc, Payload::Text(response)).await
+        self.send_response(&peer_id, session_id.as_deref(), response).await
+    }
+
+    async fn send_response(&self, peer_id: &str, session_id: Option<&str>, response: String) -> RtcResult<()> {
+        let Some(session) = session_id else { return Ok(()) };
+        let sent = self.send(peer_id, session, Channel::Rpc, Payload::Text(response)).await;
+        if self.is_session(session_id) { sent } else { Ok(()) }
     }
 
     /// `#keepResponse(requestId, response)`.
@@ -1579,7 +2129,6 @@ impl HostPeer {
 
     /// `#handleEventControl(data)`.
     async fn handle_event_control(&self, data: &str) -> RtcResult<()> {
-        self.await_preparation().await?;
         let frame = decode_event_frame(data).map_err(|error| RtcError::plain(error.to_string()))?;
         let token = {
             let state = self.state();
@@ -1607,6 +2156,23 @@ impl HostPeer {
     /// `#sendEvents(sessionId)`.
     async fn send_events(&self, session_id: &str) {
         loop {
+            let lost = {
+                let mut state = self.state();
+                let current = state.local_session_id.as_deref() == Some(session_id);
+                if current && std::mem::take(&mut state.events_lost) {
+                    state.event_reset_pending = false;
+                    state.peer_id.clone().map(|peer_id| (peer_id, state.events_sent_through + 1))
+                } else {
+                    None
+                }
+            };
+            if let Some((peer_id, sequence)) = lost {
+                let reset = frame(json!({ "version": 2, "type": "event-reset", "nextSequence": sequence }));
+                if self.send(&peer_id, session_id, Channel::Events, Payload::Text(reset)).await.is_err() {
+                    self.state().event_reset_pending = true;
+                }
+                continue;
+            }
             let step = {
                 let mut state = self.state();
                 if state.local_session_id.as_deref() != Some(session_id) {
@@ -1639,7 +2205,7 @@ impl HostPeer {
             let (peer_id, sequence, frame_text, reset) = step;
             if reset {
                 let reset_frame = frame(json!({ "version": 2, "type": "event-reset", "nextSequence": sequence }));
-                if self.bridge().send(&peer_id, Channel::Events, Payload::Text(reset_frame)).await.is_err() {
+                if self.send(&peer_id, session_id, Channel::Events, Payload::Text(reset_frame)).await.is_err() {
                     continue;
                 }
                 let mut state = self.state();
@@ -1648,7 +2214,7 @@ impl HostPeer {
                 }
                 state.event_reset_pending = false;
             }
-            let sent = self.bridge().send(&peer_id, Channel::Events, Payload::Text(frame_text)).await.is_ok();
+            let sent = self.send(&peer_id, session_id, Channel::Events, Payload::Text(frame_text)).await.is_ok();
             let mut state = self.state();
             if state.local_session_id.as_deref() != Some(session_id) {
                 break;
@@ -1663,9 +2229,14 @@ impl HostPeer {
         }
     }
 
+    fn is_connection(&self, peer_id: &str, connection: u64) -> bool {
+        let mut state = self.state();
+        state.peer_id.as_deref() == Some(peer_id) && state.sign_in(connection).is_some()
+    }
+
     /// `#rejectAuthentication(peerId, step, cause)`.
-    async fn reject_authentication(&self, peer_id: &str, step: &str, error: &RtcError) {
-        if self.current_peer().as_deref() != Some(peer_id) {
+    async fn reject_authentication(&self, peer_id: &str, connection: u64, step: &str, error: &RtcError) {
+        if !self.is_connection(peer_id, connection) {
             return;
         }
         tracing::warn!(
@@ -1673,22 +2244,43 @@ impl HostPeer {
             "A remote client did not pass the {step} sign-in step ({}). The server closed the connection.",
             authentication_failure_reason(error)
         );
-        self.fail_protocol(peer_id).await;
+        self.fail_protocol(peer_id, connection, true).await;
     }
 
     /// `#failProtocol(peerId)`.
-    async fn fail_protocol(&self, peer_id: &str) {
-        if self.current_peer().as_deref() != Some(peer_id) {
-            return;
+    async fn fail_protocol(&self, peer_id: &str, connection: u64, ends_session: bool) {
+        let (used, is_rtc, has_web_path, closing) = {
+            let mut state = self.state();
+            if state.peer_id.as_deref() != Some(peer_id) || state.sign_in(connection).is_none() {
+                return;
+            }
+            let is_rtc = state.rtc.connection == connection;
+            let moves = !is_rtc && (state.route == Route::Moving(connection) || state.waits_for_move());
+            let used = !moves && state.carries_session(connection);
+            let has_web_path = state.has_web_path();
+            let mut closing = None;
+            if let Some(link) = state.take_link(connection) {
+                link.handle.end();
+            } else if has_web_path {
+                closing = Some(self.start_closing(&mut state));
+            }
+            (used, is_rtc, has_web_path, closing)
+        };
+        if used || !has_web_path {
+            self.set_peer_authenticated(peer_id, false);
+            self.close_local_session(ends_session);
         }
-        self.set_peer_authenticated(peer_id, false);
-        self.close_local_session(true);
-        let _ = self.bridge().disconnect_peer(peer_id).await;
+        match closing {
+            Some((close, name)) => self.close_rtc(peer_id, close, &name).await,
+            None if is_rtc => {
+                let _ = self.bridge().disconnect_peer(peer_id).await;
+            }
+            None => self.release_peer(),
+        }
     }
 
     /// `#handleDesktopSignal(data)`.
     async fn handle_desktop_signal(&self, data: Payload) -> RtcResult<()> {
-        self.await_preparation().await?;
         let (peer_id, port) = {
             let state = self.state();
             match (&state.peer_id, state.local_api_port, &state.local_session_id) {
@@ -1746,7 +2338,7 @@ impl HostPeer {
                 "The remote desktop signal path is invalid.".to_string()
             };
             let error = codec::encode_desktop_control(&DesktopControl::Error { stream_id: stream_id.into(), message });
-            let _ = self.bridge().send(peer_id, Channel::Desktop, Payload::Text(error)).await;
+            self.send_recoverable(peer_id, error);
             return Ok(());
         }
         self.close_desktop_socket(stream_id);
@@ -1902,10 +2494,14 @@ impl HostPeer {
     }
 
     fn send_recoverable_payload(&self, peer_id: &str, data: Payload) {
-        if self.current_peer().as_deref() != Some(peer_id) {
-            return;
-        }
-        let wait = self.bridge().send_ordered(peer_id, Channel::Desktop, data);
+        let name = {
+            let state = self.state();
+            if state.peer_id.as_deref() != Some(peer_id) || state.uses_link() || !state.rtc.signed_in {
+                return;
+            }
+            state.rtc.name()
+        };
+        let wait = self.bridge().send_ordered_on(peer_id, name, Channel::Desktop, data);
         self.dispatch(async move {
             let _ = wait.await;
         });
@@ -1935,11 +2531,17 @@ impl HostPeer {
             let closing = state.local_session_id.take();
             state.local_session_token = None;
             state.session_membership_id = None;
-            state.session_binding = None;
-            state.session_preparation = None;
-            state.authentication_completion = None;
+            state.rtc.session_closed();
+            for link in &mut state.links {
+                if link.sign_in.signed_in {
+                    link.handle.set_signed_in(false);
+                }
+                link.sign_in.session_closed();
+            }
+            state.route = Route::Rtc;
             closing
         };
+        self.0.route_changed.notify_waiters();
         if let Some(session_id) = &closing {
             self.0.config.store.lock().close_remote_session(session_id);
         }
@@ -1964,6 +2566,57 @@ impl HostPeer {
         for stream_id in streams {
             self.close_desktop_socket(&stream_id);
         }
+    }
+}
+
+struct PeerLane(Arc<Mutex<Option<Weak<Inner>>>>);
+
+impl PeerLane {
+    fn peer(&self) -> Option<HostPeer> {
+        let weak = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        weak.and_then(|weak| weak.upgrade()).map(HostPeer)
+    }
+}
+
+impl FileLane for PeerLane {
+    fn send(&self, peer_id: &str, data: Payload) -> BoxFuture<'static, RtcResult<()>> {
+        let (peer, peer_id) = (self.peer(), peer_id.to_string());
+        let session_id = peer.as_ref().and_then(|peer| peer.state().local_session_id.clone());
+        Box::pin(async move {
+            match peer.zip(session_id) {
+                Some((peer, session_id)) => peer.send(&peer_id, &session_id, Channel::Files, data).await,
+                None => Err(RtcError::text("error.remote.fileTransportStopped")),
+            }
+        })
+    }
+
+    fn fail(&self, peer_id: &str) -> BoxFuture<'static, ()> {
+        let (peer, peer_id) = (self.peer(), peer_id.to_string());
+        Box::pin(async move {
+            let Some(peer) = peer else { return };
+            let connection = {
+                let state = peer.state();
+                match state.route {
+                    Route::Rtc => state.rtc.connection,
+                    Route::Opening(active) | Route::Link(active) | Route::Moving(active) => active,
+                }
+            };
+            peer.fail_protocol(&peer_id, connection, false).await;
+        })
+    }
+
+    fn check(&self, size: u64) -> RtcResult<()> {
+        let limited = size > FILE_BYTES_LIMIT && self.peer().is_some_and(|peer| peer.state().uses_link());
+        if limited { Err(RtcError::file_too_large_for_web_path()) } else { Ok(()) }
+    }
+}
+
+fn link_channel(channel: Channel) -> Option<LinkChannel> {
+    match channel {
+        Channel::Rpc => Some(LinkChannel::Rpc),
+        Channel::Events => Some(LinkChannel::Events),
+        Channel::Files => Some(LinkChannel::Files),
+        Channel::Desktop | Channel::Input => None,
     }
 }
 

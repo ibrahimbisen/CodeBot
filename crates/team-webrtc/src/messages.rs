@@ -5,6 +5,7 @@ use serde_json::{Map, Value, json};
 
 use crate::js::utf16_len;
 use crate::page::{PageMessage, Payload};
+use crate::web_path::WebPathOffer;
 
 /// `TeamWebRtcChannel`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -237,6 +238,8 @@ pub enum Command {
     SetPrivateNetwork { peer_id: String, private_network: bool },
     Disconnect { peer_id: String },
     DisconnectPeer { peer_id: String },
+    ReleasePeer { peer_id: String, path_id: String },
+    CloseConnection { peer_id: String, connection: String },
     RestartIce { peer_id: String },
     /// `peerId: "all"`.
     RenewSignals,
@@ -247,7 +250,7 @@ pub enum Command {
     /// `peerId: "all"`.
     Ping,
     SendEgress { peer_id: String, data: Payload },
-    Send { peer_id: String, channel: Channel, data: Payload },
+    Send { peer_id: String, connection: Option<String>, channel: Channel, data: Payload },
 }
 
 impl Command {
@@ -259,6 +262,8 @@ impl Command {
             Command::SetPrivateNetwork { .. } => "set-private-network",
             Command::Disconnect { .. } => "disconnect",
             Command::DisconnectPeer { .. } => "disconnect-peer",
+            Command::ReleasePeer { .. } => "release-peer",
+            Command::CloseConnection { .. } => "close-connection",
             Command::RestartIce { .. } => "restart-ice",
             Command::RenewSignals => "renew-signals",
             Command::Close => "close",
@@ -300,6 +305,14 @@ impl Command {
                 map.insert("peerId".into(), json!(peer_id));
                 map.insert("privateNetwork".into(), json!(private_network));
             }
+            Command::ReleasePeer { peer_id, path_id } => {
+                map.insert("peerId".into(), json!(peer_id));
+                map.insert("pathId".into(), json!(path_id));
+            }
+            Command::CloseConnection { peer_id, connection } => {
+                map.insert("peerId".into(), json!(peer_id));
+                map.insert("connection".into(), json!(connection));
+            }
             Command::Disconnect { peer_id }
             | Command::DisconnectPeer { peer_id }
             | Command::RestartIce { peer_id }
@@ -314,8 +327,11 @@ impl Command {
                 map.insert("peerId".into(), json!(peer_id));
                 data = Some(payload.clone());
             }
-            Command::Send { peer_id, channel, data: payload } => {
+            Command::Send { peer_id, connection, channel, data: payload } => {
                 map.insert("peerId".into(), json!(peer_id));
+                if let Some(connection) = connection {
+                    map.insert("connection".into(), json!(connection));
+                }
                 map.insert("channel".into(), json!(channel.as_str()));
                 data = Some(payload.clone());
             }
@@ -369,6 +385,9 @@ pub struct BridgeMessage {
     pub stalled_ms: Option<f64>,
     pub home: Option<bool>,
     pub tailscale: Option<bool>,
+    pub path_id: Option<String>,
+    pub token: Option<String>,
+    pub expires_in_ms: Option<f64>,
 }
 
 /// JavaScript's `Number.isSafeInteger`.
@@ -406,6 +425,8 @@ pub fn decode_bridge_message(message: &PageMessage) -> Result<BridgeMessage, Str
         user_id: text("userId")?,
         membership_id: text("membershipId")?,
         reason: text("reason")?,
+        path_id: text("pathId")?,
+        token: text("token")?,
         ..BridgeMessage::default()
     };
     out.channel = match fields.get("channel") {
@@ -494,6 +515,7 @@ pub fn decode_bridge_message(message: &PageMessage) -> Result<BridgeMessage, Str
     out.retry_in_ms = duration("retryInMs")?;
     out.interrupted_ms = duration("interruptedMs")?;
     out.stalled_ms = duration("stalledMs")?;
+    out.expires_in_ms = duration("expiresInMs")?;
     Ok(out)
 }
 
@@ -513,6 +535,8 @@ pub enum BridgeEvent {
     Incoming { peer_id: String, connection: IncomingConnection },
     Connected { peer_id: String, binding: Option<Binding> },
     Disconnected { peer_id: String },
+    ConnectionClosed { peer_id: String },
+    WebPathOffer { peer_id: String, offer: WebPathOffer },
     Heard { peer_id: String },
     PathLost { peer_id: String },
     PathRestored { peer_id: String },
@@ -541,6 +565,8 @@ impl BridgeEvent {
             BridgeEvent::Incoming { .. } => "incoming",
             BridgeEvent::Connected { .. } => "connected",
             BridgeEvent::Disconnected { .. } => "disconnected",
+            BridgeEvent::ConnectionClosed { .. } => "connectionClosed",
+            BridgeEvent::WebPathOffer { .. } => "webPathOffer",
             BridgeEvent::Heard { .. } => "heard",
             BridgeEvent::PathLost { .. } => "pathLost",
             BridgeEvent::PathRestored { .. } => "pathRestored",
@@ -569,6 +595,8 @@ impl BridgeEvent {
             | BridgeEvent::Incoming { peer_id, .. }
             | BridgeEvent::Connected { peer_id, .. }
             | BridgeEvent::Disconnected { peer_id }
+            | BridgeEvent::ConnectionClosed { peer_id }
+            | BridgeEvent::WebPathOffer { peer_id, .. }
             | BridgeEvent::Heard { peer_id }
             | BridgeEvent::PathLost { peer_id }
             | BridgeEvent::PathRestored { peer_id }

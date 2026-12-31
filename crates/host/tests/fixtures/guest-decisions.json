@@ -740,6 +740,7 @@
     "/v1/voice-server/status": "closed",
     "/v1/voice-server/transcribe": "closed",
     "/v1/voice/transcribe": "closed",
+    "/v1/web-path": "closed",
     "/v1/webhooks": "closed",
     "/v1/workflow": "closed",
     "/v1/workflow-folders": "closed",

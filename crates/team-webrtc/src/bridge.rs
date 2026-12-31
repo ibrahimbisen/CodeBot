@@ -25,6 +25,7 @@ use crate::messages::{
 };
 use crate::page::{PageEvent, PageHost, PageInbox, PageMessage, PagePort, Payload};
 use crate::texts;
+use crate::web_path::WebPathOffer;
 
 pub const COMMAND_TIMEOUT: Duration = Duration::from_millis(15_000);
 pub const SEND_COMMAND_TIMEOUT: Duration = Duration::from_millis(75_000);
@@ -267,10 +268,29 @@ impl Bridge {
         self.command(Command::DisconnectPeer { peer_id: peer_id.into() }).await
     }
 
+    pub async fn release_peer(&self, peer_id: &str, path_id: &str) -> RtcResult<()> {
+        if !self.is_open() {
+            return Ok(());
+        }
+        self.command(Command::ReleasePeer { peer_id: peer_id.into(), path_id: path_id.into() }).await
+    }
+
+    pub async fn close_connection(&self, peer_id: &str, connection: &str) -> RtcResult<()> {
+        if !self.is_open() {
+            return Ok(());
+        }
+        self.command(Command::CloseConnection { peer_id: peer_id.into(), connection: connection.into() }).await
+    }
+
     /// `send(peerId, channel, data)`.
     pub async fn send(&self, peer_id: &str, channel: Channel, data: Payload) -> RtcResult<()> {
         self.start().await?;
-        self.command(Command::Send { peer_id: peer_id.into(), channel, data }).await
+        self.command(Command::Send { peer_id: peer_id.into(), connection: None, channel, data }).await
+    }
+
+    pub async fn send_on(&self, peer_id: &str, connection: String, channel: Channel, data: Payload) -> RtcResult<()> {
+        self.start().await?;
+        self.command(Command::Send { peer_id: peer_id.into(), connection: Some(connection), channel, data }).await
     }
 
     /// `openEgress(peerId)`.
@@ -586,7 +606,20 @@ impl Bridge {
     /// another reach the page in that order (TS posts in the first step of the command). Without an open page it is
     /// `send` (which starts the page).
     pub fn send_ordered(&self, peer_id: &str, channel: Channel, data: Payload) -> BoxFuture<'static, RtcResult<()>> {
-        let command = Command::Send { peer_id: peer_id.into(), channel, data };
+        self.send_in_order(Command::Send { peer_id: peer_id.into(), connection: None, channel, data })
+    }
+
+    pub fn send_ordered_on(
+        &self,
+        peer_id: &str,
+        connection: String,
+        channel: Channel,
+        data: Payload,
+    ) -> BoxFuture<'static, RtcResult<()>> {
+        self.send_in_order(Command::Send { peer_id: peer_id.into(), connection: Some(connection), channel, data })
+    }
+
+    fn send_in_order(&self, command: Command) -> BoxFuture<'static, RtcResult<()>> {
         let started = {
             let state = self.state();
             state.page.is_some() && matches!(state.ready.as_ref().and_then(|(_, ready)| ready.peek()), Some(Ok(())))
@@ -700,6 +733,27 @@ impl Bridge {
             Some("peer-path-restored") => {
                 self.drops().path_restored(&peer_id);
                 BridgeEvent::PathRestored { peer_id }
+            }
+            Some("peer-connection-closed") => {
+                {
+                    let mut state = self.state();
+                    state.home.remove(&peer_id);
+                    state.links.remove(&peer_id);
+                }
+                self.log_drop(&peer_id, message.reason.as_deref().unwrap_or("connection-closed"), message.stalled_ms);
+                BridgeEvent::ConnectionClosed { peer_id }
+            }
+            Some("web-path-offer") => {
+                let (Some(connection_id), Some(path_id), Some(token), Some(expires_in_ms)) = (
+                    filled(&message.connection_id),
+                    filled(&message.path_id),
+                    filled(&message.token),
+                    message.expires_in_ms,
+                ) else {
+                    return;
+                };
+                let expires_in = Duration::from_millis(expires_in_ms as u64);
+                BridgeEvent::WebPathOffer { peer_id, offer: WebPathOffer { connection_id, path_id, token, expires_in } }
             }
             Some("ice-path") => match message.path {
                 Some(path) => {
