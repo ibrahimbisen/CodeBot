@@ -443,6 +443,10 @@ impl<'a> Runs<'a> {
         rows.iter().map(to_step).collect()
     }
 
+    pub fn retried_by_another(&self, step_id: &str, request_id: &str) -> Outcome<bool> {
+        Ok(self.get("retriedByAnother", json!([step_id, request_id]))?.is_some())
+    }
+
     /// `runningAgentStep(deliveryId)`.
     pub fn running_agent_step(&self, delivery_id: &str) -> Outcome<Option<Step>> {
         self.get("runningAgentStep", json!([delivery_id]))?.as_ref().map(to_step).transpose()

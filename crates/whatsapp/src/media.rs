@@ -21,6 +21,8 @@ pub const DEFAULT_ORIGIN: &str = "https://web.whatsapp.com";
 const MAC_LENGTH: usize = 10;
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(60);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+const MAX_REDIRECTS: u32 = 5;
+const MEDIA_DOMAINS: [&str; 2] = ["whatsapp.net", "fbcdn.net"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaType {
@@ -147,20 +149,24 @@ pub fn upload_token(file_enc_sha256: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(file_enc_sha256)
 }
 
-/// `getUrlFromDirectPath` (the host of `url` when there is one, as Baileys does).
+fn is_media_url(url: &url::Url) -> bool {
+    url.scheme() == "https"
+        && url.port().is_none()
+        && url.host_str().is_some_and(|host| {
+            MEDIA_DOMAINS
+                .iter()
+                .any(|domain| host.strip_suffix(domain).is_some_and(|rest| rest.is_empty() || rest.ends_with('.')))
+        })
+}
+
 pub fn download_url(direct_path: Option<&str>, url: Option<&str>) -> Option<String> {
+    let media_url = url.and_then(|u| url::Url::parse(u).ok()).filter(is_media_url);
     match direct_path.filter(|p| !p.is_empty()) {
         Some(path) => {
-            let host = url
-                .and_then(|u| url::Url::parse(u).ok())
-                .and_then(|u| u.host_str().map(|h| match u.port() {
-                    Some(port) => format!("{h}:{port}"),
-                    None => h.to_string(),
-                }))
-                .unwrap_or_else(|| DEF_MEDIA_HOST.to_string());
-            Some(format!("https://{host}{path}"))
+            let host = media_url.as_ref().and_then(|u| u.host_str()).unwrap_or(DEF_MEDIA_HOST);
+            path.starts_with('/').then(|| format!("https://{host}{path}"))
         }
-        None => url.filter(|u| !u.is_empty()).map(str::to_string),
+        None => media_url.map(String::from),
     }
 }
 
@@ -211,12 +217,12 @@ impl Default for MediaHttp {
 }
 
 impl MediaHttp {
-    fn agent(&self, timeout: Duration) -> ureq::Agent {
+    fn agent(&self, timeout: Duration, max_redirects: u32) -> ureq::Agent {
         ureq::Agent::config_builder()
             .tls_config(codebot_tls::for_ureq())
             .timeout_global(Some(timeout))
             .http_status_as_error(false)
-            .max_redirects(5)
+            .max_redirects(max_redirects)
             .build()
             .into()
     }
@@ -224,7 +230,7 @@ impl MediaHttp {
     /// `getWAUploadToServer`: tries each host in turn. Blocking; call from `spawn_blocking`.
     pub fn upload(&self, conn: &MediaConn, kind: MediaType, media: &EncryptedMedia) -> Result<Uploaded, MediaError> {
         let token = upload_token(&media.file_enc_sha256);
-        let agent = self.agent(UPLOAD_TIMEOUT);
+        let agent = self.agent(UPLOAD_TIMEOUT, MAX_REDIRECTS);
         let mut last = String::from("no media hosts");
         for host in &conn.hosts {
             let url = format!(
@@ -263,6 +269,32 @@ impl MediaHttp {
         Err(MediaError::Other(format!("Media upload failed on all hosts ({last})")))
     }
 
+    fn fetch(&self, first_url: String) -> Result<ureq::http::Response<ureq::Body>, MediaError> {
+        let agent = self.agent(DOWNLOAD_TIMEOUT, 0);
+        let mut url = url::Url::parse(&first_url).map_err(MediaError::other)?;
+        for _ in 0..=MAX_REDIRECTS {
+            if self.scheme == "https" && !is_media_url(&url) {
+                return Err(MediaError::other("file_unavailable"));
+            }
+            let response = agent
+                .get(url.as_str())
+                .header("Origin", DEFAULT_ORIGIN)
+                .call()
+                .map_err(MediaError::other)?;
+            let next = response
+                .status()
+                .is_redirection()
+                .then(|| response.headers().get("location").and_then(|location| location.to_str().ok()))
+                .flatten()
+                .map(|location| url.join(location));
+            match next {
+                Some(next) => url = next.map_err(MediaError::other)?,
+                None => return Ok(response),
+            }
+        }
+        Err(MediaError::other("too many redirects"))
+    }
+
     /// Downloads and decrypts. Blocking; call from `spawn_blocking`.
     pub fn download(&self, url: &str, keys: &MediaKeys, max_bytes: u64) -> Result<Vec<u8>, MediaError> {
         let url = if self.scheme != "https" {
@@ -270,12 +302,7 @@ impl MediaHttp {
         } else {
             url.to_string()
         };
-        let agent = self.agent(DOWNLOAD_TIMEOUT);
-        let mut response = agent
-            .get(&url)
-            .header("Origin", DEFAULT_ORIGIN)
-            .call()
-            .map_err(MediaError::other)?;
+        let mut response = self.fetch(url)?;
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
             return Err(MediaError::Http(status));
@@ -525,7 +552,22 @@ mod tests {
             "https://mmg.whatsapp.net/v/t62/abc"
         );
         assert_eq!(download_url(Some("/p"), None).unwrap(), "https://mmg.whatsapp.net/p");
-        assert_eq!(download_url(None, Some("https://h/x")).unwrap(), "https://h/x");
+        assert_eq!(
+            download_url(None, Some("https://media-fra3-1.cdn.whatsapp.net/x")).unwrap(),
+            "https://media-fra3-1.cdn.whatsapp.net/x"
+        );
+        assert_eq!(download_url(Some("/p"), Some("https://h.example/x")).unwrap(), "https://mmg.whatsapp.net/p");
+        for other in [
+            "https://h.example/x",
+            "https://notwhatsapp.net/x",
+            "https://whatsapp.net.example/x",
+            "http://mmg.whatsapp.net/x",
+            "https://mmg.whatsapp.net:8443/x",
+        ] {
+            assert_eq!(download_url(None, Some(other)), None, "{other}");
+        }
+        assert_eq!(download_url(Some("@h.example/x"), None), None);
+        assert_eq!(download_url(Some(".h.example/x"), None), None);
         assert_eq!(download_url(None, None), None);
     }
 

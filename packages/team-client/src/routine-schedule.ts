@@ -65,7 +65,8 @@ function hasRunsTooClose(spec: CronSpec, timezone: string): boolean {
   const reference = new Date("2026-01-01T00:00:00.000Z");
   let previous = nextCronOccurrence(spec, timezone, reference);
   for (let index = 0; index < 200; index += 1) {
-    const next = nextCronOccurrence(spec, timezone, previous);
+    const next = findCronOccurrence(spec, timezone, previous);
+    if (!next) return false;
     if (next.getTime() - previous.getTime() < MINIMUM_INTERVAL_MS) return true;
     previous = next;
   }
@@ -214,6 +215,12 @@ function cronSpec(
 }
 
 function nextCronOccurrence(spec: CronSpec, timezone: string, after: Date): Date {
+  const next = findCronOccurrence(spec, timezone, after);
+  if (!next) throw new RoutineInputError(sourceText("error.backend.routineNoOccurrence"));
+  return next;
+}
+
+function findCronOccurrence(spec: CronSpec, timezone: string, after: Date): Date | undefined {
   const start = zonedParts(after, timezone);
   const calendar = new Date(Date.UTC(start.year, start.month - 1, start.day));
   const exactTimes = spec.exactTimes;
@@ -260,7 +267,7 @@ function nextCronOccurrence(spec: CronSpec, timezone: string, after: Date): Date
     }
     if (repeatedCandidate) return repeatedCandidate;
   }
-  throw new RoutineInputError(sourceText("error.backend.routineNoOccurrence"));
+  return undefined;
 }
 
 function zonedDateTimeCandidates(parts: CalendarParts, timezone: string): Date[] {

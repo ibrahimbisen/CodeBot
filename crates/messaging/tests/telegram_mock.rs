@@ -373,3 +373,74 @@ async fn a_mention_in_a_status_post_links_the_user() {
     assert_eq!(sent["text"], "Waiting for <a href=\"tg://user?id=42\">42</a> to approve.");
     assert_eq!(adapter.mention("bob"), "bob");
 }
+
+struct LateTransport {
+    refusals: Mutex<usize>,
+    updates: Mutex<Vec<(i64, u16)>>,
+}
+
+#[async_trait]
+impl MessagingTransport for LateTransport {
+    fn start(&self, _sink: Arc<dyn TransportSink>) {}
+    async fn stop(&self) {}
+    async fn deliver(&self, delivery: IngressDelivery) -> IngressAnswer {
+        let IngressDelivery::Telegram { body, .. } = delivery else {
+            return IngressAnswer::status(400);
+        };
+        let id = serde_json::from_slice::<Value>(&body).unwrap()["update_id"]
+            .as_i64()
+            .unwrap();
+        let mut refusals = self.refusals.lock().unwrap();
+        let status = if id == 10 && *refusals > 0 {
+            *refusals -= 1;
+            503
+        } else {
+            200
+        };
+        self.updates.lock().unwrap().push((id, status));
+        IngressAnswer::status(status)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_poller_keeps_an_update_until_it_is_taken() {
+    let mock = Mock::start(|request| {
+        let from = request.json()["offset"].as_i64().unwrap_or(0);
+        std::thread::sleep(Duration::from_millis(10));
+        let updates: Vec<Value> = [10, 11]
+            .into_iter()
+            .filter(|id| *id >= from)
+            .map(|id| json!({ "update_id": id }))
+            .collect();
+        Reply::json(200, json!({ "ok": true, "result": updates }))
+    })
+    .await;
+    let transport = Arc::new(LateTransport {
+        refusals: Mutex::new(2),
+        updates: Mutex::default(),
+    });
+    let cancel = CancellationToken::new();
+    let poller = TelegramPoller::new(
+        Arc::new(BotApiGateway::new(&mock.origin, "123:abc")),
+        transport.clone(),
+        PollOptions {
+            long_poll_seconds: 0,
+            retry_delay: Duration::from_millis(20),
+            ..Default::default()
+        },
+    );
+    let run = tokio::spawn(poller.run(cancel.clone()));
+    let polled = wait_for(|| {
+        calls(&mock, "getUpdates")
+            .iter()
+            .any(|poll| poll.json()["offset"] == 12)
+    })
+    .await;
+    cancel.cancel();
+    run.await.unwrap();
+    assert!(polled);
+    assert_eq!(
+        *transport.updates.lock().unwrap(),
+        vec![(10, 503), (11, 200), (10, 503), (10, 200)]
+    );
+}

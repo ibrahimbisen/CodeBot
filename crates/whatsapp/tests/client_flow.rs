@@ -141,7 +141,16 @@ async fn pairs_logs_in_and_exchanges_text() {
     assert_eq!(token.get_attr("type"), Some("trusted_contact"));
     conn.reply(&privacy, vec![]);
     let id = send.await.unwrap().expect("sent");
-    let stored = store.get_key("tctoken", CONTACT).unwrap().expect("the sender timestamp is kept");
+    let stored = tokio::time::timeout(support::WAIT, async {
+        loop {
+            if let Some(stored) = store.get_key("tctoken", CONTACT).unwrap() {
+                return stored;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the sender timestamp is kept");
     assert!(stored.get("senderTimestamp").is_some());
     assert_eq!(stanza.get_attr("id"), Some(id.as_str()));
     assert_eq!(stanza.get_attr("to"), Some(CONTACT));
