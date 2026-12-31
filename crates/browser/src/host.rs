@@ -11,6 +11,7 @@ use crate::{
     screencast::{Frame, Screencast, ScreencastOpts},
     snapshot,
     target::{ResolveOpts, Target},
+    text::slice16,
     challenge::{self, TabChallenge},
     tablimits::{self, ControlSession, TabLimits, TabMeta},
     tab::{
@@ -289,20 +290,20 @@ impl Host {
         }
         self.tabs.lock().await.remove(&id);
         self.challenges.lock().await.remove(&id);
-        let private_context = {
-            let mut limits = self.limits.lock().unwrap_or_else(|e| e.into_inner());
-            let context = limits.get(&id).and_then(|m| m.private_context.clone());
-            limits.remove(&id);
-            context
-        };
+        let private_context = self.limits.lock().unwrap_or_else(|e| e.into_inner()).remove_with_context(&id);
         let closed = t.close().await;
-        if let Some(context) = private_context
-            && let Ok(browser) = self.browser().await
-            && let Err(e) = browser.dispose_context(&context).await
+        if let Some(context) = private_context {
+            self.end_private_context(&context).await;
+        }
+        closed
+    }
+
+    async fn end_private_context(&self, context: &str) {
+        if let Ok(browser) = self.browser().await
+            && let Err(e) = browser.dispose_context(context).await
         {
             eprintln!("browser: unable to close a private context: {e}");
         }
-        closed
     }
 
     /// Close tabs the limits chose; one that fails to close is logged and skipped (TS: `Effect.ignore`).
@@ -610,11 +611,16 @@ impl Host {
                         }
                     }
                     BrowserEvent::TabClosed { target_id } | BrowserEvent::TabCrashed { target_id } => {
-                        let mut l = limits.lock().unwrap_or_else(|e| e.into_inner());
-                        if matches!(e, BrowserEvent::TabClosed { .. }) {
-                            l.note_page_closed(target_id);
+                        let private_context = {
+                            let mut l = limits.lock().unwrap_or_else(|e| e.into_inner());
+                            if matches!(e, BrowserEvent::TabClosed { .. }) {
+                                l.note_page_closed(target_id);
+                            }
+                            l.remove_with_context(target_id)
+                        };
+                        if let (Some(context), Some(h)) = (private_context, host.upgrade()) {
+                            tokio::spawn(async move { h.end_private_context(&context).await });
                         }
-                        l.remove(target_id);
                     }
                     _ => {}
                 }
@@ -710,6 +716,11 @@ impl Host {
     /// Every host call. Actions that take a target run with the TS operation deadline (`timeoutMs`, 10 s like
     /// `runTabAction`): refs are re-checked against the page and pre-dispatch checks time out with the TS texts.
     pub async fn handle(self: &Arc<Self>, method: &str, p: Value) -> Res<Value> {
+        let checked = p["checkedTarget"] == json!(true);
+        crate::target::with_checked_target(checked, self.handle_action(method, p)).await
+    }
+
+    async fn handle_action(self: &Arc<Self>, method: &str, p: Value) -> Res<Value> {
         const ACTIONS: [&str; 10] = ["click", "hover", "setChecked", "type", "press", "scroll", "select", "drag", "uploadFiles", "screenshot"];
         if ACTIONS.contains(&method) {
             let deadline = std::time::Instant::now() + Duration::from_millis(p["timeoutMs"].as_u64().unwrap_or(10_000));
@@ -992,14 +1003,26 @@ impl Host {
             "pageStatus" => arm(move || async move { {
                 let t = self.tab(&p).await?;
                 let (title, url) = (t.title().await?, t.url().await?);
-                let title: String = title.chars().take(500).collect();
-                Ok(json!({"title": t.scrub().text(&title), "url": t.scrub().text(&url), "revision": t.last_revision()}))
+                let _ = t.note_secrets().await;
+                Ok(json!({"title": slice16(&t.scrub().text(&title), 500), "url": t.scrub().text(&url), "revision": t.last_revision()}))
             } }).await,
             "eval" => arm(move || async move { Ok(json!({"value": self.tab(&p).await?.eval(need(&p, "expression")?).await?})) }).await,
             // TS `evaluate`: options `awaitPromise`, `timeoutMs`, `undefinedAsNull`, `maxBytes`, `overflowNote`; TS failure texts.
             "evaluate" => arm(move || async move { {
                 let options = crate::evaluate::EvalOptions::from_params(&p);
-                Ok(json!({"value": self.tab(&p).await?.evaluate(need(&p, "expression")?, &options).await?}))
+                let t = self.tab(&p).await?;
+                if p["masked"] != json!(true) {
+                    return Ok(json!({"value": t.evaluate(need(&p, "expression")?, &options).await?}));
+                }
+                t.read_all_secrets().await?;
+                let known = t.scrub().clone();
+                match t.evaluate(need(&p, "expression")?, &options).await {
+                    Ok(mut value) => {
+                        known.value(&mut value);
+                        Ok(json!({"value": value}))
+                    }
+                    Err(e) => err(known.text(&e.to_string())),
+                }
             } }).await,
             "snapshot" => arm(move || async move { {
                 let t = self.tab(&p).await?;
@@ -1010,6 +1033,7 @@ impl Host {
                     t.snapshot(include).await?
                 };
                 // Card numbers, security codes and typed secrets never leave the host (TS: cardScrub).
+                t.note_secrets().await?;
                 let mut sn = t.scrub().snapshot(&sn)?;
                 snapshot::bound_serialized(&mut sn)?;
                 let mut out = sn.to_json();
@@ -1017,7 +1041,7 @@ impl Host {
                 // TS `pageStatus` next to the snapshot, so the caller needs no second call.
                 let (url, title) = (t.url().await.unwrap_or_default(), t.title().await.unwrap_or_default());
                 out["url"] = json!(t.scrub().text(&url));
-                out["title"] = json!(t.scrub().text(&title.chars().take(500).collect::<String>()));
+                out["title"] = json!(slice16(&t.scrub().text(&title), 500));
                 out["loading"] = json!(t.eval("document.readyState !== 'complete'").await.map(|v| v == json!(true)).unwrap_or(false));
                 out["focus"] = self.focus_of(&t).await.unwrap_or(Value::Null);
                 Ok(out)
@@ -1080,10 +1104,20 @@ impl Host {
                 self.browser().await?.cancel_download(need(&p, "guid")?).await?;
                 Ok(json!({"ok": true}))
             } }).await,
-            "scrubText" => arm(move || async move { Ok(json!({"text": self.tab(&p).await?.scrub().text(need(&p, "text")?)})) }).await,
+            "scrubText" => arm(move || async move { {
+                let t = self.tab(&p).await?;
+                if p["known"] != json!(true) {
+                    t.note_secrets().await?;
+                }
+                Ok(json!({"text": t.scrub().text(p["text"].as_str().unwrap_or(""))}))
+            } }).await,
             "scrubTexts" => arm(move || async move { {
                 let mut texts = p["texts"].clone();
-                self.tab(&p).await?.scrub().value(&mut texts);
+                let t = self.tab(&p).await?;
+                if p["known"] != json!(true) {
+                    t.read_all_secrets().await?;
+                }
+                t.scrub().value(&mut texts);
                 Ok(json!({"texts": texts}))
             } }).await,
             "paneInput" => arm(move || async move { {
@@ -1181,7 +1215,8 @@ impl Host {
                     None => p["clear"] == json!(true),
                 };
                 let target = Target::from_params(&p, "target")?;
-                Ok(outcome(self.tab(&p).await?.type_with(target.as_ref(), need(&p, "text")?, replace, p["submit"] == json!(true)).await?))
+                let text = p["text"].as_str().ok_or("missing parameter: text")?;
+                Ok(outcome(self.tab(&p).await?.type_with(target.as_ref(), text, replace, p["submit"] == json!(true)).await?))
             } }).await,
             "press" => arm(move || async move { Ok(outcome(self.tab(&p).await?.press_target(need(&p, "key")?, Target::from_params(&p, "target")?.as_ref()).await?)) }).await,
             "scroll" => arm(move || async move { {
@@ -1218,6 +1253,7 @@ impl Host {
                 let fmt = if p["format"] == "png" { ImageFormat::Png } else { ImageFormat::Jpeg(p["quality"].as_u64().unwrap_or(70).clamp(1, 100) as u8) };
                 let t = self.tab(&p).await?;
                 let bytes = match Target::from_params(&p, "target")? {
+                    target if p["cover"] == json!(true) => t.covered_screenshot(target.as_ref()).await?,
                     target if p["fit"] == json!(true) => t.screenshot_fit(target.as_ref()).await?,
                     Some(tg) => t.screenshot_target(fmt, &tg).await?,
                     None => t.screenshot(fmt, p["fullPage"] == json!(true)).await?,
@@ -1257,6 +1293,11 @@ impl Host {
                 if rec.is_recording(&id) {
                     return err("This browser tab already has a recording.");
                 }
+                t.read_all_secrets().await?;
+                if t.scrub().page_filled() {
+                    return err("Recording is not available while a password, a card or a code is in a field of the page.");
+                }
+                t.scrub().watch_shown();
                 let frame_size = recorder::recording_frame_size(p["viewportMode"].as_str().unwrap_or("fill"), p["width"].as_f64().unwrap_or(0.0), p["height"].as_f64().unwrap_or(0.0), p["scale"].as_f64().unwrap_or(1.0));
                 let shared = self.feeds.lock().await.contains_key(&id);
                 self.ensure_feed(&t, &p, false).await?;
@@ -1274,9 +1315,18 @@ impl Host {
             "recordingStop" => arm(move || async move { {
                 let id = need(&p, "tabId")?.to_string();
                 let reason = p["reason"].as_str().and_then(StopReason::parse).unwrap_or(StopReason::Requested);
+                let tab = if p["discard"] == json!(true) { None } else { Some(self.tab(&p).await?) };
+                if let Some(t) = tab.as_ref().filter(|t| t.is_alive()) {
+                    t.read_all_secrets().await?;
+                }
                 let r = self.recorder().await?.stop(&id, reason).await;
                 self.release_feed(&id, true).await;
-                Ok(r?.to_json())
+                let artifact = r?;
+                if tab.as_ref().is_some_and(|t| t.scrub().shown_since()) {
+                    let _ = tokio::fs::remove_file(&artifact.path).await;
+                    return err("The recording was deleted, because the page showed a password, a card number or a code.");
+                }
+                Ok(artifact.to_json())
             } }).await,
             "recordingActive" => arm(move || async move { Ok(json!({"recording": self.recorder().await?.is_recording(need(&p, "tabId")?)})) }).await,
             "downloads" => arm(move || async move { match self.running_browser().await {

@@ -352,7 +352,13 @@ impl Relay {
             loop {
                 let (client, _) = tokio::select! {
                     _ = t.cancelled() => break,
-                    a = listener.accept() => match a { Ok(a) => a, Err(_) => continue },
+                    a = listener.accept() => match a {
+                        Ok(a) => a,
+                        Err(_) => {
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                            continue;
+                        }
+                    },
                 };
                 let Ok(permit) = slots.clone().try_acquire_owned() else {
                     continue;

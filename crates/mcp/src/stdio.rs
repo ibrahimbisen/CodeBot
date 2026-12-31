@@ -289,7 +289,9 @@ impl Transport for StdioTransport {
         Box::pin(async move {
             let running = self.running.lock().unwrap_or_else(PoisonError::into_inner).take();
             let Some(mut running) = running else { return };
-            running.stdin.lock().await.take();
+            if let Ok(mut stdin) = tokio::time::timeout(CLOSE_WAIT, running.stdin.lock()).await {
+                stdin.take();
+            }
             let _ = tokio::time::timeout(CLOSE_WAIT, running.closed.wait_for(|done| *done)).await;
             if !*running.exited.borrow() {
                 signal(running.pid, Signal::Term);
@@ -396,6 +398,33 @@ done
         client.close().await;
         assert!(transport.pid().is_none());
         assert_eq!(transport.output().await, ("starting red".to_owned(), false));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_server_that_does_not_read_is_ended() {
+        let transport = Arc::new(StdioTransport::new(StdioParams {
+            command: "/bin/sh".into(),
+            args: vec!["-c".into(), "exec sleep 60".into()],
+            cwd: None,
+            env: default_environment(),
+        }));
+        let (events, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        transport.start(events).await.expect("started");
+        let sender = Arc::clone(&transport);
+        let sending = tokio::spawn(async move { sender.send(json!({ "text": "x".repeat(1024 * 1024) })).await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!sending.is_finished());
+        tokio::time::timeout(Duration::from_secs(20), async {
+            transport.close().await;
+            while let Some(event) = receiver.recv().await {
+                if matches!(event, TransportEvent::Closed) {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("the server ended");
     }
 
     #[tokio::test]

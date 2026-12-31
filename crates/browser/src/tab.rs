@@ -9,6 +9,7 @@ use crate::{
     err,
     input::{self, Button, Jitter, Point, Sess},
     launch::{self, LaunchOpts, Launched},
+    scrub::PageSecrets,
     settle, signin,
     snapshot::{self, Capture, Snapshot, TargetRecord},
     typing,
@@ -243,6 +244,10 @@ impl Drop for RunningInput {
     }
 }
 
+fn is_gone_document(message: &str) -> bool {
+    snapshot::is_gone(message) || is_transient_page_swap(message) || message.contains("No frame for given id found")
+}
+
 /// Chrome errors that only mean "the page is between two documents": the caller asks again.
 pub(crate) fn is_transient_page_swap(message: &str) -> bool {
     ["Not attached to an active page", "Cannot find context with specified id", "Execution context was destroyed", "Inspected target navigated or closed"]
@@ -435,6 +440,9 @@ const MAX_TITLE_CHARS: usize = 4 * 1024;
 
 /// Most documents (page + frame processes) one snapshot reads, like TS `MAX_SNAPSHOT_FRAMES`.
 const MAX_SNAPSHOT_FRAMES: usize = 12;
+const MAX_COVERED_FRAMES: usize = 64;
+const SECRET_READ_LIMIT: Duration = Duration::from_secs(3);
+const SECRET_READ_RETRY: Duration = Duration::from_millis(50);
 
 /// Cursor shape under a point (a page cannot be asked for the browser's cursor, so the CSS `cursor` of the element there
 /// is read; `auto` follows the browser rule for text and editable fields).
@@ -2046,6 +2054,7 @@ impl Tab {
         let deadline = current_deadline();
         let text = text.to_string();
         let Some(t) = t else {
+            let _ = self.note_secrets().await;
             let s = self.sess();
             return self.run_input(async move { typing::type_focused(&s, &text, submit, deadline).await }).await;
         };
@@ -2078,6 +2087,8 @@ impl Tab {
                 assert_before(current_deadline())?;
                 input::focus_node(&s, n).await?;
             }
+        } else {
+            let _ = self.note_secrets().await;
         }
         let spec = spec.to_string();
         let dl = current_deadline();
@@ -2161,6 +2172,87 @@ impl Tab {
         Ok(base64::engine::general_purpose::STANDARD.decode(r["data"].as_str().unwrap_or(""))?)
     }
 
+    async fn secret_contexts(&self) -> Res<Vec<(Option<String>, i64)>> {
+        let mut found = vec![];
+        for cap in self.captures(MAX_COVERED_FRAMES, None) {
+            match snapshot::secret_contexts(self.cdp(), cap.session.as_deref()).await {
+                Ok(contexts) => found.extend(contexts.into_iter().map(|ctx| (cap.session.clone(), ctx))),
+                Err(e) if cap.child && is_gone_document(&e.to_string()) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(found)
+    }
+
+    pub async fn note_secrets(&self) -> Res<()> {
+        self.live()?;
+        if self.pending_dialog().is_some() {
+            return Ok(());
+        }
+        let settled = async {
+            loop {
+                match self.read_secrets().await {
+                    Err(e) if is_transient_page_swap(&e.to_string()) => tokio::time::sleep(SECRET_READ_RETRY).await,
+                    read => return read,
+                }
+            }
+        };
+        let Ok(read) = tokio::time::timeout(SECRET_READ_LIMIT, settled).await else {
+            return err("The secret fields of the page could not be read in time.");
+        };
+        let read = read?;
+        self.scrub().note_page_values(&read);
+        Ok(())
+    }
+
+    pub async fn read_all_secrets(&self) -> Res<()> {
+        if self.pending_dialog().is_some() {
+            return err("A dialog is open in this tab. Answer it first.");
+        }
+        self.note_secrets().await
+    }
+
+    async fn read_secrets(&self) -> Res<PageSecrets> {
+        let mut read = PageSecrets::default();
+        for (index, (session, ctx)) in self.secret_contexts().await?.into_iter().enumerate() {
+            match snapshot::secret_values(self.cdp(), session.as_deref(), ctx).await {
+                Ok(found) => read.merge(found),
+                Err(e) if index == 0 => return Err(e),
+                Err(_) => {}
+            }
+        }
+        Ok(read)
+    }
+
+    async fn call_secrets(&self, call: &str, args: Value) -> Res<()> {
+        for (index, (session, ctx)) in self.secret_contexts().await?.into_iter().enumerate() {
+            let params = json!({
+                "executionContextId": ctx,
+                "functionDeclaration": format!("function(values) {{ globalThis.__codebotSecrets?.{call}(values); }}"),
+                "arguments": [{ "value": args }],
+                "returnByValue": true,
+            });
+            match self.cdp().send("Runtime.callFunctionOn", params, session.as_deref()).await {
+                Ok(done) if done.get("exceptionDetails").is_none() => {}
+                Ok(_) => return err("The secret fields of the page could not be covered."),
+                Err(e) if index > 0 && is_gone_document(&e.to_string()) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn covered_screenshot(&self, target: Option<&Target>) -> Res<Vec<u8>> {
+        self.note_secrets().await?;
+        let values = json!(self.scrub().known_values());
+        let shot = match self.call_secrets("cover", values).await {
+            Ok(()) => self.screenshot_fit(target).await,
+            Err(e) => Err(e),
+        };
+        let _ = self.call_secrets("uncover", Value::Null).await;
+        shot
+    }
+
     /// TS `#elementClipEffect`: the element's border box plus 8 px, clipped to the viewport, in viewport (view)
     /// coordinates `(x, y, width, height)` after the element was scrolled into view. This is the rectangle TS gives
     /// Electron's `capturePage`.
@@ -2240,6 +2332,7 @@ impl Tab {
     /// TS `waitFor`: every given condition must hold (text anywhere in the page or frames, address, element target,
     /// `load` / `domcontentloaded` state); `dom-quiet` also waits for 250 ms without mutations in every document.
     pub async fn wait_for(&self, c: &WaitCondition, timeout: Duration) -> Res<()> {
+        let _ = self.note_secrets().await;
         {
             let scrub = self.scrub();
             if c.text.as_deref().is_some_and(|t| scrub.reveals(t)) || c.url.as_deref().is_some_and(|u| scrub.reveals(u)) {

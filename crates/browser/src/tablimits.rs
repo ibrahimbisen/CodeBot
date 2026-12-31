@@ -129,6 +129,11 @@ impl TabLimits {
     pub fn remove(&mut self, id: &str) {
         self.tabs.retain(|t| t.id != id);
     }
+    pub fn remove_with_context(&mut self, id: &str) -> Option<String> {
+        let context = self.get(id).and_then(|t| t.private_context.clone());
+        self.remove(id);
+        context.filter(|context| self.tabs.iter().all(|t| t.private_context.as_ref() != Some(context)))
+    }
     pub fn get(&self, id: &str) -> Option<&TabMeta> {
         self.tabs.iter().find(|t| t.id == id)
     }
@@ -568,6 +573,19 @@ mod tests {
         assert!(closed_tab_error(ClosedReason::Idle, "t1").contains("no agent used it for 1 minute"));
         assert!(closed_tab_error(ClosedReason::Limit, "t1").contains("least recently used free tab"));
         assert!(closed_tab_error(ClosedReason::Page, "t1").contains("window.close()"));
+    }
+
+    #[test]
+    fn a_private_context_ends_with_its_last_tab() {
+        let mut l = TabLimits::new();
+        for id in ["page", "popup"] {
+            l.insert(TabMeta { id: id.into(), private_session: true, private_context: Some("c1".into()), ..Default::default() });
+        }
+        l.insert(agent("other", "t1", 1));
+        assert_eq!(l.remove_with_context("popup"), None);
+        assert_eq!(l.remove_with_context("other"), None);
+        assert_eq!(l.remove_with_context("page").as_deref(), Some("c1"));
+        assert_eq!(l.remove_with_context("page"), None);
     }
 
     #[test]

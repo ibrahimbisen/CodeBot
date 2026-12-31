@@ -19,8 +19,12 @@
 use super::router::{
     AbortCourse, ApproveAnswer, BrowserAttention, CardVault, RequestedByPerson,
 };
-use crate::attention_approvals::registry::{AttentionPorts, AttentionRegistry, TakeoverAnswer};
-use crate::attention_approvals::vault::{CardFillStart, DeleteStart, delete_refused};
+use crate::attention_approvals::registry::{
+    AttentionPorts, AttentionRegistry, PortError, TakeoverAnswer,
+};
+use crate::attention_approvals::vault::{
+    CardFillStart, DeleteStart, LoginList, delete_refused, login_list_answer,
+};
 use crate::attention_approvals::{ApprovalFailure, Decision};
 use crate::attention_prompts::browser_takeover_error;
 use crate::tools::ToolError;
@@ -35,6 +39,13 @@ use tokio_util::sync::CancellationToken;
 pub trait AttentionCell: Send + Sync {
     /// Runs `f` once with the registry and its ports, one caller at a time.
     fn with_registry(&self, f: &mut dyn FnMut(&mut AttentionRegistry, &mut dyn AttentionPorts));
+    fn logins_for(
+        &self,
+        _origin: String,
+        _agent_id: Option<String>,
+    ) -> Option<BoxFuture<'static, Result<Option<Vec<Value>>, PortError>>> {
+        None
+    }
 }
 
 /// The Vault side of card fills (`vaultItems.cardSecret`, `cardFillApproved` and `approveCardFill`).
@@ -536,9 +547,21 @@ impl BrowserAttention for RegistryAttention {
         params: &'a Value,
     ) -> BoxFuture<'a, Result<Value, ToolError>> {
         Box::pin(async move {
-            self.step(|registry, ports| registry.list_vault_logins(ports, params))
+            let page = self
+                .step(|registry, ports| registry.login_list_page(ports, params))
                 .ok_or_else(Self::defect)?
-                .map_err(failure)
+                .map_err(failure)?;
+            let (origin, agent_id) = match page {
+                LoginList::Answer(answer) => return Ok(answer),
+                LoginList::Page { origin, agent_id } => (origin, agent_id),
+            };
+            match self.shared.cell.logins_for(origin, agent_id) {
+                Some(listed) => Ok(login_list_answer(listed.await)),
+                None => self
+                    .step(|registry, ports| registry.list_vault_logins(ports, params))
+                    .ok_or_else(Self::defect)?
+                    .map_err(failure),
+            }
         })
     }
 

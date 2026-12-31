@@ -72,6 +72,16 @@ fn registrable_domain(hostname: &str) -> Option<String> {
     psl::domain_str(&host).map(str::to_owned)
 }
 
+pub fn www_twin(origin: &str) -> Option<String> {
+    let page = website_url(origin)?;
+    let host = page.host_str()?;
+    let bare = host.strip_prefix("www.").unwrap_or(host);
+    registrable_domain(bare)?;
+    let twin = if bare == host { format!("www.{host}") } else { bare.to_owned() };
+    let port = page.port().map(|port| format!(":{port}")).unwrap_or_default();
+    Some(format!("{}://{twin}{port}", page.scheme()))
+}
+
 /// `websiteMatchesOrigin(website, origin)`.
 pub fn website_matches_origin(website: &VaultWebsite, origin: &str) -> bool {
     if website.autofill == VaultAutofill::Never {

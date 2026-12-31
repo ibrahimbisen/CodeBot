@@ -8,6 +8,7 @@ const KEPT_ENTRIES: usize = 100;
 const SNAPSHOT_ENTRIES: usize = 20;
 const STATUS_ERRORS: usize = 5;
 const ENTRY_TEXT: usize = 500;
+const KEPT_TEXT: usize = ENTRY_TEXT + 500;
 const ENTRY_URL: usize = 2_048;
 const TELL_COUNT_AFTER: Duration = Duration::from_millis(300);
 
@@ -53,6 +54,16 @@ impl PageLog {
 
     pub(super) fn clear(&mut self) {
         self.entries.clear();
+    }
+
+    fn take(&mut self) -> Vec<Value> {
+        self.entries.drain(..).collect()
+    }
+
+    fn put_back(&mut self, entries: Vec<Value>) {
+        for entry in entries.into_iter().rev().take(KEPT_ENTRIES.saturating_sub(self.entries.len())) {
+            self.entries.push_front(entry);
+        }
     }
 }
 
@@ -127,6 +138,10 @@ fn is_missing_site_icon(message: &PageMessage) -> bool {
     message.kind == "network" && url.is_some_and(|url| url.path() == "/favicon.ico")
 }
 
+fn shown_text(text: &str) -> String {
+    if js_len(text) > ENTRY_TEXT { format!("{}\u{2026}", js_slice(text, ENTRY_TEXT)) } else { text.to_string() }
+}
+
 fn plain_url(url: &str) -> Option<String> {
     let mut url = url::Url::parse(url).ok()?;
     let _ = url.set_username("");
@@ -149,7 +164,7 @@ impl BrowserApp {
 
     pub(super) fn note_page(&self, tab_id: &str, message: PageMessage) {
         let text = self.shell.redact(&message.text);
-        let text = if js_len(&text) > ENTRY_TEXT { format!("{}\u{2026}", js_slice(&text, ENTRY_TEXT)) } else { text };
+        let text = if js_len(&text) > KEPT_TEXT { js_slice(&text, KEPT_TEXT) } else { text };
         let mut entry = json!({
             "kind": message.kind,
             "level": message.level,
@@ -178,12 +193,28 @@ impl BrowserApp {
         }
     }
 
-    pub(super) async fn scrub_entries(&self, host_id: &str, mut entries: Vec<Value>) -> Vec<Value> {
+    pub(super) async fn mask_log(&self, tab_id: &str, host_id: &str) {
+        let entries = lock(&self.state).tab_mut(tab_id).map(|tab| tab.log.take()).unwrap_or_default();
+        let entries = self.mask_entries(host_id, entries, true).await;
+        if let Some(tab) = lock(&self.state).tab_mut(tab_id) {
+            tab.log.put_back(entries);
+        }
+    }
+
+    pub(super) async fn scrub_entries(&self, host_id: &str, entries: Vec<Value>) -> Vec<Value> {
+        let mut entries = self.mask_entries(host_id, entries, false).await;
+        for entry in &mut entries {
+            entry["message"] = json!(shown_text(entry["message"].as_str().unwrap_or_default()));
+        }
+        entries
+    }
+
+    async fn mask_entries(&self, host_id: &str, mut entries: Vec<Value>, known: bool) -> Vec<Value> {
         if entries.is_empty() {
             return entries;
         }
         let texts: Vec<Value> = entries.iter().flat_map(|entry| [entry["message"].clone(), entry["url"].clone()]).collect();
-        let Ok(scrubbed) = self.host_call("scrubTexts", json!({ "tabId": host_id, "texts": texts })).await else { return vec![] };
+        let Ok(scrubbed) = self.host_call("scrubTexts", json!({ "tabId": host_id, "texts": texts, "known": known })).await else { return vec![] };
         for (index, entry) in entries.iter_mut().enumerate() {
             entry["message"] = scrubbed["texts"][index * 2].clone();
             if entry.get("url").is_some() {
@@ -219,6 +250,16 @@ mod tests {
     }
 
     #[test]
+    fn a_long_message_is_masked_before_it_is_cut() {
+        let mut scrub = crate::scrub::CardValueScrub::new();
+        scrub.note_page_values(&crate::scrub::PageSecrets { values: vec!["5555 5555 5555 4444".to_string()], filled: true, ..Default::default() });
+        let text = format!("{} 5555 5555 5555 4444 end", "x".repeat(ENTRY_TEXT - 10));
+        let shown = shown_text(&scrub.text(&text));
+        assert!(!shown.contains("5555") && shown.contains("•••"), "{shown}");
+        assert_eq!(js_len(&shown_text(&"x".repeat(ENTRY_TEXT + 1))), ENTRY_TEXT + 1);
+    }
+
+    #[test]
     fn the_log_and_its_parts_stay_small() {
         let mut log = PageLog::default();
         for index in 0..250 {
@@ -230,6 +271,17 @@ mod tests {
         assert_eq!(log.status_errors().len(), STATUS_ERRORS);
         log.clear();
         assert!(log.for_snapshot().0.is_empty());
+    }
+
+    #[test]
+    fn entries_that_come_back_stay_before_the_newer_ones() {
+        let mut log = PageLog::default();
+        log.add(entry("error", "one"));
+        log.add(entry("error", "two"));
+        let taken = log.take();
+        log.add(entry("error", "three"));
+        log.put_back(taken);
+        assert_eq!(log.for_snapshot().0, vec![entry("error", "one"), entry("error", "two"), entry("error", "three")]);
     }
 
     #[test]

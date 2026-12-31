@@ -451,6 +451,46 @@ pub fn card_fill_approve_finish(
     Ok(true)
 }
 
+pub enum LoginList {
+    Answer(Value),
+    Page {
+        origin: String,
+        agent_id: Option<String>,
+    },
+}
+
+pub fn login_list_answer(listed: Result<Option<Vec<Value>>, PortError>) -> Value {
+    let listed = listed.map(|logins| logins.map(Value::from));
+    let unreadable = listed.as_ref().err().and_then(|f| f.sources.clone());
+    if listed.is_err() && unreadable.is_none() {
+        return browser_takeover_error(Some(
+            "The shared password vault could not be read. Use submit_secret without loginId.",
+        ));
+    }
+    let logins = match listed {
+        Err(failure) => Some(failure.logins.map_or_else(|| json!([]), |logins| *logins)),
+        Ok(logins) => logins,
+    };
+    let answer = match (unreadable, logins) {
+        (Some(sources), logins) => json!({
+            "connected": true,
+            "logins": logins,
+            "unreadable": sources,
+            "next": format!("CodeBot could not read the saved logins of {}, so this list can be incomplete. Tell the user which of them could not be read: the page of each password manager in Marketplace shows what to do. Use a listed login only when it is the account for the task; else use submit_secret without loginId.", sources.join(", ")),
+        }),
+        (None, None) => json!({
+            "connected": false,
+            "logins": [],
+            "next": "No password vault is connected. Use submit_secret without loginId.",
+        }),
+        (None, Some(logins)) if logins.as_array().is_some_and(Vec::is_empty) => {
+            json!({ "connected": true, "logins": logins, "next": NO_LOGIN_FOR_SITE })
+        }
+        (None, Some(logins)) => json!({ "connected": true, "logins": logins }),
+    };
+    text_result(&answer)
+}
+
 impl AttentionRegistry {
     /// `listVaultItems(params)`.
     pub fn list_vault_items(
@@ -774,6 +814,19 @@ impl AttentionRegistry {
         ports: &mut dyn AttentionPorts,
         params: &Value,
     ) -> Result<Value, AttentionFailure> {
+        match self.login_list_page(ports, params)? {
+            LoginList::Answer(answer) => Ok(answer),
+            LoginList::Page { origin, agent_id } => Ok(login_list_answer(
+                ports.logins_for(&origin, agent_id.as_deref()),
+            )),
+        }
+    }
+
+    pub fn login_list_page(
+        &mut self,
+        ports: &mut dyn AttentionPorts,
+        params: &Value,
+    ) -> Result<LoginList, AttentionFailure> {
         let args = parse_call(
             ports,
             "list_logins",
@@ -790,45 +843,17 @@ impl AttentionRegistry {
             _ => false,
         };
         let Some(tab) = tab.filter(|_| usable) else {
-            return Ok(browser_takeover_error(Some(
+            return Ok(LoginList::Answer(browser_takeover_error(Some(
                 &crate::attention_prompts::text("error.backend.browserTabNotFound"),
-            )));
+            ))));
         };
-        let listed = if self.options.has_password_vault {
-            ports
-                .logins_for(str_of(&tab, "url"), get_string(&tab, "ownerAgentId"))
-                .map(|logins| logins.map(Value::from))
-        } else {
-            Ok(None)
-        };
-        let unreadable = listed.as_ref().err().and_then(|f| f.sources.clone());
-        if listed.is_err() && unreadable.is_none() {
-            return Ok(browser_takeover_error(Some(
-                "The shared password vault could not be read. Use submit_secret without loginId.",
-            )));
+        if !self.options.has_password_vault {
+            return Ok(LoginList::Answer(login_list_answer(Ok(None))));
         }
-        let logins = match listed {
-            Err(failure) => Some(failure.logins.map_or_else(|| json!([]), |logins| *logins)),
-            Ok(logins) => logins,
-        };
-        let answer = match (unreadable, logins) {
-            (Some(sources), logins) => json!({
-                "connected": true,
-                "logins": logins,
-                "unreadable": sources,
-                "next": format!("CodeBot could not read the saved logins of {}, so this list can be incomplete. Tell the user which of them could not be read: the page of each password manager in Marketplace shows what to do. Use a listed login only when it is the account for the task; else use submit_secret without loginId.", sources.join(", ")),
-            }),
-            (None, None) => json!({
-                "connected": false,
-                "logins": [],
-                "next": "No password vault is connected. Use submit_secret without loginId.",
-            }),
-            (None, Some(logins)) if logins.as_array().is_some_and(Vec::is_empty) => {
-                json!({ "connected": true, "logins": logins, "next": NO_LOGIN_FOR_SITE })
-            }
-            (None, Some(logins)) => json!({ "connected": true, "logins": logins }),
-        };
-        Ok(text_result(&answer))
+        Ok(LoginList::Page {
+            origin: str_of(&tab, "url").to_string(),
+            agent_id: get_string(&tab, "ownerAgentId").map(str::to_string),
+        })
     }
 
     /// The first half of `cardVault(client, request, params).approve(cardId, page, frames)`: finds the card and asks the

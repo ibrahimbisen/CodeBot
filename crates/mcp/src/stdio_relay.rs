@@ -233,7 +233,10 @@ impl StdioMcpRelay {
             let shared = Arc::clone(&shared);
             tokio::spawn(async move {
                 loop {
-                    let Ok((stream, _)) = listener.accept().await else { continue };
+                    let Ok((stream, _)) = listener.accept().await else {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        continue;
+                    };
                     let connection = {
                         let shared = Arc::clone(&shared);
                         tokio::spawn(async move {

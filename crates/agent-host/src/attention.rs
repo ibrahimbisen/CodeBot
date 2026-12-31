@@ -34,9 +34,11 @@ use crate::request::scoped_payload;
 use codebot_bridge::server::Registry;
 use codebot_runtime::agent_client::{RequestId, ServerRequest};
 use codebot_runtime::attention_approvals::registry::{
-    AttentionOptions, AttentionPorts, AttentionRegistry, PromptResponder, SurfacedUiBlock,
+    AttentionOptions, AttentionPorts, AttentionRegistry, PortError, PromptResponder, SurfacedUiBlock,
 };
+use codebot_runtime::attention_approvals::takeovers::SecretWork;
 use codebot_runtime::attention_approvals::{ApprovalFailure, AwaitOptions, Decision, ToolAnswer};
+use codebot_runtime::tools::net::BoxFuture;
 use codebot_runtime::tools::net::browser::attention::{AttentionCell, CardFills, RegistryAttention};
 use serde_json::{Map, Value, json};
 use std::cell::Cell;
@@ -134,6 +136,7 @@ pub struct Attention {
     vault: std::sync::RwLock<Option<Arc<dyn vault::AgentVault>>>,
     /// The callers that wait for a tool approval, by the JSON text of its request id.
     waiters: Mutex<HashMap<String, oneshot::Sender<Decision>>>,
+    secret_waiters: Mutex<HashMap<u64, oneshot::Sender<Result<(), ApprovalFailure>>>>,
     /// When the timer task that is set will run (registry clock).
     wake: Mutex<Option<f64>>,
     clock: Mutex<Clock>,
@@ -173,6 +176,7 @@ impl Attention {
             browser: OnceLock::new(),
             vault: std::sync::RwLock::new(None),
             waiters: Mutex::default(),
+            secret_waiters: Mutex::default(),
             wake: Mutex::default(),
             clock: Mutex::new(clock),
         }
@@ -275,13 +279,14 @@ fn step_at<R>(
     };
     let attention = host.attention();
     let mut effects = ports::Effects::default();
-    let (out, ended, decisions, next_due) = {
+    let (out, ended, decisions, next_due, secret_work) = {
         let mut registry = lock(&attention.registry);
         let mut host_ports = ports::HostPorts::new(host, &attention.fills, &mut effects);
+        host_ports.defer_secret_work(!attention.manual());
         let now = due.map_or_else(|| attention.now_ms(), |due| attention.now_ms().max(due));
         registry.advance_to(&mut host_ports, now);
         let out = f(&mut registry, &mut host_ports);
-        (out, registry.take_takeover_results(), registry.take_decisions(), registry.next_due())
+        (out, registry.take_takeover_results(), registry.take_decisions(), registry.next_due(), registry.take_secret_work())
     };
     drop(mark);
     ports::flush(host, effects);
@@ -290,7 +295,31 @@ fn step_at<R>(
     }
     attention.deliver_decisions(decisions);
     attention.schedule(host, next_due);
+    for (id, work) in secret_work {
+        run_secret_work(host, id, work);
+    }
     Ok(out)
+}
+
+fn run_secret_work(host: &Arc<AgentHost>, id: u64, work: SecretWork) {
+    let mut worker = ports::SecretWorker::new(host);
+    let weak = Arc::downgrade(host);
+    let started = host.spawn(move |host| {
+        drop(host);
+        async move {
+            let done = tokio::task::spawn_blocking(move || work.run(&mut worker)).await.ok();
+            let Some(host) = weak.upgrade() else { return };
+            let finished = step(&host, |registry, ports| registry.finish_secret_work(ports, id, done));
+            let waiter = lock(&host.attention().secret_waiters).remove(&id);
+            if let (Some(waiter), Ok(finished)) = (waiter, finished) {
+                let _ = waiter.send(finished);
+            }
+        }
+    });
+    if !started {
+        lock(&host.attention().secret_waiters).remove(&id);
+        tracing::warn!("The secure input could not start.");
+    }
 }
 
 /// Fires the due timers (a step with no operation).
@@ -306,6 +335,14 @@ impl AttentionCell for HostCell {
         let Some(host) = self.0.upgrade() else { return };
         // A refused step leaves `f` unrun: the browser tools then fail as with no registry.
         let _ = step(&host, |registry, ports| f(registry, ports));
+    }
+
+    fn logins_for(&self, origin: String, agent_id: Option<String>) -> Option<BoxFuture<'static, Result<Option<Vec<Value>>, PortError>>> {
+        let vault = self.0.upgrade()?.attention().vault()?;
+        Some(Box::pin(async move {
+            let read = tokio::task::spawn_blocking(move || vault.logins_for(&origin, agent_id.as_deref())).await;
+            read.unwrap_or_else(|_| Err(PortError::plain("The password manager did not answer.")))
+        }))
     }
 }
 
@@ -632,12 +669,23 @@ pub fn attention_thread_ids(host: &Arc<AgentHost>) -> AgentResult<Vec<String>> {
 }
 
 /// `service.respondToBrowserSecret(parsed)`.
-pub fn respond_to_browser_secret(
+pub async fn respond_to_browser_secret(
     host: &Arc<AgentHost>,
     input: &codebot_runtime::attention_approvals::takeovers::SecretResponse,
 ) -> AgentResult<()> {
-    step(host, |registry, ports| registry.respond_to_browser_secret(ports, input, None))?
-        .map_err(|failure| failure_error(&failure))
+    let attention = host.attention();
+    let waiting = step(host, |registry, ports| {
+        let started = registry.start_browser_secret_answer(ports, input, None)?;
+        Ok(started.map(|id| {
+            let (sender, receiver) = oneshot::channel();
+            lock(&attention.secret_waiters).insert(id, sender);
+            receiver
+        }))
+    })?
+    .map_err(|failure: ApprovalFailure| failure_error(&failure))?;
+    let Some(receiver) = waiting else { return Ok(()) };
+    let answered = receiver.await.map_err(|_| AgentError::text("error.app.notReady"))?;
+    answered.map_err(|failure| failure_error(&failure))
 }
 
 /// `service.respondToBrowserTakeover(parsed, fromMember)`.
@@ -727,7 +775,7 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
         Box::pin(async move { list_pending_prompts(&host) })
     });
     channel(registry, host, RESPOND_TO_BROWSER_SECRET, parse_local_browser_secret_response, |host, input| {
-        Box::pin(async move { respond_to_browser_secret(&host, &input).map(|()| Value::Null) })
+        Box::pin(async move { respond_to_browser_secret(&host, &input).await.map(|()| Value::Null) })
     });
     channel(registry, host, RESPOND_TO_BROWSER_TAKEOVER, parse_browser_takeover_response, |host, input| {
         Box::pin(async move { respond_to_browser_takeover(&host, &input, false).map(|()| Value::Null) })

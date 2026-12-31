@@ -7,7 +7,11 @@ use std::{
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
+    time::Duration,
 };
+
+const CONNECT_LIMIT: Duration = Duration::from_secs(30);
+const NO_DATA_LIMIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(60) };
 
 pub struct Pin {
     pub platform: &'static str,
@@ -95,7 +99,13 @@ fn fetch_zip_limited(
     if let Some(parent) = part.parent() {
         fs::create_dir_all(parent)?;
     }
-    let resp = ureq::get(url).config().tls_config(codebot_tls::for_ureq()).build().call()?;
+    let resp = ureq::get(url)
+        .config()
+        .tls_config(codebot_tls::for_ureq())
+        .timeout_connect(Some(CONNECT_LIMIT))
+        .timeout_per_read(Some(NO_DATA_LIMIT))
+        .build()
+        .call()?;
     let total = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
     let mut reader = resp.into_body().into_reader();
     let mut file = fs::File::create(part)?;
@@ -768,6 +778,27 @@ mod tests {
         let e = install_headless_shell(&root, &pin, &url, &|_, _| {}).unwrap_err().to_string();
         assert!(e.contains("larger than the published file"), "{e}");
         assert!(!shell_dir(&root, &pin).exists() && !root.join(VERSION).join("headless-shell-test-os.zip.part").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_download_that_gets_no_more_data_ends() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!("http://127.0.0.1:{}/half.zip", listener.local_addr().unwrap().port());
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut b = [0u8; 4096];
+            let _ = s.read(&mut b);
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nhalf");
+            let _ = wait.recv_timeout(Duration::from_secs(30));
+        });
+        let root = scratch("half");
+        let begin = std::time::Instant::now();
+        assert!(install_headless_shell(&root, &test_pin(&"0".repeat(64), 1000), &url, &|_, _| {}).is_err());
+        assert!(begin.elapsed() < Duration::from_secs(20));
+        drop(done);
+        server.join().unwrap();
         let _ = fs::remove_dir_all(&root);
     }
 
