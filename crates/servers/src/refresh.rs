@@ -665,6 +665,10 @@ impl Inner {
         }
     }
 
+    pub(crate) fn forget_usage_limit_waits(&self) {
+        self.refresh().usage_limit_waits.clear();
+    }
+
     fn refresh_usage_limits_later(self: &Arc<Self>, server_id: &str) {
         if !self.refresh().usage_limit_waits.insert(server_id.to_string()) {
             return;
@@ -875,6 +879,17 @@ impl Inner {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::manager::{ManagerConfig, RemoteServerManager};
+
+    struct Cipher;
+    impl crate::store::TokenCipher for Cipher {
+        fn encrypt(&self, value: &str) -> crate::error::Outcome<Vec<u8>> {
+            Ok(value.as_bytes().to_vec())
+        }
+        fn decrypt(&self, value: &[u8]) -> crate::error::Outcome<String> {
+            Ok(String::from_utf8_lossy(value).into_owned())
+        }
+    }
 
     #[test]
     fn colors_are_put_on_agents_and_members_as_in_typescript() {
@@ -939,6 +954,21 @@ mod tests {
         assert!(marked(40, 100_000));
         assert!(!marked(40, 1_000), "a short chat is whole");
         assert!(!marked(100, 100_000), "a window knows the limit of the messages");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stopped_connection_frees_the_wait_for_the_usage_limits() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = ManagerConfig::new(folder.path().join("servers.json"), Arc::new(Cipher), codebot_app_services::AppServices::default());
+        let manager = RemoteServerManager::new(config);
+        let inner = &manager.0;
+        inner.refresh_usage_limits_later("host-1");
+        assert!(inner.refresh().usage_limit_waits.contains("host-1"));
+        inner.stop_stream();
+        assert!(inner.refresh().usage_limit_waits.is_empty());
+        inner.refresh_usage_limits_later("host-1");
+        tokio::time::sleep(USAGE_LIMIT_READ_DELAY + Duration::from_secs(1)).await;
+        assert!(inner.refresh().usage_limit_waits.is_empty());
     }
 
     #[test]

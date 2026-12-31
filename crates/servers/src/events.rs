@@ -401,6 +401,7 @@ impl Inner {
 
     /// `stop()`.
     pub(crate) fn stop_stream(&self) {
+        self.forget_usage_limit_waits();
         let mut stream = self.stream();
         stream.enabled = false;
         for (_, controller) in stream.controllers.drain() {
