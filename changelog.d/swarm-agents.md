@@ -11,14 +11,15 @@
 - The result of work in a group chat, a routine and a message from another computer no longer get lost when one save
   fails. CodeBot tries again and sends each one once.
 - The end of an agent program shows the real cause and its last output.
+- A chat no longer stays busy when its agent program ends while a turn starts.
 - A Claude chat goes on after its new settings could not start once, and a cut connection shows as an error.
 - A provider account shows its correct state after you sign out, connect it again or stop a sign-in.
 - When CodeBot cannot remove a custom provider, the agents that use it keep their model.
 - Web search and live voice follow the sharing rules of the computer. An agent of a member uses the member's own
-  ChatGPT account when the owner does not lend an account.
+  ChatGPT account, also when the agent itself runs on Claude.
 - When CodeBot cannot read the file with the owners of the provider accounts, it does not use the added accounts and
   tells you what to do.
 - In a Strict project that uses containers, a new chat no longer stops the work of another agent of the project.
-- Pi can use its own sign-in in a Strict project.
+- Pi can use its own sign-in in a Strict project, and it can renew this sign-in in a Normal project too.
 - Older turns of a Claude chat show again when a later message has a cut emoji.
 - A question of a Muse agent stays open for a late answer.

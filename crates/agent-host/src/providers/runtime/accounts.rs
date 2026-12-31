@@ -544,7 +544,8 @@ impl ProviderRuntime {
         let plan_account = self.codex_plan_account_in_place_of_key().filter(allowed);
         let chosen = self.live_voice_account().filter(allowed);
         let usable = if plan_account.is_some() && chosen.as_deref() == Some(DEFAULT_ACCOUNT) { None } else { chosen };
-        usable.or(own_account).or(plan_account).or(agent_account)
+        let of_person = || self.plan_accounts("codex").into_iter().find(|account| owned_by_person(account) && allowed(account));
+        usable.or(own_account).or_else(of_person).or(plan_account).or(agent_account)
     }
 
     /// `codexPlanAccountInPlaceOfKey()`: the first connected plan account while the own Codex sign-in is an API key.

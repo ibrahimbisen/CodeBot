@@ -551,7 +551,17 @@ async fn a_web_search_and_a_voice_call_use_only_an_account_that_the_agent_may_us
     providers.set_live_voice_account(Some(&of_host)).expect("saved");
     assert_eq!(used("agent-of-host", "default"), (of_host.clone(), false));
     assert_eq!(used("agent-of-member", &of_member), (of_member.clone(), false));
-    assert!(used("agent-of-member", "default").1);
+    let connected = || providers.person_rows().iter().any(|row| row["id"] == of_member.as_str() && row["state"] == "connected");
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !connected() {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the account of the member connects in 30 seconds");
+    let claude = json!({ "id": "agent-of-member", "provider": "claude" });
+    assert_eq!(providers.live_voice_account_id(Some(&claude)), Some(of_member.clone()));
+    assert!(account_block("agent-of-member", "codex", None).is_some());
     providers.set_live_voice_account(Some(&of_member)).expect("saved");
     assert_eq!(used("agent-of-host", "default"), ("default".to_string(), false));
     set_person_accounts_source(None);
