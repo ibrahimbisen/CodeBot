@@ -31,6 +31,7 @@ the Team API). Server mode uses this path and adds no second one.
 | Velm boards of the host (read-only: state, board list, a picture of one board) | `velm-v1` | `crates/host/src/api_routes/velm.rs` | none (the phone app) |
 | Voice server of the host for dictation and spoken replies of another computer | `voice-server-v1` | `crates/host/src/api_routes/voice_server.rs` | `crates/voice/src/joined.rs` |
 | Working style | `working-style-v1` | `route-working-style.ts` | `reply-handlers.ts` |
+| Agents may open threads | `agent-thread-opening-v1` | `crates/host/src/api_routes/agent_settings.rs` | `crates/core/src/prefs/remote.rs` |
 | Folder lock level | `projects-v1` (access level of the project) | enforced by the engine on the server | none needed |
 | Status of the engine and usage | existing `/v1/agents/status` and usage routes | existing | existing |
 

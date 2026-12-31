@@ -1213,6 +1213,8 @@
  "error.project.sharingUnknownChat": "One of the selected chats no longer exists. Open the list again.",
  "error.project.sharingUnknownMember": "One of these people is not a member of this server, or is an owner or admin who already has access.",
  "error.project.terminalUnavailable": "Terminals are not available in this version of the app.",
+ "error.project.threadOpeningInvalid": "Choose when agents may open threads.",
+ "error.project.threadOpeningUnsupported": "This server does not have the setting for opening threads. Update the server.",
  "error.project.workingStyleInvalid": "The working style must be a text of at most 8,000 characters.",
  "error.project.workingStyleUnsupported": "This server does not have the working style setting. Update the server.",
  "error.project.workspaceOutside": "The workspace of a project agent must be a project folder or a folder in one. Choose a different folder.",

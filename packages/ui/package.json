@@ -321,6 +321,7 @@
     "./features/settings/NotificationMatrix": "./src/features/settings/NotificationMatrix.tsx",
     "./features/settings/KeyboardShortcutsSettings": "./src/features/settings/KeyboardShortcutsSettings.tsx",
     "./features/settings/keyboard-shortcuts": "./src/features/settings/keyboard-shortcuts.ts",
+    "./features/settings/AgentThreadOpeningSelect": "./src/features/settings/AgentThreadOpeningSelect.tsx",
     "./features/settings/ReplyRuleField": "./src/features/settings/ReplyRuleField.tsx",
     "./features/settings/ReplyViewSelect": "./src/features/settings/ReplyViewSelect.tsx",
     "./features/settings/SendShortcutSelect": "./src/features/settings/SendShortcutSelect.tsx",
