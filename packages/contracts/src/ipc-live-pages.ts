@@ -51,6 +51,7 @@ export interface LivePageState {
   kind: "app" | "doc" | null;
   phase: LivePagePhase;
   canEdit: boolean;
+  keptChanges?: boolean | undefined;
 }
 
 export interface LivePageWindowInput {
@@ -171,6 +172,7 @@ export function parseLivePageState(value: unknown): LivePageState | null {
   const phase = LIVE_PAGE_PHASES.find((known) => known === value.phase);
   if ((kind !== "app" && kind !== "doc" && kind !== null) || phase === undefined) return null;
   const state: LivePageState = { path: value.path, name: value.name, kind, phase, canEdit: value.canEdit };
+  if (value.keptChanges === true) state.keptChanges = true;
   const surface = LIVE_PAGE_SURFACES.find((known) => known === value.surface);
   return surface ? { ...state, surface } : state;
 }

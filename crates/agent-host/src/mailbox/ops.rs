@@ -162,6 +162,8 @@ pub enum KeptDraft {
     Type,
 }
 
+const UNFINISHED_TRANSFER_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
 fn voice_transfer_id(message_id: &str) -> String {
     format!("voice-{message_id}")
 }
@@ -975,7 +977,11 @@ impl Mailbox {
         let mut kept = retained;
         kept.extend(skipped_drafts);
         let files = self.files.clone();
-        if let Err(error) = io.run(move || files.reset_drafts(&kept)).await {
+        let reset = move || {
+            files.remove_unfinished_transfers(UNFINISHED_TRANSFER_AGE);
+            files.reset_drafts(&kept)
+        };
+        if let Err(error) = io.run(reset).await {
             tracing::warn!(error = %error.message, "The files of an old draft could not be removed.");
         }
         self.drain_file_deletion_outbox(io).await?;
@@ -993,7 +999,8 @@ impl Mailbox {
         for item in pending.as_array().cloned().unwrap_or_default() {
             let id = s(&item, "id").to_string();
             let path = PathBuf::from(s(&item, "path"));
-            let removed = io.run(move || rm(&path)).await;
+            let files = self.files.clone();
+            let removed = io.run(move || files.remove_managed_file(&path)).await;
             let removed = removed.and_then(|()| {
                 self.with(|store| store.db().with(|db| mailbox_projection::complete_file_deletion(db.connection(), &id)))
             });
