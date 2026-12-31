@@ -360,6 +360,7 @@ pub(super) struct PendingTakeover {
     pub released: Option<Value>,
     pub subagent: bool,
     pub handle: Option<String>,
+    pub shown: bool,
 }
 
 pub(super) struct HeldTakeoverResult {
@@ -739,7 +740,8 @@ impl AttentionRegistry {
         let approvals = self.approvals.local_approvals(ports, agent_id);
         let mut takeovers = Vec::new();
         for index in 0..self.takeovers.len() {
-            if str_of(&self.takeovers[index].1.request, "agentId") != agent_id {
+            let takeover = &self.takeovers[index].1;
+            if !takeover.shown || str_of(&takeover.request, "agentId") != agent_id {
                 continue;
             }
             if self.takeovers[index].1.handle.is_none() {
@@ -826,14 +828,13 @@ impl AttentionRegistry {
     /// `runtimeAttention()`.
     pub fn runtime_attention(&self) -> Value {
         let max = limit("runtimeAttention");
-        let complete = self.prompts.len() + self.approvals.len() + self.takeovers.len() <= max;
+        let shown = || self.takeovers.iter().filter(|(_, t)| t.shown);
+        let complete = self.prompts.len() + self.approvals.len() + shown().count() <= max;
         let prompts: Vec<Value> = self.pending_prompts().into_iter().take(max).collect();
         let mut remaining = max - prompts.len();
         let approvals = self.approvals.compact_approvals(remaining);
         remaining -= approvals.len();
-        let takeovers: Vec<Value> = self
-            .takeovers
-            .iter()
+        let takeovers: Vec<Value> = shown()
             .take(remaining)
             .map(|(_, t)| t.request.clone())
             .collect();

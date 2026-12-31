@@ -572,8 +572,14 @@ async fn a_sign_in_does_not_stop_the_other_chats() {
     let folder = tempfile::tempdir().unwrap();
     let (host, slow, call, mut events) = asked_for_a_password(folder.path());
     other_chats_go_on(&host).await;
+    let cards = || {
+        let attention = attention::step(&host, |registry, _| registry.runtime_attention()).unwrap();
+        attention["pendingBrowserTakeovers"].as_array().map(Vec::len)
+    };
+    assert_eq!(cards(), Some(0));
     slow.prepare.0.send(()).unwrap();
     let request = events.recv().await.unwrap();
+    assert_eq!(cards(), Some(1));
     let response = attention::parse_local_browser_secret_response(
         &json!({ "requestId": request["requestId"], "agentId": "a1", "decision": "submit", "secret": "correct horse" }),
     )

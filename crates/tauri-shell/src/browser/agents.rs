@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use super::service::Service;
 
-const SECRET_LIMIT: Duration = Duration::from_secs(60);
+const SECRET_LIMIT: Duration = Duration::from_secs(180);
 
 pub(super) struct AgentPort(pub(super) Arc<Service>);
 
@@ -173,8 +173,7 @@ impl AgentBrowser for AgentPort {
     }
 }
 
-/// Runs the future on the app's runtime and waits for it on this thread (the attention ports are not async). The work
-/// and the wait end after 60 s.
+/// Runs the future on the app's runtime and waits for it on this thread (the attention ports are not async).
 fn blocking<T: Send + 'static>(work: impl std::future::Future<Output = T> + Send + 'static) -> Result<T, Option<String>> {
     blocking_for(SECRET_LIMIT, work)
 }

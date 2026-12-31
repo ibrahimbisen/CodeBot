@@ -604,6 +604,7 @@ impl AttentionRegistry {
             released: None,
             subagent,
             handle: None,
+            shown: false,
         };
         match self.takeover_index(&request_id) {
             Some(index) => self.takeovers[index].1 = pending,
@@ -905,6 +906,9 @@ impl AttentionRegistry {
                 ),
             );
         } else {
+            if let Some(pending) = self.takeover_mut(oid) {
+                pending.shown = true;
+            }
             ports.mark_needs_attention(&show.turn_id);
             let request = self.takeover_by_oid(oid).expect("takeover").request.clone();
             ports.emit(&json!({ "type": "browser-takeover-requested", "request": request }));
@@ -1226,6 +1230,9 @@ impl AttentionRegistry {
         ports
             .begin_takeover(&tab)
             .map_err(|message| ApprovalFailure::Failed(message.unwrap_or_default()))?;
+        if let Some(pending) = self.takeover_mut(oid) {
+            pending.shown = true;
+        }
         let request = self
             .takeover_by_oid(oid)
             .map(|t| t.request.clone())

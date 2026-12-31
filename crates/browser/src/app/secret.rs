@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 const STEP_LIMIT: Duration = Duration::from_secs(10);
+const QUEUE_LIMIT: Duration = Duration::from_secs(60);
+const RUN_LIMIT: Duration = Duration::from_secs(60);
 const NEXT_PAGE_LIMIT: Duration = Duration::from_secs(5);
 const NEXT_PAGE_POLL: Duration = Duration::from_millis(50);
 const RELOAD_MS: u64 = 10_000;
@@ -160,6 +162,7 @@ struct SecretRun {
     app: Weak<BrowserApp>,
     tab_id: String,
     documents: u64,
+    guarded: bool,
     ended: bool,
 }
 
@@ -175,6 +178,14 @@ impl Drop for SecretRun {
             tab.log.clear();
         }
         app.emit_changed();
+        if self.guarded {
+            let (runtime, tab_id) = (app.rt.clone(), self.tab_id.clone());
+            runtime.spawn(async move {
+                let service = &app;
+                let end = service.enqueue(&tab_id, |host_id| async move { service.host_call("secretGuardEnd", json!({ "tabId": host_id })).await });
+                let _ = end.await;
+            });
+        }
     }
 }
 
@@ -402,46 +413,62 @@ impl BrowserApp {
     }
 
     async fn enter_secret(&self, handle: &str, tab_id: &str, secret: &str, vault: bool, code: Option<&str>) -> AppResult<&'static str> {
-        self.enqueue(tab_id, |host_id| async move {
-            let prepared = lock(&self.secrets).remove(handle).ok_or_else(|| AppError::new(EXPIRED))?;
-            let entry = &prepared;
-            let values = entry.values(secret, vault, code)?;
-            let mut secrets = vec![secret.to_string()];
-            secrets.extend(code.filter(|_| entry.with_code).map(str::to_string));
-            let (values, secrets) = (&values, &secrets);
-            self.require_isolated(&entry.tab_id, &entry.form.origin)?;
-            if vault && self.agent_code_reaches(&entry.tab_id, std::slice::from_ref(&entry.form.origin)) {
-                return Err(AppError::new(PAGE_CHANGED));
-            }
-            let mut run = {
-                let mut s = lock(&self.state);
-                let tab = s.tab_mut(&entry.tab_id).filter(|tab| tab.documents == entry.documents).ok_or_else(|| AppError::new(EXPIRED))?;
-                tab.secret_running = true;
-                tab.secret_blocked = false;
-                tab.preview = None;
-                SecretRun { app: self.me.clone(), tab_id: entry.tab_id.clone(), documents: entry.documents, ended: false }
-            };
-            self.end_remote_views(&host_id, VIEW_CHANGED);
-            if vault && let Err(error) = self.host_call("secretGuardStart", json!({ "tabId": host_id, "secrets": secrets })).await {
-                let _ = self.host_call("secretGuardEnd", json!({ "tabId": host_id })).await;
-                run.ended = true;
-                return Err(error);
-            }
-            let entered = self.enter_and_clear(entry, &host_id, values, secrets, vault).await;
-            let mut leaked = self.secret_was_blocked(entry);
-            if vault {
-                leaked |= self.host_call("secretGuardEnd", json!({ "tabId": host_id })).await.is_ok_and(|end| end["leaked"] == json!(true));
-            }
-            if self.secret_page_ended(entry) {
-                let _ = self.host_call("historyClear", json!({ "tabId": host_id })).await;
-                self.refresh_history(&entry.tab_id).await;
-            }
+        let (starts, started) = tokio::sync::oneshot::channel();
+        let work = self.enqueue(tab_id, |host_id| async move {
+            let _ = starts.send(());
+            let run = self.run_secret(handle, host_id, secret, vault, code);
+            tokio::time::timeout(RUN_LIMIT, run).await.map_err(|_| AppError::new(SUBMIT_TIMED_OUT))?
+        });
+        tokio::pin!(work);
+        tokio::select! {
+            biased;
+            _ = started => {}
+            done = &mut work => return done,
+            () = tokio::time::sleep(QUEUE_LIMIT) => return Err(AppError::new(SUBMIT_TIMED_OUT)),
+        }
+        work.await
+    }
+
+    async fn run_secret(&self, handle: &str, host_id: String, secret: &str, vault: bool, code: Option<&str>) -> AppResult<&'static str> {
+        let prepared = lock(&self.secrets).remove(handle).ok_or_else(|| AppError::new(EXPIRED))?;
+        let entry = &prepared;
+        let values = entry.values(secret, vault, code)?;
+        let mut secrets = vec![secret.to_string()];
+        secrets.extend(code.filter(|_| entry.with_code).map(str::to_string));
+        let (values, secrets) = (&values, &secrets);
+        self.require_isolated(&entry.tab_id, &entry.form.origin)?;
+        if vault && self.agent_code_reaches(&entry.tab_id, std::slice::from_ref(&entry.form.origin)) {
+            return Err(AppError::new(PAGE_CHANGED));
+        }
+        let mut run = {
+            let mut s = lock(&self.state);
+            let tab = s.tab_mut(&entry.tab_id).filter(|tab| tab.documents == entry.documents).ok_or_else(|| AppError::new(EXPIRED))?;
+            tab.secret_running = true;
+            tab.secret_blocked = false;
+            tab.preview = None;
+            SecretRun { app: self.me.clone(), tab_id: entry.tab_id.clone(), documents: entry.documents, guarded: vault, ended: false }
+        };
+        self.end_remote_views(&host_id, VIEW_CHANGED);
+        if vault && let Err(error) = self.host_call("secretGuardStart", json!({ "tabId": host_id, "secrets": secrets })).await {
+            let _ = self.host_call("secretGuardEnd", json!({ "tabId": host_id })).await;
+            run.guarded = false;
             run.ended = true;
-            self.refresh_info(&entry.tab_id, &host_id).await;
-            entered?;
-            Ok(if leaked { "takeover" } else { "submitted" })
-        })
-        .await
+            return Err(error);
+        }
+        let entered = self.enter_and_clear(entry, &host_id, values, secrets, vault).await;
+        let mut leaked = self.secret_was_blocked(entry);
+        if vault {
+            leaked |= self.host_call("secretGuardEnd", json!({ "tabId": host_id })).await.is_ok_and(|end| end["leaked"] == json!(true));
+            run.guarded = false;
+        }
+        if self.secret_page_ended(entry) {
+            let _ = self.host_call("historyClear", json!({ "tabId": host_id })).await;
+            self.refresh_history(&entry.tab_id).await;
+        }
+        run.ended = true;
+        self.refresh_info(&entry.tab_id, &host_id).await;
+        entered?;
+        Ok(if leaked { "takeover" } else { "submitted" })
     }
 
     async fn enter_and_clear(&self, entry: &SecretEntry, host_id: &str, values: &[String], secrets: &[String], vault: bool) -> AppResult<()> {
