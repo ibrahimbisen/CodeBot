@@ -98,6 +98,7 @@ impl ToolEnv for FakeEnv {
         Gate {
             features: FEATURES.iter().map(|feature| ((*feature).to_string(), !off.contains(feature))).collect(),
             browser: self.state.get("browser") != Some(&json!(false)),
+            ..Gate::default()
         }
     }
     fn emit_error(&self, code: &str, error: &ToolError, _agent_id: Option<&str>) {
