@@ -23,6 +23,15 @@ struct SentChat {
     bytes: usize,
 }
 
+pub struct ListEvent {
+    chat: String,
+    state: String,
+    head: Value,
+    messages: Vec<Value>,
+    hashes: Vec<Hash>,
+    bytes: usize,
+}
+
 #[derive(Default)]
 pub struct SentConversations {
     chats: VecDeque<SentChat>,
@@ -75,14 +84,10 @@ fn hex(hash: &[u8]) -> String {
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-impl SentConversations {
-    pub fn clear(&mut self) {
-        self.chats.clear();
-    }
-
-    pub fn changes(&mut self, event: &Value) -> Option<Value> {
-        let chat = chat_of(event)?;
-        let messages = list_of(event)?;
+impl ListEvent {
+    pub fn of(mut event: Value) -> Option<Self> {
+        let chat = chat_of(&event)?;
+        let Value::Array(messages) = std::mem::replace(list_mut(&mut event)?, json!([])) else { return None };
         let mut bytes = 0;
         let hashes: Vec<Hash> = messages
             .iter()
@@ -92,22 +97,30 @@ impl SentConversations {
                 Sha256::digest(text.as_bytes()).into()
             })
             .collect();
-        let mut head = event.clone();
-        *list_mut(&mut head)? = json!([]);
         let mut state = Sha256::new();
-        state.update(stringify(&head).as_bytes());
+        state.update(stringify(&event).as_bytes());
         for hash in &hashes {
             state.update(hash);
         }
         let mut state = hex(&state.finalize());
         state.truncate(STATE_LENGTH);
+        Some(Self { chat, state, head: event, messages, hashes, bytes })
+    }
+}
 
-        let before = self.chats.iter().position(|sent| sent.chat == chat).and_then(|at| self.chats.remove(at));
+impl SentConversations {
+    pub fn clear(&mut self) {
+        self.chats.clear();
+    }
+
+    pub fn changes(&mut self, list: &ListEvent) -> Value {
+        let ListEvent { chat, state, head, messages, hashes, bytes } = list;
+        let before = self.chats.iter().position(|sent| sent.chat == *chat).and_then(|at| self.chats.remove(at));
         let known: HashMap<Hash, usize> =
             before.iter().flat_map(|sent| sent.messages.iter().enumerate()).map(|(at, hash)| (*hash, at)).collect();
         let mut parts: Vec<Value> = Vec::new();
         let mut run: Option<(usize, usize)> = None;
-        for (message, hash) in messages.iter().zip(&hashes) {
+        for (message, hash) in messages.iter().zip(hashes) {
             match (known.get(hash).copied(), run) {
                 (Some(at), Some((from, count))) if at == from + count => run = Some((from, count + 1)),
                 (Some(at), earlier) => {
@@ -123,7 +136,7 @@ impl SentConversations {
         }
         parts.extend(run.map(|(from, count)| json!([from, count])));
 
-        self.chats.push_back(SentChat { chat, state: state.clone(), messages: hashes, bytes });
+        self.chats.push_back(SentChat { chat: chat.clone(), state: state.clone(), messages: hashes.clone(), bytes: *bytes });
         let mut forget = Vec::new();
         while self.chats.len() > 1
             && (self.chats.len() > SENT_CHATS_LIMIT || self.chats.iter().map(|sent| sent.bytes).sum::<usize>() > SENT_BYTES_LIMIT)
@@ -137,9 +150,9 @@ impl SentConversations {
         if !forget.is_empty() {
             changes.insert("forget".into(), json!(forget));
         }
-        changes.insert("event".into(), head);
+        changes.insert("event".into(), head.clone());
         changes.insert("messages".into(), Value::Array(parts));
-        Some(Value::Object(changes))
+        Value::Object(changes)
     }
 }
 
@@ -195,6 +208,10 @@ impl ReceivedConversations {
 mod tests {
     use super::*;
 
+    fn changes(sent: &mut SentConversations, event: &Value) -> Value {
+        sent.changes(&ListEvent::of(event.clone()).unwrap())
+    }
+
     fn message(id: usize, text: &str) -> Value {
         json!({ "id": format!("m{id}"), "turnId": "t1", "author": "assistant", "text": text, "status": "completed" })
     }
@@ -231,7 +248,7 @@ mod tests {
             task,
             conversation("a", 6, long(0, 100)),
         ] {
-            let changes = sent.changes(&event).unwrap();
+            let changes = changes(&mut sent, &event);
             assert_eq!(received.read(&changes), Received::Event(event));
         }
     }
@@ -239,8 +256,8 @@ mod tests {
     #[test]
     fn a_new_message_costs_only_that_message() {
         let mut sent = SentConversations::default();
-        let first = stringify(&sent.changes(&conversation("a", 1, long(0, 100))).unwrap()).len();
-        let next = sent.changes(&conversation("a", 2, long(1, 101))).unwrap();
+        let first = stringify(&changes(&mut sent, &conversation("a", 1, long(0, 100)))).len();
+        let next = changes(&mut sent, &conversation("a", 2, long(1, 101)));
         assert_eq!(next["messages"], json!([[1, 99], long(100, 101)[0]]));
         assert!(first > 150_000 && stringify(&next).len() < 2_200, "{first} {}", stringify(&next).len());
     }
@@ -258,7 +275,7 @@ mod tests {
         };
         let mut sizes = Vec::new();
         for event in [list("one"), list("two"), list("two")] {
-            let changes = sent.changes(&event).unwrap();
+            let changes = changes(&mut sent, &event);
             sizes.push(stringify(&changes).len());
             assert_eq!(received.read(&changes), Received::Event(event));
         }
@@ -269,15 +286,42 @@ mod tests {
     fn a_client_that_missed_a_state_notices_it() {
         let mut sent = SentConversations::default();
         let mut received = ReceivedConversations::default();
-        let first = sent.changes(&conversation("a", 1, long(0, 3))).unwrap();
-        let missed = sent.changes(&conversation("a", 2, long(0, 4))).unwrap();
-        let next = sent.changes(&conversation("a", 3, long(0, 5))).unwrap();
+        let first = changes(&mut sent, &conversation("a", 1, long(0, 3)));
+        let missed = changes(&mut sent, &conversation("a", 2, long(0, 4)));
+        let next = changes(&mut sent, &conversation("a", 3, long(0, 5)));
         assert!(matches!(received.read(&first), Received::Event(_)));
         assert_eq!(received.read(&next), Received::Lost);
         assert_eq!(ReceivedConversations::default().read(&missed), Received::Lost);
         sent.clear();
         let whole = conversation("a", 4, long(0, 6));
-        assert_eq!(received.read(&sent.changes(&whole).unwrap()), Received::Event(whole));
+        assert_eq!(received.read(&changes(&mut sent, &whole)), Received::Event(whole));
+    }
+
+    #[test]
+    fn an_agent_that_a_person_may_not_see_any_more_leaves_the_list() {
+        let mut sent = SentConversations::default();
+        let mut received = ReceivedConversations::default();
+        let agent = |id: &str| json!({ "id": id, "preview": format!("text of {id}") });
+        let all = json!({ "type": "agents-changed", "agents": [agent("a"), agent("secret"), agent("b")] });
+        let fewer = json!({ "type": "agents-changed", "agents": [agent("a"), agent("b")] });
+        assert_eq!(received.read(&changes(&mut sent, &all)), Received::Event(all.clone()));
+        let change = changes(&mut sent, &fewer);
+        assert!(!stringify(&change).contains("secret"));
+        assert_eq!(received.read(&change), Received::Event(fewer));
+        let change = changes(&mut sent, &all);
+        assert_eq!(change["messages"], json!([[0, 1], agent("secret"), [1, 1]]));
+        assert_eq!(received.read(&change), Received::Event(all));
+    }
+
+    #[test]
+    fn the_shared_example_is_what_the_host_sends() {
+        let example: Value = serde_json::from_str(include_str!("../tests/fixtures/conversation-changes.json")).unwrap();
+        let mut sent = SentConversations::default();
+        let mut received = ReceivedConversations::default();
+        for step in example.as_array().unwrap() {
+            assert_eq!(changes(&mut sent, &step["event"]), step["changes"]);
+            assert_eq!(received.read(&step["changes"]), Received::Event(step["event"].clone()));
+        }
     }
 
     #[test]
@@ -287,12 +331,12 @@ mod tests {
         for round in 0..3 {
             for agent in 0..SENT_CHATS_LIMIT + 10 {
                 let event = conversation(&format!("a{agent}"), round, long(round, round + 2));
-                assert_eq!(received.read(&sent.changes(&event).unwrap()), Received::Event(event));
+                assert_eq!(received.read(&changes(&mut sent, &event)), Received::Event(event));
                 assert!(received.chats.len() <= SENT_CHATS_LIMIT);
             }
         }
         let large = |id| vec![message(id, &"x".repeat(SENT_BYTES_LIMIT))];
-        assert!(matches!(received.read(&sent.changes(&conversation("b", 1, large(1))).unwrap()), Received::Event(_)));
+        assert!(matches!(received.read(&changes(&mut sent, &conversation("b", 1, large(1)))), Received::Event(_)));
         assert_eq!((sent.chats.len(), received.chats.len()), (1, 1));
     }
 
@@ -301,9 +345,9 @@ mod tests {
         let mut sent = SentConversations::default();
         let mut received = ReceivedConversations::default();
         let delta = json!({ "type": "conversation-delta", "agentId": "a", "delta": "x" });
-        assert_eq!(sent.changes(&delta), None);
+        assert!(ListEvent::of(delta.clone()).is_none());
         assert_eq!(received.read(&delta), Received::Other);
-        let mut far = sent.changes(&conversation("a", 1, long(0, 2))).unwrap();
+        let mut far = changes(&mut sent, &conversation("a", 1, long(0, 2)));
         far["messages"] = json!([[0, 1]]);
         assert_eq!(received.read(&far), Received::Lost);
         far["messages"] = json!([[u64::MAX, u64::MAX]]);

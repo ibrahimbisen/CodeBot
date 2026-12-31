@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { isDynamicRecord } from "@codebot/contracts/runtime-values";
 import type { TeamProtocolV2Json } from "@codebot/contracts/team-protocol";
 import { ReceivedConversations } from "@codebot/contracts/team-protocol/conversation-changes-v1";
@@ -78,4 +80,16 @@ it("forgets the states that the host forgot and leaves other events alone", () =
   received.read(changes(null, "s2", conversation(1, []), [message("1")], ["s1"]));
   expect(received.read(changes("s1", "s3", conversation(2, []), [[0, 1]]))).toEqual({ status: "lost" });
   expect(received.read({ type: "turn-completed", agentId: "a1" })).toEqual({ status: "other" });
+});
+
+it("reads the changes that the host sends", () => {
+  const received = new ReceivedConversations();
+  const example = JSON.parse(
+    readFileSync(join(process.cwd(), "crates/team/tests/fixtures/conversation-changes.json"), "utf8"),
+  );
+  if (!Array.isArray(example)) throw new Error("The example is not a list.");
+  expect(example.length).toBeGreaterThan(5);
+  for (const step of example) {
+    expect(received.read(step.changes)).toEqual({ status: "event", payload: step.event });
+  }
 });

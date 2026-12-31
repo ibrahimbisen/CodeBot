@@ -389,7 +389,9 @@ empty list), `messages` (the new list: an object is a new item, `[from, count]` 
 list) and an optional `forget` (states that the host does not use again). The states belong to one
 connection. After an `event-reset` or a new connection the host starts with a whole list. A client that
 does not know `base` must not guess: it connects again and gets whole lists. The host makes the changes
-from the event that this client may see, so the access rules do not change. The code is
+from the event that this client may see, so the access rules do not change. When a change is larger than
+the size limit of the connection and larger than the original event, the host sends the original event,
+and the next list starts with `base` `null`. The code is
 `crates/team/src/conversation_changes.rs` and `conversation-changes-v1.ts` in the contracts. A direct
 socket client that reads too slowly is disconnected when 32 MB of events wait for it; it connects again
 and gets the current state.

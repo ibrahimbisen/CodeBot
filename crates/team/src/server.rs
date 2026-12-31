@@ -132,6 +132,7 @@ impl TextBacklog {
         let cost = Self::cost(text);
         let before = self.size.fetch_add(cost, Ordering::SeqCst);
         if before > 0 && before + cost > TEXT_BACKLOG_LIMIT && !self.full.swap(true, Ordering::SeqCst) {
+            tracing::warn!(waiting_bytes = before, "A client did not read its events. Its connection ends.");
             self.filled.notify_one();
         }
         !self.full.load(Ordering::SeqCst)

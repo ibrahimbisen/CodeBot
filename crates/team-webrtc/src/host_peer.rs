@@ -24,10 +24,10 @@ use http_body_util::{BodyExt, BodyStream, Empty, Full, StreamBody};
 use hyper::body::{Frame, Incoming};
 use codebot_team::capabilities::{TEAM_PROTOCOL_V10, registry};
 use codebot_team::client_events::{self, ClientEvent, Form};
-use codebot_team::conversation_changes::{CONVERSATION_CHANGES_CAPABILITY, SentConversations};
+use codebot_team::conversation_changes::{CONVERSATION_CHANGES_CAPABILITY, ListEvent, SentConversations};
 use codebot_team::event_adapter::{self, EventOptions, Version};
 use codebot_team::framing::{
-    AuthFrame, AuthTranscript, EventFrame, RpcFrame, authentication_transcript, decode_auth_frame,
+    AuthFrame, AuthTranscript, EventFrame, MAX_JSON_FRAME_BYTES, RpcFrame, authentication_transcript, decode_auth_frame,
     decode_event_frame, decode_rpc_frame, encode_frame_value,
 };
 use codebot_team::side::{SideOptions, team_side_route_codec};
@@ -137,6 +137,7 @@ struct State {
     next_event_sequence: u64,
     events_sent_through: u64,
     event_reset_pending: bool,
+    events_missed: bool,
     event_sender: Option<String>,
     sent_conversations: SentConversations,
     desktop_sockets: IndexMap<String, DesktopSocket>,
@@ -465,15 +466,27 @@ fn encode_event(capabilities: &IndexSet<String>, sequence: u64, text: &str) -> R
     Ok(frame)
 }
 
+fn local_events_opened(state: &mut State) {
+    if std::mem::take(&mut state.events_missed) {
+        state.event_reset_pending = true;
+        state.sent_conversations.clear();
+    }
+}
+
 fn with_conversation_changes(state: &mut State, frame: String) -> String {
     let listed = frame.contains("\"messages\"") || frame.contains("\"agents-changed\"");
     if !listed || !has(&state.peer_capabilities, CONVERSATION_CHANGES_CAPABILITY) {
         return frame;
     }
     let Ok(mut event) = serde_json::from_str::<Value>(&frame) else { return frame };
-    let Some(changes) = state.sent_conversations.changes(&event["payload"]) else { return frame };
-    event["payload"] = changes;
-    js::stringify(&event)
+    let Some(list) = ListEvent::of(event["payload"].take()) else { return frame };
+    event["payload"] = state.sent_conversations.changes(&list);
+    let changes = js::stringify(&event);
+    if changes.len() > MAX_JSON_FRAME_BYTES && changes.len() > frame.len() {
+        state.sent_conversations.clear();
+        return frame;
+    }
+    changes
 }
 
 /// `withBlockExtensions(capabilities, source, encoded)`.
@@ -1015,6 +1028,7 @@ impl HostPeer {
             state.next_event_sequence = 1;
             state.events_sent_through = 0;
             state.event_reset_pending = false;
+            state.events_missed = false;
             state.sent_conversations.clear();
             (claims.session_expires_at * 1_000.0) as i64
         };
@@ -1442,6 +1456,7 @@ impl HostPeer {
             let Some(port) = state.local_api_port else { return };
             if let Some(old) = state.events_socket.take() {
                 let _ = old.out.send(Outgoing::Close(None));
+                state.events_missed = true;
             }
             state.events_socket = Some(EventsSocket { generation, out, open: open.clone() });
             port
@@ -1473,7 +1488,11 @@ impl HostPeer {
             let current = self.state().events_socket.as_ref().is_some_and(|socket| socket.generation == generation);
             if current {
                 open.store(true, Ordering::SeqCst);
-                self.state().events_reconnect_attempts = 0;
+                {
+                    let mut state = self.state();
+                    state.events_reconnect_attempts = 0;
+                    local_events_opened(&mut state);
+                }
                 self.send_agent_event_scope();
             }
             loop {
@@ -1503,6 +1522,7 @@ impl HostPeer {
             let mut state = self.state();
             if state.events_socket.as_ref().is_some_and(|socket| socket.generation == generation) {
                 state.events_socket = None;
+                state.events_missed = true;
                 true
             } else {
                 false
@@ -1646,6 +1666,7 @@ impl HostPeer {
                     false
                 };
                 if reset {
+                    state.event_reset_pending = false;
                     state.sent_conversations.clear();
                 }
                 let frame = with_conversation_changes(&mut state, frame);
@@ -1655,13 +1676,17 @@ impl HostPeer {
             if reset {
                 let reset_frame = frame(json!({ "version": 2, "type": "event-reset", "nextSequence": sequence }));
                 if self.bridge().send(&peer_id, Channel::Events, Payload::Text(reset_frame)).await.is_err() {
+                    let mut state = self.state();
+                    if state.local_session_id.as_deref() != Some(session_id) {
+                        break;
+                    }
+                    state.event_reset_pending = true;
+                    state.sent_conversations.clear();
                     continue;
                 }
-                let mut state = self.state();
-                if state.local_session_id.as_deref() != Some(session_id) {
+                if self.state().local_session_id.as_deref() != Some(session_id) {
                     break;
                 }
-                state.event_reset_pending = false;
             }
             let sent = self.bridge().send(&peer_id, Channel::Events, Payload::Text(frame_text)).await.is_ok();
             let mut state = self.state();
@@ -2185,6 +2210,38 @@ mod tests {
             let whole = conversation_frame(&state.peer_capabilities, sequence, 5);
             assert_eq!(with_conversation_changes(&mut state, whole.clone()), whole);
         }
+    }
+
+    #[test]
+    fn a_list_near_the_frame_limit_is_sent_whole() {
+        let names = [CONVERSATION_CHANGES_CAPABILITY.to_string()];
+        let mut state = State { peer_capabilities: names.into_iter().collect(), ..State::default() };
+        let frame = |size: usize| {
+            let agents = json!([{ "id": "a1", "name": "x".repeat(size) }]);
+            json!({ "version": 2, "type": "event", "sequence": 1, "payload": { "type": "agents-changed", "agents": agents } }).to_string()
+        };
+        let room = MAX_JSON_FRAME_BYTES - frame(0).len();
+        let whole = frame(room);
+        assert_eq!(whole.len(), MAX_JSON_FRAME_BYTES);
+        assert_eq!(with_conversation_changes(&mut state, whole.clone()), whole);
+        assert_eq!(with_conversation_changes(&mut state, whole.clone()), whole, "no state is known after a whole list");
+        let smaller = with_conversation_changes(&mut state, frame(room - 1_024));
+        assert!(smaller.contains("conversation-changes") && smaller.len() <= MAX_JSON_FRAME_BYTES);
+    }
+
+    #[test]
+    fn the_first_event_after_a_break_of_the_local_socket_is_a_reset() {
+        let names = [CONVERSATION_CHANGES_CAPABILITY, TEAM_OPEN_PROVIDERS_CAPABILITY];
+        let mut state = State { peer_capabilities: names.map(str::to_string).into_iter().collect(), ..State::default() };
+        let whole = conversation_frame(&state.peer_capabilities, 1, 3);
+        with_conversation_changes(&mut state, whole.clone());
+        local_events_opened(&mut state);
+        assert!(!state.event_reset_pending, "the first connection has no gap");
+        state.events_missed = true;
+        local_events_opened(&mut state);
+        assert!(state.event_reset_pending && !state.events_missed);
+        let next: Value = serde_json::from_str(&with_conversation_changes(&mut state, whole)).unwrap();
+        assert_eq!(next["payload"]["base"], Value::Null);
     }
 
     #[test]
