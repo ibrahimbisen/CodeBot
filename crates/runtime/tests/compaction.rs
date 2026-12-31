@@ -688,8 +688,7 @@ async fn many_token_counts_make_one_status_change() {
     });
     let changes = |log: Vec<Value>| codes(&log).iter().filter(|code| *code == "changed").count();
     for count in 0..20 {
-        let usage = json!({ "tokenUsage": { "last": { "totalTokens": 10_000 + count }, "modelContextWindow": 200_000 } });
-        runner.update_budget("t1", &usage, Some("a1"));
+        runner.observe_usage("t1", f64::from(10_000 + count), 200_000.0, false, None, false, None);
         tokio::time::advance(Duration::from_millis(100)).await;
         flush().await;
     }
