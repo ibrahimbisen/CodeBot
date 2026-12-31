@@ -177,7 +177,9 @@ async fn load_queue(host: &Arc<AgentHost>) {
 }
 
 async fn markers(host: &Arc<AgentHost>) -> Vec<Value> {
-    main_messages(host).await.into_iter().filter(|message| message["itemType"] == "context-reset").map(|message| message["id"].clone()).collect()
+    let chat = host.run(|host| async move { codebot_agent_host::conversation::read(&host, AGENT) }).await.unwrap().unwrap();
+    let messages = chat["messages"].as_array().cloned().unwrap_or_default();
+    messages.into_iter().filter(|message| message["itemType"] == "context-reset").map(|message| message["id"].clone()).collect()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
