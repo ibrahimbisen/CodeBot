@@ -382,6 +382,12 @@ struct State {
 }
 
 impl State {
+    fn forget_events(&mut self, host_id: &str) {
+        self.last_event_sequence.remove(host_id);
+        self.received_conversations.remove(host_id);
+        self.ack_scheduled.remove(host_id);
+    }
+
     fn next(&mut self) -> u64 {
         self.next += 1;
         self.next
@@ -1020,14 +1026,12 @@ impl TInner {
         });
         let (client_key, client_public_key) = client_key()?;
         let mut session_id = existing.clone();
-        let mut started_new = false;
         let bootstrap: Outcome<(String, String)> = async {
             let current = match &session_id {
                 Some(session) => session.clone(),
                 None => {
                     let session = self.start_session(&host_id, attempt).await?;
                     session_id = Some(session.clone());
-                    started_new = true;
                     self.assert_current(&host_id, attempt, &session).await?;
                     self.trace.mark(&host_id, Phase::Session, "ok");
                     session
@@ -1049,7 +1053,6 @@ impl TInner {
                     let _ = self.services.account().end_remote_session(&current).await;
                     let session = self.start_session(&host_id, attempt).await?;
                     session_id = Some(session.clone());
-                    started_new = true;
                     self.assert_current(&host_id, attempt, &session).await?;
                     let ticket = self.issue_ticket(&session, &client_public_key).await?;
                     self.assert_current(&host_id, attempt, &session).await?;
@@ -1090,10 +1093,7 @@ impl TInner {
         let (waiter, mut waits) = mpsc::unbounded_channel::<Wait>();
         let (connected_session_id, host_starts) = {
             let mut state = self.state();
-            if started_new {
-                state.last_event_sequence.remove(&host_id);
-                state.received_conversations.remove(&host_id);
-            }
+            state.forget_events(&host_id);
             state.signal_url = Some(signal_url.clone());
             let host_starts = state.wait_for_host.contains(&host_id);
             let client_nonce = random_base64url(32)?;
@@ -1291,6 +1291,7 @@ impl TInner {
             state.last_answer_at.remove(host_id);
             state.repairs.remove(host_id);
             state.repaired_at.remove(host_id);
+            state.forget_events(host_id);
             session_id
         };
         self.set_peer_authenticated(host_id, false);
@@ -1595,9 +1596,7 @@ impl TInner {
             active.connected = false;
             state.repairs.remove(host_id);
             state.repaired_at.remove(host_id);
-            state.last_event_sequence.remove(host_id);
-            state.received_conversations.remove(host_id);
-            state.ack_scheduled.remove(host_id);
+            state.forget_events(host_id);
             state.last_typing.remove(host_id);
             state.typing_in_flight.remove(host_id);
             state.reject_pending(host_id, &disconnected_error());
@@ -2145,7 +2144,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_window_gets_whole_conversations_from_the_changes_of_a_host() {
-        use codebot_team::conversation_changes::SentConversations;
+        use codebot_team::conversation_changes::{ListEvent, SentConversations};
         let folder = tempfile::tempdir().unwrap();
         let config = ManagerConfig::new(folder.path().join("servers.json"), Arc::new(Cipher), AppServices::default());
         let manager = RemoteServerManager::new(config);
@@ -2176,7 +2175,7 @@ mod tests {
         let mut sent = SentConversations::default();
         let mut frames = Vec::new();
         for revision in 1..6 {
-            let payload = sent.changes(&conversation(revision)).unwrap();
+            let payload = sent.changes(&ListEvent::of(conversation(revision)).unwrap());
             frames.push(json!({ "version": 2, "type": "event", "sequence": revision, "payload": payload }).to_string());
         }
         for frame in &frames[..3] {
@@ -2195,6 +2194,54 @@ mod tests {
         let skipped = frames[4].replace("\"sequence\":5", "\"sequence\":4");
         transport.handle_event("host-1", &skipped);
         assert_eq!(transport.state().last_event_sequence.get("host-1"), Some(&3), "a state with an unknown base is not taken");
+        for _ in 0..100 {
+            if transport.state().last_event_sequence.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(transport.state().last_event_sequence.get("host-1"), None);
+        assert!(!transport.state().received_conversations.contains_key("host-1"));
+
+        transport.handle_event("host-1", &frames[0]);
+        for _ in 0..100 {
+            if lock(&seen).len() >= 4 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(lock(&seen).last(), Some(&texts_of(&conversation(1))), "the first event of the new connection is taken");
+        assert_eq!(transport.state().last_event_sequence.get("host-1"), Some(&1));
+    }
+
+    #[tokio::test]
+    async fn a_repaired_path_goes_on_with_the_same_event_numbers() {
+        use codebot_team::conversation_changes::{ListEvent, SentConversations};
+        let (manager, _folder) = linked_manager().await;
+        let transport = &manager.0.webrtc.0;
+        let mut sent = SentConversations::default();
+        let mut frame = |sequence: usize| {
+            let messages: Vec<Value> = (0..sequence)
+                .map(|id| {
+                    json!({ "id": format!("m{id}"), "turnId": "t1", "author": "assistant", "text": "Answer",
+                        "createdAt": "2026-12-30T10:00:00.000Z", "status": "completed" })
+                })
+                .collect();
+            let event = json!({ "type": "conversation", "snapshot": { "agentId": "a1", "threadId": "th1", "activeTurnId": null,
+                "revision": sequence, "messages": messages } });
+            let payload = sent.changes(&ListEvent::of(event).unwrap());
+            json!({ "version": 2, "type": "event", "sequence": sequence, "payload": payload }).to_string()
+        };
+        let (first, second) = (frame(1), frame(2));
+        let last = || transport.state().last_event_sequence.get("host-1").copied();
+        transport.handle_event("host-1", &first);
+        page_says(&manager, path_lost());
+        page_says(&manager, path_restored());
+        transport.handle_event("host-1", &first);
+        assert_eq!(last(), Some(1), "a repeated event is not taken again");
+        transport.handle_event("host-1", &second);
+        assert_eq!(last(), Some(2), "the change after the repair fits");
+        assert!(is_linked(&manager));
     }
 
     #[tokio::test]
