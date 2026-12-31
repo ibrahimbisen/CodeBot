@@ -2185,8 +2185,6 @@
             "home/CodeBot/Shared/Transfers/<uuid:13>/.codebot-transfer.json 600 929 bytes",
             "home/CodeBot/Shared/Transfers/<uuid:13>/notes.txt 644 \"hello notes\"",
             "home/CodeBot/Shared/Transfers/generated/ 700",
-            "home/CodeBot/Shared/Transfers/generated/<uuid:10>/ 700",
-            "home/CodeBot/Shared/Transfers/generated/<uuid:10>/.codebot-transfer.json 600 498 bytes",
             "src/ 755",
             "src/empty.txt 644 \"\"",
             "src/folder/ 755",

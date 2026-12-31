@@ -296,6 +296,28 @@ pub fn merge_live_storage(base: &Storage, local: &Storage, remote: &Storage) -> 
     merge_entries(base, local, remote, merge_text)
 }
 
+fn without_order(value: Json) -> Json {
+    match value {
+        Json::Array(values) => {
+            let mut values: Vec<Json> = values.into_iter().map(without_order).collect();
+            values.sort_by_cached_key(canonical_json);
+            Json::Array(values)
+        }
+        Json::Object(map) => Json::Object(map.into_iter().map(|(key, entry)| (key, without_order(entry))).collect()),
+        other => other,
+    }
+}
+
+pub fn same_but_for_order(left: &Storage, right: &Storage) -> bool {
+    same_entries(left, right, |a, b| {
+        same_text(a, b)
+            || match (json::parse(a), json::parse(b)) {
+                (Some(x), Some(y)) => deep_equal(&without_order(x), &without_order(y)),
+                _ => false,
+            }
+    })
+}
+
 fn key_identity<T>(maps: &[&IndexMap<String, T>]) -> fn(&str) -> String {
     for map in maps {
         let keys: HashSet<String> = map.keys().map(|key| canonical(key)).collect();
