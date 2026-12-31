@@ -45,7 +45,7 @@ impl ProviderRuntime {
             factory.create_profile(provider, &cli, self.request_timeout, &*context)
         };
         let client = ClientHandle::new(created.map_err(ProviderError::Other)?, Some(self.io.clone()));
-        self.describe(&client);
+        self.describe(&client, &cli);
         Ok(client)
     }
 
