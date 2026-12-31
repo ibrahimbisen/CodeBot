@@ -190,6 +190,7 @@ pub fn lock_refusal_message(reason: LockRefusal, provider_name: &str, level: &st
 pub struct StatePaths {
     pub writable: Vec<String>,
     pub readable: Vec<String>,
+    pub sign_in_files: Vec<String>,
     pub protected: Vec<String>,
     /// `protectedInProjects`: `(folders, names)`.
     pub protected_in_projects: Option<(Vec<String>, Vec<String>)>,
@@ -390,13 +391,15 @@ pub fn pi_agent_directory(env: &Env<'_>) -> String {
 /// `piStatePaths(env)`.
 pub fn pi_state_paths(env: &Env<'_>) -> StatePaths {
     let agent = pi_agent_directory(env);
+    let lock_folders: Vec<String> = ["auth.json", "settings.json", "trust.json", "models-store.json"]
+        .iter()
+        .map(|name| join(&agent, &format!("{name}.lock")))
+        .collect();
     StatePaths {
         writable: vec![join(&agent, "sessions")],
-        readable: ["auth.json", "models.json", "settings.json"].iter().map(|name| join(&agent, name)).collect(),
-        lock_folders: ["auth.json", "settings.json", "trust.json", "models-store.json"]
-            .iter()
-            .map(|name| join(&agent, &format!("{name}.lock")))
-            .collect(),
+        readable: ["models.json", "settings.json"].iter().map(|name| join(&agent, name)).chain(lock_folders.clone()).collect(),
+        sign_in_files: vec![join(&agent, "auth.json")],
+        lock_folders,
         ..StatePaths::default()
     }
 }
@@ -815,8 +818,9 @@ pub fn confine_spawn_target(target: SpawnTarget, confinement: &ProcessConfinemen
         None => writable.extend(temporary_paths(platform(), &tmpdir())),
     }
     let mut readable = confinement.readable_folders.clone();
+    let sign_in_files: &[String] = if confinement.private_temporary_folder.is_none() { &state.sign_in_files } else { &[] };
     if confinement.private_temporary_folder.is_none() {
-        readable.extend(state.readable.iter().cloned());
+        readable.extend(state.readable.iter().chain(sign_in_files).cloned());
     }
     let excluded = &confinement.excluded_folders;
     let mut protected = state.protected.clone();
@@ -836,6 +840,7 @@ pub fn confine_spawn_target(target: SpawnTarget, confinement: &ProcessConfinemen
         Platform::Linux => {
             let program = find_bubblewrap().ok_or_else(|| unavailable("bubblewrap (bwrap)"))?;
             readable.extend(strict_readable_folders(&target.command));
+            writable.extend(sign_in_files.iter().cloned());
             let args = bubblewrap_args(&target, &writable, &protected, &readable, confinement.strict, &home());
             Ok(SpawnTarget { command: program.to_string(), args, windows_verbatim: false })
         }
@@ -847,7 +852,7 @@ pub fn confine_spawn_target(target: SpawnTarget, confinement: &ProcessConfinemen
             if confinement.private_temporary_folder.is_some() {
                 read_rules.extend(isolation_rules(&writable));
             }
-            let profile = seatbelt_profile(&writable, &protected, state, &held, &read_rules);
+            let profile = seatbelt_profile(&writable, &protected, state, sign_in_files, &held, &read_rules);
             let mut args = vec!["-p".to_string(), profile];
             if let Some(private) = &confinement.private_temporary_folder {
                 args.extend(["/usr/bin/env".to_string(), format!("TMPDIR={private}"), "GIT_CONFIG_GLOBAL=/dev/null".to_string()]);
@@ -1014,7 +1019,14 @@ fn bubblewrap_args(
     args
 }
 
-fn seatbelt_profile(writable: &[String], protected: &[String], state: &StatePaths, held: &[String], read_rules: &[String]) -> String {
+fn seatbelt_profile(
+    writable: &[String],
+    protected: &[String],
+    state: &StatePaths,
+    sign_in_files: &[String],
+    held: &[String],
+    read_rules: &[String],
+) -> String {
     let literal = |path: &String| format!("(literal {})", sbpl(path));
     let writable_real = unique(writable.iter().flat_map(|path| real_paths(path)).collect());
     let allowed: Vec<String> = writable_real.iter().map(|path| format!("(subpath {})", sbpl(path))).collect();
@@ -1027,7 +1039,10 @@ fn seatbelt_profile(writable: &[String], protected: &[String], state: &StatePath
     .iter()
     .map(literal)
     .collect();
-    let files: Vec<String> = unique(state.writable_contents.iter().flat_map(|path| real_paths(path)).collect()).iter().map(literal).collect();
+    let files: Vec<String> = unique(state.writable_contents.iter().chain(sign_in_files).flat_map(|path| real_paths(path)).collect())
+        .iter()
+        .map(literal)
+        .collect();
     let locks: Vec<String> = unique(state.lock_folders.iter().flat_map(|path| real_paths(path)).collect()).iter().map(literal).collect();
     let lock_files: Vec<String> = unique(state.lock_files_in.iter().flat_map(|path| real_paths(path)).collect())
         .iter()
@@ -1237,21 +1252,31 @@ mod member_tests {
     }
 
     #[test]
-    fn a_strict_agent_of_the_owner_reads_the_sign_in_of_its_provider_and_the_agent_of_a_member_does_not() {
+    fn an_agent_of_the_owner_renews_the_sign_in_of_its_provider_and_the_agent_of_a_member_does_not_reach_it() {
         let mut place = place();
-        let sign_in = std::env::home_dir().unwrap().join(format!(".codebot-test-{}", uuid::Uuid::new_v4().simple()));
-        std::fs::write(&sign_in, "sign-in of the provider").unwrap();
-        let state = StatePaths { readable: vec![sign_in.display().to_string()], ..StatePaths::default() };
-        let read = |confinement: &ProcessConfinement| {
-            let target = SpawnTarget { command: "/bin/cat".into(), args: vec![sign_in.display().to_string()], windows_verbatim: false };
+        let agent = std::env::home_dir().unwrap().join(format!(".codebot-test-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir(&agent).unwrap();
+        let sign_in = agent.join("auth.json");
+        std::fs::write(&sign_in, "old").unwrap();
+        let state = pi_state_paths(&Env(&[("PI_CODING_AGENT_DIR".to_string(), agent.display().to_string())]));
+        let run = |confinement: &ProcessConfinement, script: &str| {
+            let script = format!("F='{}'; {script}", sign_in.display());
+            let target = SpawnTarget { command: "/bin/sh".into(), args: vec!["-c".into(), script], windows_verbatim: false };
             let confined = confine_spawn_target(target, confinement, &state).unwrap();
             Command::new(confined.command).args(confined.args).current_dir(&place.workspace).output().unwrap().status.success()
         };
-        let of_member = read(&place.confinement);
+        let renew = "mkdir \"$F.lock\" && stat \"$F.lock\" && cat \"$F\" && echo new > \"$F\" && rmdir \"$F.lock\"";
+        let of_member = run(&place.confinement, "cat \"$F\"") || run(&place.confinement, "echo member > \"$F\"");
+        let after_member = std::fs::read_to_string(&sign_in).unwrap();
         place.confinement.private_temporary_folder = None;
-        let of_owner = read(&place.confinement);
-        std::fs::remove_file(&sign_in).unwrap();
-        assert!(of_owner && !of_member);
+        let strict = run(&place.confinement, renew);
+        let after_owner = std::fs::read_to_string(&sign_in).unwrap();
+        let other_files = run(&place.confinement, "echo x > \"$F.other\"") || run(&place.confinement, "rm -f \"$F\"");
+        place.confinement.strict = false;
+        let normal = run(&place.confinement, renew);
+        std::fs::remove_dir_all(&agent).unwrap();
+        assert!(!of_member && after_member == "old");
+        assert!(strict && normal && after_owner == "new\n" && !other_files);
     }
 
     #[test]

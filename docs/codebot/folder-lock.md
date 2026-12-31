@@ -39,7 +39,7 @@ folders. Project agents do not get the shared folder. They can read `<shared>/Tr
 | --- | --- | --- |
 | Claude (`tool-sandbox`) | hooks on all OS. Shell in the Claude sandbox when it runs, otherwise each command needs the user's approval | the Claude sandbox must run (macOS, Linux; Windows only when Claude turns it on). Else a container on Linux. Else the turn is refused |
 | Codex (`command-sandbox`) | `workspace-write` policy of Codex, native on all OS | refused (Codex cannot hide folders from reads; the container path for Codex is not built) |
-| Other providers (`confined-process`) | macOS Seatbelt write rules, Linux bubblewrap, refused on Windows | macOS Seatbelt with read rules, Linux bubblewrap with an empty home (refused without bubblewrap: these providers do not run in a container), refused on Windows. Pi reads its own sign-in, model list and settings files, but not for an agent of a member |
+| Other providers (`confined-process`) | macOS Seatbelt write rules, Linux bubblewrap, refused on Windows | macOS Seatbelt with read rules, Linux bubblewrap with an empty home (refused without bubblewrap: these providers do not run in a container), refused on Windows. Pi reads its own sign-in, model list and settings files, but not for an agent of a member. It can also save a renewed sign-in in Normal and Strict (Linux: only in Strict) |
 
 A refusal is an error before the turn starts (`ProviderRuntime.ensureAgentClient`, and the Claude client for
 its own probe). The messages are in `error.lock.*`. The agent is never started without the lock.
