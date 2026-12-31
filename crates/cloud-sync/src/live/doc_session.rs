@@ -139,7 +139,12 @@ impl DocSession {
             state.dirty = true;
         }
         let inner = Arc::clone(&self.0);
-        self.0.scope.spawn(async move { inner.save().await });
+        self.0.scope.spawn(async move {
+            let dirty = inner.lock().dirty;
+            if dirty {
+                inner.save().await;
+            }
+        });
     }
 }
 

@@ -583,7 +583,7 @@ fn local_events_opened(state: &mut State) {
 }
 
 fn with_conversation_changes(state: &mut State, frame: String) -> String {
-    let listed = frame.contains("\"messages\"") || frame.contains("\"agents-changed\"");
+    let listed = frame.contains("\"messages\"") || frame.contains("\"bots-changed\"");
     if !listed || !has(&state.peer_capabilities, CONVERSATION_CHANGES_CAPABILITY) {
         return frame;
     }
@@ -2832,7 +2832,7 @@ mod tests {
             json!({ "id": format!("m{id}"), "turnId": "t1", "author": "assistant", "text": format!("Answer {id}"),
                 "createdAt": "2026-12-30T10:00:00.000Z", "status": "completed" })
         };
-        let event = json!({ "type": "conversation", "snapshot": { "agentId": "a1", "threadId": "th1", "activeTurnId": null,
+        let event = json!({ "type": "conversation", "snapshot": { "botId": "a1", "threadId": "th1", "activeTurnId": null,
             "revision": sequence, "messages": (0..count).map(message).collect::<Vec<_>>() } });
         encode_event(capabilities, sequence, &event.to_string()).expect("the event is encoded")
     }
@@ -2872,7 +2872,7 @@ mod tests {
         let mut state = State { peer_capabilities: names.into_iter().collect(), ..State::default() };
         let frame = |size: usize| {
             let agents = json!([{ "id": "a1", "name": "x".repeat(size) }]);
-            json!({ "version": 2, "type": "event", "sequence": 1, "payload": { "type": "agents-changed", "agents": agents } }).to_string()
+            json!({ "version": 2, "type": "event", "sequence": 1, "payload": { "type": "bots-changed", "bots": agents } }).to_string()
         };
         let room = MAX_JSON_FRAME_BYTES - frame(0).len();
         let whole = frame(room);

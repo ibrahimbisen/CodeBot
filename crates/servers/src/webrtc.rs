@@ -2155,7 +2155,7 @@ mod tests {
                 json!({ "id": format!("m{id}"), "turnId": "t1", "author": "assistant", "text": format!("Answer {id}"),
                     "createdAt": at, "status": "completed" })
             };
-            json!({ "type": "conversation", "snapshot": { "agentId": "a1", "threadId": "th1", "activeTurnId": null,
+            json!({ "type": "conversation", "snapshot": { "botId": "a1", "threadId": "th1", "activeTurnId": null,
                 "revision": revision, "messages": (0..revision).map(message).collect::<Vec<_>>() } })
         };
         let texts_of = |event: &Value| -> Vec<String> {
@@ -2227,7 +2227,7 @@ mod tests {
                         "createdAt": "2026-12-30T10:00:00.000Z", "status": "completed" })
                 })
                 .collect();
-            let event = json!({ "type": "conversation", "snapshot": { "agentId": "a1", "threadId": "th1", "activeTurnId": null,
+            let event = json!({ "type": "conversation", "snapshot": { "botId": "a1", "threadId": "th1", "activeTurnId": null,
                 "revision": sequence, "messages": messages } });
             let payload = sent.changes(&ListEvent::of(event).unwrap());
             json!({ "version": 2, "type": "event", "sequence": sequence, "payload": payload }).to_string()
