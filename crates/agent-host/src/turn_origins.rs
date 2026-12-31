@@ -56,6 +56,10 @@ impl TurnOrigins {
         kept.last_turns.insert(thread.to_string(), last);
     }
 
+    fn thread_of_last(&self, turn_id: &str) -> Option<String> {
+        self.kept().last_turns.iter().find(|(_, last)| last.turn == turn_id).map(|(thread, _)| thread.clone())
+    }
+
     fn turn_before(&self, thread: Option<&str>, turn_id: &str) -> Option<String> {
         let kept = self.kept();
         let last = kept.last_turns.get(thread?)?;
@@ -167,6 +171,9 @@ fn thread_of(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str) -> Option<Str
     if let Some(thread) = host.turn_origins().of(turn_id).and_then(|origin| origin.thread) {
         return Some(thread);
     }
+    if let Some(thread) = host.turn_origins().thread_of_last(turn_id) {
+        return Some(thread);
+    }
     let active = host.conversation().with(host, |runtime| runtime.active_snapshots()).unwrap_or_default();
     active.into_iter().find_map(|(agent, snapshot)| {
         let runs = agent == agent_id && snapshot.get("activeTurnId").and_then(Value::as_str) == Some(turn_id);
@@ -211,10 +218,26 @@ pub fn last_known_askers(host: &Arc<AgentHost>, agent_id: &str, chat: Option<&Ch
     Ok(deliveries)
 }
 
+fn asked_by_message_that_starts(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str, chat: Option<&Chat>) -> AgentResult<Option<Vec<Value>>> {
+    let origins = host.turn_origins();
+    let (Some(Chat::Lane(lane)), None, Some(_)) = (chat, origins.of(turn_id), origins.thread_of_last(turn_id)) else { return Ok(None) };
+    let starting = host.mailbox().with(|mailbox| mailbox.starting_deliveries_for_agent(agent_id, Some(lane.as_deref())))?;
+    if starting.is_empty() {
+        return Ok(None);
+    }
+    let asked = with_requests_of_waits(host, starting)?;
+    Ok(asked.complete.then_some(asked.deliveries))
+}
+
 pub fn asked_or_last_askers(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str) -> AgentResult<Vec<Value>> {
     let Asked { mut deliveries, complete } = asked_by_turn(host, agent_id, turn_id)?;
     if !complete {
         let chat = thread_of(host, agent_id, turn_id).map(|thread| chat_of(host, agent_id, &thread)).transpose()?;
+        if deliveries.is_empty()
+            && let Some(starting) = asked_by_message_that_starts(host, agent_id, turn_id, chat.as_ref())?
+        {
+            return Ok(starting);
+        }
         for context in last_known_askers(host, agent_id, chat.as_ref(), turn_id)? {
             if deliveries.iter().all(|known| delivery_id(known) != delivery_id(&context)) {
                 deliveries.push(context);
@@ -255,6 +278,7 @@ mod tests {
         starts("chat", "wake", true);
         let follows = |turn: &str| Some(Origin { turns: vec![turn.into()], unknown: false, thread: Some("chat".into()) });
         assert_eq!(origins.of("wake"), follows("asked"));
+        assert_eq!((origins.thread_of_last("wake"), origins.thread_of_last("asked")), (Some("chat".into()), None));
         starts("chat", "next", false);
         origins.note("codebot/turn-continues", &json!({ "threadId": "chat", "turnId": "next", "continues": null }));
         assert_eq!(origins.of("next"), follows("wake"));

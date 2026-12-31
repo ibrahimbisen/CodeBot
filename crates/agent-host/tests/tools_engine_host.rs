@@ -531,18 +531,17 @@ fn world_with_rules(level: &'static str, rules: Arc<dyn MemberRules>) -> World {
     world
 }
 
-async fn ask(world: &World, input: EnqueueInput, turn: &str) -> String {
+async fn starting(world: &World, input: EnqueueInput) -> String {
     let input = EnqueueInput { recipient_agent_ids: vec!["agent-alice".into()], text: "please".into(), ..input };
     let receipt = world.host.mailbox().enqueue(input, Io::Inline).await.expect("the message is stored");
     let id = receipt["deliveries"][0]["id"].as_str().unwrap().to_string();
-    world
-        .host
-        .mailbox()
-        .with(|mailbox| {
-            mailbox.mark_starting(&id)?;
-            mailbox.mark_running(&id, turn)
-        })
-        .expect("the turn runs");
+    world.host.mailbox().with(|mailbox| mailbox.mark_starting(&id)).expect("the message starts");
+    id
+}
+
+async fn ask(world: &World, input: EnqueueInput, turn: &str) -> String {
+    let id = starting(world, input).await;
+    world.host.mailbox().with(|mailbox| mailbox.mark_running(&id, turn)).expect("the turn runs");
     id
 }
 
@@ -672,6 +671,24 @@ async fn a_person_who_left_does_not_limit_work_of_an_unknown_start() {
         let answer = alice(&world, 1, "never-seen", "create_agent", json!({ "name": "New" })).await;
         assert_eq!(answer.contains(NOT_FOR_MEMBERS), limited, "{answer}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_that_starts_now_belongs_to_the_message_that_starts_it() {
+    let world = world_with_level("chat");
+    let asked = ask(&world, from_person("member-1"), "turn-m").await;
+    ends(&world, &asked);
+    let turn_starts = |turn: &str| world.host.turn_origins().note("turn/started", &json!({ "threadId": "thread-1", "turn": { "id": turn } }));
+    let own = starting(&world, from_person("owner-1")).await;
+    turn_starts("turn-o");
+    assert_eq!(members_of(&world, "turn-o"), Vec::<String>::new());
+    assert_eq!(members_of(&world, "another-turn"), ["member-1"]);
+    wakes(&world, "wake", &["turn-m"]);
+    assert_eq!(members_of(&world, "wake"), ["member-1"]);
+    ends(&world, &own);
+    starting(&world, from_person("member-1")).await;
+    turn_starts("turn-n");
+    assert_eq!(members_of(&world, "turn-n"), ["member-1"]);
 }
 
 struct AccountLoads;
