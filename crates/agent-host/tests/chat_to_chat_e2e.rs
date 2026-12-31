@@ -2332,6 +2332,39 @@ async fn a_chat_goes_on_after_the_own_process_of_its_agent_ended() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_start_that_arrives_after_the_end_of_the_process_does_not_keep_the_chat_busy() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    add_second_account(folder.path());
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let shared = lock(&factory.clients).len();
+    client
+        .call("agent:update", json!({ "agentId": "agent-1", "providerAccountId": SECOND_ACCOUNT }))
+        .await
+        .expect("the agent takes the second account");
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "please hang" })).await.expect("queued");
+    let turn = turn_runs(&mut client).await;
+    assert!(lock(&factory.clients).len() > shared, "the agent has no own process");
+    let process = factory.newest();
+    until("the turn is started", || lock(&process.started).contains(&turn)).await;
+    let thread = turns_with_any(&factory.log, "please hang")[0].0.clone();
+
+    process.crash();
+    until("the chat is free", || live_chat(&host, "agent-1")["activeTurnId"].is_null()).await;
+    let late = json!({ "threadId": thread, "turn": { "id": turn } });
+    process.sender.send(RuntimeEvent::Notification { method: "turn/started".into(), params: late }).expect("the event");
+    for _ in 0..10 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(live_chat(&host, "agent-1")["activeTurnId"].is_null(), "the chat is busy again");
+    }
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "after the end" })).await.expect("queued");
+    until("the next message starts", || !turns_with_any(&factory.log, "after the end").is_empty()).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_work_in_a_channel_does_not_stay_open_after_its_process_ended() {
     let folder = tempfile::tempdir().expect("a temp folder");
     let (host, factory) = open(folder.path());

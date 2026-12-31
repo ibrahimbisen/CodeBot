@@ -3407,11 +3407,17 @@ impl ProviderRuntime {
         let spawner = Arc::clone(&self.spawner);
         let handle = Arc::clone(client);
         let task = async move {
+            let mut ended = false;
             while let Some(event) = events.recv().await {
-                if matches!(event, RuntimeEvent::Exit { .. })
-                    && let Some(runtime) = me.upgrade()
-                {
-                    runtime.state().exits.insert(handle.id, event.clone());
+                if ended && matches!(&event, RuntimeEvent::Notification { method, .. } if method == "turn/started") {
+                    tracing::warn!(provider = handle.provider(), "A turn that started after the end of its process is not shown.");
+                    continue;
+                }
+                if matches!(event, RuntimeEvent::Exit { .. }) {
+                    ended = true;
+                    if let Some(runtime) = me.upgrade() {
+                        runtime.state().exits.insert(handle.id, event.clone());
+                    }
                 }
                 handle.forward(&event);
                 if !host_reads {
