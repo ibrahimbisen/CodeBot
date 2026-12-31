@@ -1510,6 +1510,19 @@ impl MailboxStore {
         self.contexts(&found)
     }
 
+    pub fn turns_of_the_main_chat(&self, agent_id: &str) -> Vec<String> {
+        let msgs = self.msgs();
+        let running = self.state.deliveries.iter().filter(|d| s(d, "recipientAgentId") == agent_id && status(d) == "running");
+        let of_main_chat = running.filter(|d| self.lane_of(d, Some(&msgs)).is_none());
+        let mut turns: Vec<String> = Vec::new();
+        for turn in of_main_chat.filter_map(|d| str_of(d, "turnId")).filter(|turn| !turn.is_empty()) {
+            if !turns.iter().any(|known| known == turn) {
+                turns.push(turn.to_string());
+            }
+        }
+        turns
+    }
+
     pub fn every_delivery_of_turn(&self, agent_id: &str, turn_id: &str) -> AgentResult<Vec<Value>> {
         let of_turn = |delivery: &Value| {
             str_of(delivery, "turnId") == Some(turn_id)

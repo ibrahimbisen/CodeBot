@@ -150,7 +150,11 @@ fn active_turn(host: &Arc<AgentHost>, chat: &Chat) -> AgentResult<Option<String>
         .with(host, |runtime| runtime.ensure_snapshot(&chat.agent_id, Some(&chat.thread_id)))
         .and_then(|snapshot| snapshot)
         .map_err(AgentError::new)?;
-    Ok(field(&snapshot, "activeTurnId").map(str::to_string))
+    if let Some(turn) = field(&snapshot, "activeTurnId") {
+        return Ok(Some(turn.to_string()));
+    }
+    let turns = host.mailbox().with(|mailbox| mailbox.turns_of_the_main_chat(&chat.agent_id));
+    Ok(turns.into_iter().find(|turn| !host.turns().is_over(turn)))
 }
 
 struct Helpers {
@@ -262,7 +266,7 @@ async fn stop_and_leave(host: &Arc<AgentHost>, chat: &Chat) -> AgentResult<i64> 
     loop {
         if let Some(turn) = active_turn(host, chat)? {
             if asked.insert(turn.clone()) {
-                crate::delivery::stop_main_turn_only(host, &chat.agent_id, &turn).await?;
+                crate::delivery::stop_main_turn_only(host, &chat.agent_id, &chat.thread_id, &turn).await?;
             }
         } else if !thread_calls::main_context_busy(host, &chat.agent).await? {
             match thread_calls::leave_thread_context(host, &chat.thread_id).await {

@@ -385,12 +385,12 @@ pub async fn interrupt_execution(host: &Arc<AgentHost>, agent_id: &str, turn_id:
 
 /// `#interruptTurn(agentId, turnId, executionThreadId)`.
 pub async fn interrupt_turn_in(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str, execution_thread: Option<&str>) -> AgentResult<bool> {
-    stop_turn(host, agent_id, turn_id, execution_thread, false).await
+    stop_turn(host, agent_id, turn_id, execution_thread, None).await
 }
 
-pub async fn stop_main_turn_only(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str) -> AgentResult<bool> {
+pub async fn stop_main_turn_only(host: &Arc<AgentHost>, agent_id: &str, main_thread: &str, turn_id: &str) -> AgentResult<bool> {
     host.delivery().state().stopped_turns.insert(agent_id.to_string(), turn_id.to_string());
-    steer_after_failed_stop(host, agent_id, None, turn_id, stop_turn(host, agent_id, turn_id, None, true)).await
+    steer_after_failed_stop(host, agent_id, None, turn_id, stop_turn(host, agent_id, turn_id, None, Some(main_thread))).await
 }
 
 async fn stop_turn(
@@ -398,7 +398,7 @@ async fn stop_turn(
     agent_id: &str,
     turn_id: &str,
     execution_thread: Option<&str>,
-    keeps_background_work: bool,
+    only_main_turn_of: Option<&str>,
 ) -> AgentResult<bool> {
     crate::restart_resume::note_stopped(host, turn_id);
     let store = host.store()?;
@@ -425,7 +425,7 @@ async fn stop_turn(
             .conversation()
             .with(host, |runtime| runtime.head_with_turn(agent_id, turn_id))
             .map_err(AgentError::new)?;
-        if owner.is_none() || turns.has_ended(turn_id) {
+        if (owner.is_none() && only_main_turn_of.is_none()) || turns.has_ended(turn_id) {
             let deliveries = host.mailbox().with(|mailbox| mailbox.find_deliveries_by_turn(agent_id, turn_id))?;
             if owner.is_some() || !deliveries.is_empty() {
                 let owner_thread = execution_thread
@@ -450,19 +450,27 @@ async fn stop_turn(
         .with(host, |runtime| runtime.head_with_turn(agent_id, turn_id))
         .map_err(AgentError::new)?;
     if execution_thread.is_none() && snapshot.is_none() {
-        return Ok(false);
+        if only_main_turn_of.is_none() {
+            return Ok(false);
+        }
+        if turns.is_completing(turn_id) {
+            return Ok(true);
+        }
     }
     let target_thread_id = execution_thread
         .map(str::to_string)
-        .or_else(|| snapshot.as_ref().and_then(|snapshot| snapshot.get("threadId")).and_then(Value::as_str).map(str::to_string));
+        .or_else(|| snapshot.as_ref().and_then(|snapshot| snapshot.get("threadId")).and_then(Value::as_str).map(str::to_string))
+        .or_else(|| only_main_turn_of.map(str::to_string));
     let Some(session) = running_session(host, &agent, target_thread_id.as_deref())? else { return Ok(false) };
     host.images().interrupt(host, agent_id, &session, turn_id);
     let mut params = json!({ "threadId": session, "turnId": turn_id });
-    if keeps_background_work && agent.get("provider").and_then(Value::as_str) == Some("claude") {
+    if only_main_turn_of.is_some() && agent.get("provider").and_then(Value::as_str) == Some("claude") {
         params["keepsBackgroundWork"] = json!(true);
     }
     let response = provider_request(host, &client, "turn/interrupt", params).await?;
-    if response.get("turnActive") == Some(&Value::Bool(false)) && turn_runs_only_in_snapshot(host, agent_id, turn_id)? {
+    let provider_runs_it = response.get("turnActive") != Some(&Value::Bool(false));
+    let unseen = only_main_turn_of.is_some() && turn_was_never_seen(host, turn_id);
+    if !provider_runs_it && (unseen || turn_runs_only_in_snapshot(host, agent_id, turn_id)?) {
         tracing::warn!(agent_id, turn_id, "Stop found a chat turn that its provider does not run. It ends as interrupted.");
         turns.settle_orphaned_turn(host, agent_id, target_thread_id.as_deref(), turn_id, "interrupted").await;
     }
@@ -507,10 +515,14 @@ pub(crate) fn running_session(host: &Arc<AgentHost>, agent: &Map<String, Value>,
     Ok(session.and_then(|session| session.get("externalSessionId").and_then(Value::as_str).map(str::to_string)))
 }
 
+fn turn_was_never_seen(host: &Arc<AgentHost>, turn_id: &str) -> bool {
+    let turns = host.turns();
+    turns.turn_started_at(turn_id).is_none() && !turns.is_completing(turn_id) && !turns.has_ended(turn_id)
+}
+
 /// `#turnRunsOnlyInSnapshot(agentId, turnId)`.
 fn turn_runs_only_in_snapshot(host: &Arc<AgentHost>, agent_id: &str, turn_id: &str) -> AgentResult<bool> {
-    let turns = host.turns();
-    if turns.turn_started_at(turn_id).is_some() || turns.is_completing(turn_id) || turns.has_ended(turn_id) {
+    if !turn_was_never_seen(host, turn_id) {
         return Ok(false);
     }
     host.conversation()
