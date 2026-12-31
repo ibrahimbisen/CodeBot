@@ -201,6 +201,13 @@ pub fn accept_link(app: &AppHandle, link: deep_links::DeepLink) {
     }
 }
 
+pub fn main_page_listens(app: &AppHandle) -> bool {
+    app.try_state::<Early>().is_some_and(|early| {
+        !early.main_loading.load(Ordering::SeqCst)
+            && early.links.lock().unwrap_or_else(|e| e.into_inner()).receiver_ready()
+    })
+}
+
 /// `Builder::on_page_load`: the main page's load makes the link receiver not ready (`onRendererLoadStarted`).
 pub fn on_page_load(webview: &tauri::Webview, payload: &PageLoadPayload<'_>) {
     let started = payload.event() == PageLoadEvent::Started;
