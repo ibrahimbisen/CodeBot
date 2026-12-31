@@ -180,6 +180,12 @@ pub struct Client {
     send_active_receipts: std::sync::atomic::AtomicBool,
     /// Wakes the QR timer when a `pair-device` brought new refs.
     qr_wake: Notify,
+    token_requests: mpsc::UnboundedSender<TokenRequest>,
+}
+
+struct TokenRequest {
+    destination: String,
+    storage: String,
 }
 
 /// The loops of one client connection (pattern D7): the owner runs [`ClientDriver::run`] until it ends, which is
@@ -187,6 +193,7 @@ pub struct Client {
 pub struct ClientDriver {
     client: Arc<Client>,
     nodes: mpsc::UnboundedReceiver<Node>,
+    token_requests: mpsc::UnboundedReceiver<TokenRequest>,
     socket: SocketDriver,
 }
 
@@ -194,8 +201,15 @@ impl ClientDriver {
     /// Runs the socket, the node handler and the QR timer. A cancel of `cancel` closes the connection (428); the
     /// node handler then ends and reports `Closed`.
     pub async fn run(self, cancel: CancellationToken) {
-        let ClientDriver { client, nodes, socket } = self;
-        tokio::join!(socket.run(cancel), Arc::clone(&client).run(nodes), client.qr_timer());
+        let ClientDriver { client, nodes, token_requests, socket } = self;
+        let (work, queued) = mpsc::unbounded_channel();
+        tokio::join!(
+            socket.run(cancel),
+            client.sort_nodes(nodes, work),
+            Arc::clone(&client).run(queued),
+            client.issue_privacy_tokens(token_requests),
+            client.qr_timer()
+        );
     }
 }
 
@@ -492,6 +506,7 @@ impl Client {
         let creds = store.creds();
         let Connected { socket, nodes, driver } = socket::connect(dialer, &creds, &config.socket).await?;
         let (events, receiver) = mpsc::channel(256);
+        let (token_requests, queued_tokens) = mpsc::unbounded_channel();
         let client = Arc::new(Client {
             send_active_receipts: std::sync::atomic::AtomicBool::new(config.send_active_receipts),
             socket,
@@ -505,10 +520,12 @@ impl Client {
             }),
             handling_since: Mutex::new(None),
             qr_wake: Notify::new(),
+            token_requests,
         });
         let driver = ClientDriver {
             client: Arc::clone(&client),
             nodes,
+            token_requests: queued_tokens,
             socket: driver,
         };
         Ok((client, receiver, driver))
@@ -549,6 +566,28 @@ impl Client {
 
     async fn emit(&self, event: ClientEvent) {
         let _ = self.events.send(event).await;
+    }
+
+    async fn sort_nodes(&self, mut nodes: mpsc::UnboundedReceiver<Node>, work: mpsc::UnboundedSender<Node>) {
+        loop {
+            let node = tokio::select! {
+                biased;
+                node = nodes.recv() => node,
+                _ = self.socket.closed() => None,
+            };
+            let Some(node) = node else { return };
+            if node.tag != "ack" {
+                if work.send(node).is_err() {
+                    return;
+                }
+            } else if node.get_attr("class") == Some("message") {
+                self.emit(ClientEvent::MessageAck {
+                    id: node.get_attr("id").unwrap_or_default().to_string(),
+                    error: node.get_attr("error").map(str::to_string),
+                })
+                .await;
+            }
+        }
     }
 
     async fn run(self: Arc<Self>, mut nodes: mpsc::UnboundedReceiver<Node>) {
@@ -599,16 +638,6 @@ impl Client {
             "receipt" => self.on_receipt(&node).await,
             "notification" => self.on_notification(&node).await,
             "call" => self.send_ack(&node, None).await,
-            "ack" => {
-                if node.get_attr("class") == Some("message") {
-                    self.emit(ClientEvent::MessageAck {
-                        id: node.get_attr("id").unwrap_or_default().to_string(),
-                        error: node.get_attr("error").map(str::to_string),
-                    })
-                    .await;
-                }
-                Ok(())
-            }
             _ => Ok(()),
         };
         if let Err(error) = result {
@@ -1120,7 +1149,12 @@ impl Client {
         }
         self.decrypt_into(node, &mut msg, &author, &sender)?;
 
-        if msg.is_ciphertext_stub() && msg.category.as_deref() != Some("peer") {
+        let unreadable = msg.is_ciphertext_stub() && msg.category.as_deref() != Some("peer");
+        if !unreadable {
+            *acked = true;
+            self.emit(ClientEvent::Message(Box::new(msg.clone()))).await;
+        }
+        if unreadable {
             let reason = msg.stub_parameters.first().cloned().unwrap_or_default();
             if reason == MISSING_KEYS_ERROR_TEXT {
                 *acked = true;
@@ -1160,7 +1194,6 @@ impl Client {
             } else if !self.send_active_receipts.load(std::sync::atomic::Ordering::Relaxed) {
                 kind = Some("inactive");
             }
-            *acked = true;
             self.send_receipt(&msg.key.remote_jid, participant.as_deref(), &[msg.key.id.clone()], kind)
                 .await?;
             let history = msg
@@ -1174,10 +1207,11 @@ impl Client {
                 self.send_receipt(&jid, None, &[msg.key.id.clone()], Some("hist_sync")).await?;
             }
         } else {
-            *acked = true;
             self.send_ack(node, None).await?;
         }
-        self.emit(ClientEvent::Message(Box::new(msg))).await;
+        if unreadable {
+            self.emit(ClientEvent::Message(Box::new(msg))).await;
+        }
         Ok(())
     }
 
@@ -2345,12 +2379,31 @@ impl Client {
             let is_protocol = normalized.protocol_message.is_some();
             let bot = destination == "0@s.whatsapp.net" || is_jid_meta_ai(&destination);
             let sender_ts = json_number(tc_entry.as_ref().and_then(|e| e.get("senderTimestamp")));
-            if !is_protocol && !bot && should_send_new_tc_token(sender_ts)
-                && let Err(error) = self.issue_privacy_token(&destination, &storage).await {
-                    tracing::debug!("WhatsApp: issuing a privacy token failed: {error}");
-                }
+            if !is_protocol && !bot && should_send_new_tc_token(sender_ts) {
+                let _ = self.token_requests.send(TokenRequest { destination, storage });
+            }
         }
         Ok(msg_id)
+    }
+
+    async fn issue_privacy_tokens(&self, mut requests: mpsc::UnboundedReceiver<TokenRequest>) {
+        loop {
+            let request = tokio::select! {
+                request = requests.recv() => request,
+                _ = self.socket.closed() => None,
+            };
+            let Some(TokenRequest { destination, storage }) = request else { return };
+            let issued = match self.store.get_key("tctoken", &storage) {
+                Ok(entry) => json_number(entry.as_ref().and_then(|e| e.get("senderTimestamp"))),
+                Err(_) => None,
+            };
+            if !should_send_new_tc_token(issued) {
+                continue;
+            }
+            if let Err(error) = self.issue_privacy_token(&destination, &storage).await {
+                tracing::debug!("WhatsApp: issuing a privacy token failed: {error}");
+            }
+        }
     }
 
     /// `issuePrivacyTokens` for one contact after a 1:1 send, and the stored sender timestamp.

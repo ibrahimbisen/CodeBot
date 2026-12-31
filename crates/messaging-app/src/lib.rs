@@ -21,6 +21,8 @@ mod ports;
 pub mod queue_key;
 mod relay;
 mod remote;
+#[cfg(test)]
+mod start_tests;
 mod telegram;
 pub mod texts;
 mod whatsapp;

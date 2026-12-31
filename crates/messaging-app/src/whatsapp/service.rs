@@ -185,9 +185,13 @@ impl WhatsAppConnectPorts for ConnectPorts {
     /// `#finishWhatsApp`: the credentials are saved; the number is on, keeps or shares an orchestrator, and starts.
     async fn finish(&self, connection_id: &str, values: HashMap<String, String>) -> Result<(), String> {
         let app = self.app()?;
-        app.credentials().set(connection_id, values).await.map_err(|error| error.message)?;
-        let Some(record) = app.store().connection(connection_id) else { return Ok(()) };
+        let record = app
+            .store()
+            .try_connection(connection_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("The WhatsApp connection does not exist.")?;
         let orchestrator = app.orchestrator_for(&record).await.map_err(|error| error.message)?;
+        app.credentials().set(connection_id, values).await.map_err(|error| error.message)?;
         let changes = ConnectionChanges {
             enabled: Some(true),
             last_error_code: Some(None),

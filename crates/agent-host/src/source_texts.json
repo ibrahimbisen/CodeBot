@@ -2304,6 +2304,7 @@
  "error.voice.transcriptionTimedOut": "Voice transcription timed out.",
  "error.voice.videoModelMissing": "No speech recognition model for recordings is set up in Settings → Voice.",
  "error.voice.videoModelMissingServer": "No speech recognition model is set up on this server. An owner or an admin can set up a model in the server settings, in Speech recognition.",
+ "error.workflow.agentAnswerUnread": "CodeBot could not read the agent's answer to this step. Look in the chat of the agent before you run the step again.",
  "error.workflow.agentMissing": "Choose an agent for this step.",
  "error.workflow.agentStepEnded": "The agent's message for this step was removed before it answered.",
  "error.workflow.agentStepStopped": "The agent stopped before it answered this step. Run the step again.",

@@ -10,10 +10,10 @@ use crate::http::{
 use crate::types::{AdapterError, AdapterResult, IngressDelivery, MessagingTransport};
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 use crate::backoff::{Backoff, ClientEnd};
 
@@ -21,6 +21,7 @@ pub const TELEGRAM_API_ORIGIN: &str = "https://api.telegram.org";
 const CALL_TIMEOUT: Duration = Duration::from_secs(20);
 const FILE_TIMEOUT: Duration = Duration::from_secs(120);
 const TICKET_LIMIT: usize = 256;
+const REFUSED_UPDATE_TIME: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, Clone)]
 struct FileTicket {
@@ -353,6 +354,8 @@ impl TelegramPoller {
     /// The caller owns the task (see `69bec9a41:docs/rust-migration/runtime-pattern.md`).
     pub async fn run(self, cancel: CancellationToken) -> ClientEnd {
         let mut offset = 0i64;
+        let mut taken: HashSet<i64> = HashSet::new();
+        let mut refused: HashMap<i64, Instant> = HashMap::new();
         let bot_id = self.gateway.bot_id();
         let mut backoff = Backoff::new(self.options.retry_delay, self.options.max_retry_delay);
         let mut last: Option<PollState> = None;
@@ -371,18 +374,43 @@ impl TelegramPoller {
                 Ok(updates) => {
                     backoff.reset();
                     report(PollState::Online);
+                    let mut next = offset;
+                    let mut first_refused: Option<i64> = None;
                     for update in updates {
-                        if let Some(id) = update.get("update_id").and_then(Value::as_i64) {
-                            offset = offset.max(id + 1);
+                        let id = update.get("update_id").and_then(Value::as_i64);
+                        if let Some(id) = id {
+                            next = next.max(id + 1);
+                            if taken.contains(&id) {
+                                continue;
+                            }
                         }
                         let body = serde_json::to_vec(&update).unwrap_or_default();
-                        self.transport
+                        let answer = self.transport
                             .deliver(IngressDelivery::Telegram {
                                 bot_id: bot_id.clone(),
                                 body,
                                 linked: true,
                             })
                             .await;
+                        let Some(id) = id else { continue };
+                        let since = *refused.entry(id).or_insert_with(Instant::now);
+                        if answer.status < 500 {
+                            taken.insert(id);
+                        } else if since.elapsed() >= REFUSED_UPDATE_TIME {
+                            tracing::warn!("A Telegram update was not taken in time and is skipped.");
+                            taken.insert(id);
+                        } else {
+                            first_refused = Some(first_refused.map_or(id, |first| first.min(id)));
+                        }
+                    }
+                    offset = first_refused.unwrap_or(next);
+                    taken.retain(|id| *id >= offset);
+                    refused.retain(|id, _| *id >= offset);
+                    if first_refused.is_some() {
+                        tokio::select! {
+                            () = cancel.cancelled() => return ClientEnd::Cancelled,
+                            () = tokio::time::sleep(self.options.retry_delay) => {}
+                        }
                     }
                 }
                 Err(error) => {

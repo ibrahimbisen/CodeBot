@@ -35,6 +35,12 @@ impl<T: std::hash::Hash + Eq + Clone> Seen<T> {
         }
         false
     }
+
+    pub(crate) fn forget(&mut self, id: &T) {
+        if self.set.remove(id) {
+            self.order.retain(|known| known != id);
+        }
+    }
 }
 
 struct Inner {
@@ -153,7 +159,8 @@ impl MessagingTransport for TelegramTransport {
         let Some(update) = parse_telegram_update(body) else {
             return IngressAnswer::status(400);
         };
-        if let Some(update_id) = update.get("update_id").and_then(serde_json::Value::as_i64)
+        let update_id = update.get("update_id").and_then(serde_json::Value::as_i64);
+        if let Some(update_id) = update_id
             && inner
                 .parts
                 .lock()
@@ -174,7 +181,14 @@ impl MessagingTransport for TelegramTransport {
         match event {
             TelegramUpdateEvent::Removed => sink.state(ConnectionState::Removed, None),
             TelegramUpdateEvent::Renamed { title } => sink.renamed(&title),
-            TelegramUpdateEvent::Message(message) => sink.message(*message),
+            TelegramUpdateEvent::Message(message) => {
+                if !sink.take(*message).await {
+                    if let Some(update_id) = update_id {
+                        inner.parts.lock().unwrap().seen.forget(&update_id);
+                    }
+                    return IngressAnswer::status(503);
+                }
+            }
             TelegramUpdateEvent::Action {
                 callback_query_id,
                 action,

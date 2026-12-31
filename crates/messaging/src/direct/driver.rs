@@ -28,6 +28,7 @@ use crate::types::{
     MessagingDriver, MessagingTransport, Platform, TransportSink,
 };
 use async_trait::async_trait;
+use futures_util::future::BoxFuture;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -153,6 +154,7 @@ pub(crate) fn telegram_polled_chats(origin: &str, token: &str) -> Option<Vec<sup
 
 /// The transport and sink of one chat of a shared Telegram poll.
 type Route = (Arc<dyn MessagingTransport>, Arc<DirectSink>);
+type IsCurrent = Arc<dyn Fn() -> bool + Send + Sync>;
 
 pub struct DirectDriver {
     platform: Platform,
@@ -273,6 +275,7 @@ impl DirectDriver {
             ingress,
             options: self.options.clone(),
             routes: Mutex::default(),
+            expected: Mutex::default(),
             seen: Mutex::default(),
             runner: Mutex::default(),
         });
@@ -323,6 +326,10 @@ impl MessagingDriver for DirectDriver {
         match self.platform {
             Platform::Telegram => {
                 let hub = self.hub(&value(credentials, "botToken"), &options.connection_id);
+                hub.expect(
+                    &value(credentials, "chatId"),
+                    Arc::clone(&options.is_current),
+                );
                 hub.driver
                     .create_adapter(&Self::telegram_credentials(credentials), options)
             }
@@ -438,6 +445,9 @@ impl TransportSink for DirectSink {
     }
     fn message(&self, message: InboundMessage) {
         self.outer.message(message);
+    }
+    fn take(&self, message: InboundMessage) -> BoxFuture<'static, bool> {
+        self.outer.take(message)
     }
     fn action(&self, action: InboundAction) {
         self.outer.action(action);
@@ -628,6 +638,7 @@ pub struct TelegramHub {
     ingress: Arc<LocalIngress>,
     options: DirectClientOptions,
     routes: Mutex<HashMap<String, Route>>,
+    expected: Mutex<HashMap<String, IsCurrent>>,
     seen: Mutex<Vec<super::DirectPlace>>,
     runner: Mutex<HubRunner>,
 }
@@ -667,6 +678,7 @@ impl MessagingTransport for HubRouter {
             .unwrap()
             .get(&place.id)
             .map(|(t, _)| Arc::clone(t));
+        let starts = hub.starts(&place.id);
         {
             let mut seen = hub.seen.lock().unwrap();
             seen.retain(|known| known.id != place.id);
@@ -675,12 +687,25 @@ impl MessagingTransport for HubRouter {
         }
         match route {
             Some(transport) => transport.deliver(delivery).await,
+            None if starts => IngressAnswer::status(503),
             None => IngressAnswer::OK,
         }
     }
 }
 
 impl TelegramHub {
+    fn expect(&self, chat_id: &str, is_current: IsCurrent) {
+        self.expected
+            .lock()
+            .unwrap()
+            .insert(chat_id.to_string(), is_current);
+    }
+
+    fn starts(&self, chat_id: &str) -> bool {
+        let expected = self.expected.lock().unwrap().get(chat_id).cloned();
+        expected.is_some_and(|is_current| is_current())
+    }
+
     /// Its long poll runs (a chat of it is attached).
     fn polls(&self) -> bool {
         self.runner.lock().unwrap().cancel.is_some()
