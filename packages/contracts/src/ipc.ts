@@ -97,6 +97,7 @@ export * from "./ipc-live-page-shares";
 export * from "./ipc-live-pages";
 export * from "./ipc-local-model-servers";
 export * from "./ipc-machine-resources";
+export * from "./ipc-machine-usage";
 export * from "./ipc-marketplace-agents";
 export * from "./ipc-mcp-access";
 export * from "./ipc-mcp-servers";

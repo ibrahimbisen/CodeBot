@@ -13,6 +13,7 @@ import { messages as mobileLiveActivity } from "./mobile/liveActivity";
 import { messages as mobileLivePages } from "./mobile/livePages";
 import { messages as mobileMarketplace } from "./mobile/marketplace";
 import { messages as mobileOnboarding } from "./mobile/onboarding";
+import { messages as mobileRemoteTools } from "./mobile/remoteTools";
 import { messages as mobileSearch } from "./mobile/search";
 import { messages as mobileServer } from "./mobile/server";
 import { messages as mobileSettings } from "./mobile/settings";
@@ -43,6 +44,7 @@ export const enMobile = {
   ...mobileLiveActivity,
   ...mobileLivePages,
   ...mobileVelm,
+  ...mobileRemoteTools,
   ...mobileMarketplace,
   ...mobileOnboarding,
   ...mobileWorkspace,

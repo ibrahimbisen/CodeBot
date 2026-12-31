@@ -1,9 +1,10 @@
 #![allow(dead_code)]
 
+#[path = "../../../bridge/tests/support/executable.rs"]
+mod executable;
 use async_trait::async_trait;
 use codebot_claude::agent::{AgentEvent, ClaudeAgentClient, ClaudeCli, ClaudeFailure, ClaudeHost, CliSource};
 use serde_json::{Value, json};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -76,8 +77,7 @@ impl World {
         std::fs::write(&log, "").expect("log");
         let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/support/scripted-claude.cjs");
         let launcher = folder.path().join("claude");
-        std::fs::write(&launcher, format!("#!/bin/sh\nexec node \"{}\" \"$@\"\n", script.display())).expect("launcher");
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).expect("executable");
+        executable::write(&launcher, format!("#!/bin/sh\nexec node \"{}\" \"$@\"\n", script.display()));
         let host = Arc::new(Host { home, ..Host::default() });
         host.environment.lock().unwrap().push(("SCRIPTED_CLAUDE_LOG".into(), log.to_string_lossy().into_owned()));
         let (client, events) = Self::client(&host, &launcher);

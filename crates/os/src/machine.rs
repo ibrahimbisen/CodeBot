@@ -103,12 +103,23 @@ impl CpuSample {
         }
     }
 
+    fn limited(&self) -> bool {
+        matches!(self, Self::Cgroup { .. })
+    }
+
     fn same_kind(&self, other: &Self) -> bool {
         matches!(
             (self, other),
             (Self::Machine { .. }, Self::Machine { .. }) | (Self::Cgroup { .. }, Self::Cgroup { .. })
         )
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CpuShare {
+    pub share: Option<f64>,
+    pub cores: f64,
+    pub limited: bool,
 }
 
 struct CpuState {
@@ -222,6 +233,17 @@ impl MachineSampler {
     }
 
     async fn cpu(&self) -> (Option<u32>, f64) {
+        let read = self.cpu_share().await;
+        (read.share.map(share_percent), read.cores)
+    }
+
+    pub async fn start_cpu_share(&self) {
+        let mut state = self.cpu.lock().await;
+        let current = read_cpu(&mut state.system).await;
+        state.previous = Some(current);
+    }
+
+    pub async fn cpu_share(&self) -> CpuShare {
         let mut state = self.cpu.lock().await;
         let mut previous = state.previous;
         let mut current = read_cpu(&mut state.system).await;
@@ -240,25 +262,25 @@ impl MachineSampler {
             if previous.is_some_and(|prev| !current.same_kind(&prev)) {
                 // The cgroup limit appeared or went away between the two readings: no share this time.
                 state.previous = Some(current);
-                return (None, current.cores());
+                return CpuShare { share: None, cores: current.cores(), limited: current.limited() };
             }
         }
         state.previous = Some(current);
-        let percent = match (previous.expect("set above"), current) {
+        let share = match (previous.expect("set above"), current) {
             (_, CpuSample::Machine { .. }) => {
                 let usage = f64::from(state.system.global_cpu_usage());
-                usage.is_finite().then(|| share_percent(usage / 100.0))
+                usage.is_finite().then(|| (usage / 100.0).clamp(0.0, 1.0))
             }
             (
                 CpuSample::Cgroup { at: before, busy_usec: busy_before, .. },
                 CpuSample::Cgroup { at, busy_usec, cores },
             ) => {
                 let capacity = at.duration_since(before).as_secs_f64() * 1_000_000.0 * cores;
-                (capacity > 0.0).then(|| share_percent((busy_usec - busy_before) / capacity))
+                (capacity > 0.0).then(|| ((busy_usec - busy_before) / capacity).clamp(0.0, 1.0))
             }
             (CpuSample::Machine { .. }, CpuSample::Cgroup { .. }) => None,
         };
-        (percent, current.cores())
+        CpuShare { share, cores: current.cores(), limited: current.limited() }
     }
 }
 

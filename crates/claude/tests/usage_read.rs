@@ -2,6 +2,8 @@
 //! from a fake CLI (a shell script) with a canned answer. No real CLI, sign-in or network.
 #![cfg(unix)]
 
+#[path = "../../bridge/tests/support/executable.rs"]
+mod executable;
 use async_trait::async_trait;
 use codebot_claude::agent::{ClaudeAgentClient, ClaudeCli, ClaudeHost, CliSource};
 use serde_json::{Value, json};
@@ -45,13 +47,11 @@ struct Fake {
 }
 
 fn fake(name: &str, answer: &Value, hang: bool) -> Fake {
-    use std::os::unix::fs::PermissionsExt;
     let dir = std::env::temp_dir().join(format!("obc-claude-usage-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let cli = dir.join("claude");
-    std::fs::write(&cli, FAKE_CLI).unwrap();
-    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&cli, FAKE_CLI);
     std::fs::write(dir.join("usage.json"), answer.to_string()).unwrap();
     let mut env = vec![
         ("PATH".to_string(), "/usr/bin:/bin".to_string()),

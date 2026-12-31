@@ -6,6 +6,7 @@ import {
   type StorageUsage,
   type StoredFileRow,
 } from "@codebot/contracts/ipc";
+import { computerUsageFixture } from "../../stories/computer-usage-fixtures";
 import {
   FILES_AGENT_USAGE,
   FILES_BREAKDOWN,
@@ -71,6 +72,7 @@ export function createMockStorage(onFoldersChanged: () => void = () => undefined
       memoryTotalBytes: 16 * GB,
       gpuPercent: null,
     }),
+    getComputerUsage: async () => computerUsageFixture(5),
     deleteFile: async ({ fileId }) => {
       if (!files.some((file) => file.id === fileId)) throw new Error("The file does not exist or is already deleted.");
       files = files.filter((file) => file.id !== fileId);

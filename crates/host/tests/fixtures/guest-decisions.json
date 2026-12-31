@@ -564,6 +564,7 @@
     "/v1/host/browser-switch": "closed",
     "/v1/host/browser-tab-limit": "closed",
     "/v1/host/machine/load": "closed",
+    "/v1/host/machine/usage": "closed",
     "/v1/host/personality": "closed",
     "/v1/host/release/check": "closed",
     "/v1/host/release/status": "closed",

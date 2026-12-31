@@ -127,6 +127,7 @@ export function ConversationComposer() {
     currentChatErrorDetails,
     currentChatErrorNotice,
     currentDraft,
+    currentTarget,
     dismissCurrentChatErrors,
     installedSkills,
     installedSkillsLoadFailed,
@@ -169,6 +170,7 @@ export function ConversationComposer() {
     rowDraftAttachments,
     currentPastePreviews,
     updateCurrentDraft,
+    restoreDraftText,
     updateTeamTyping,
     voiceElapsedSeconds,
     voiceLevels,
@@ -246,13 +248,14 @@ export function ConversationComposer() {
   const [editingScripts, setEditingScripts] = createSignal<{ scope: string; folder: string } | null>(null);
   const runScriptsCommand = (text: string): boolean => {
     const target = scriptsTarget();
-    if (!target || editingDeliveryId() || currentDraft().attachments.length > 0 || !isScriptsCommand(text))
+    const chat = currentTarget();
+    if (!target || !chat || editingDeliveryId() || currentDraft().attachments.length > 0 || !isScriptsCommand(text))
       return false;
     updateCurrentDraft({ text: "" });
     void loadProjectScripts(target.folder).then(
       () => setEditingScripts(target),
       (error) => {
-        updateCurrentDraft({ text });
+        restoreDraftText(chat, text);
         refuseCommand(errorMessage(error, t("panel.devServers.failed")));
       },
     );
@@ -283,8 +286,9 @@ export function ConversationComposer() {
     );
   });
   const goalAction = (work: Promise<void>, failure: string, restore?: string) => {
+    const chat = currentTarget();
     work.catch((error) => {
-      if (restore !== undefined) updateCurrentDraft({ text: restore });
+      if (restore !== undefined && chat) restoreDraftText(chat, restore);
       refuseCommand(errorMessage(error, failure));
     });
   };

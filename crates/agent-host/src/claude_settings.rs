@@ -158,14 +158,24 @@ fn write_atomic(file: &Path, text: &str) -> Result<(), String> {
         std::fs::create_dir_all(parent).map_err(|error| format!("{} could not be made: {error}", parent.display()))?;
     }
     backup_once(file)?;
-    let name = file.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
-    let partial = file.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
-    std::fs::write(&partial, text)
-        .and_then(|()| std::fs::rename(&partial, file))
-        .map_err(|error| {
-            let _ = std::fs::remove_file(&partial);
-            format!("{} could not be saved: {error}", file.display())
-        })
+    let target = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let name = target.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
+    let partial = target.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    write_like(&target, &partial, text).and_then(|()| std::fs::rename(&partial, &target)).map_err(|error| {
+        let _ = std::fs::remove_file(&partial);
+        format!("{} could not be saved: {error}", file.display())
+    })
+}
+
+fn write_like(model: &Path, file: &Path, text: &str) -> std::io::Result<()> {
+    let mut output = std::fs::File::create(file)?;
+    #[cfg(unix)]
+    if let Ok(metadata) = std::fs::metadata(model) {
+        output.set_permissions(metadata.permissions())?;
+    }
+    #[cfg(not(unix))]
+    let _ = model;
+    std::io::Write::write_all(&mut output, text.as_bytes())
 }
 
 fn edit_settings(scope: Scope, project: Option<&str>, change: impl FnOnce(&mut Map<String, Value>) -> Result<(), String>) -> Result<(), String> {
@@ -190,12 +200,7 @@ fn hooks_of(scope: Scope, file: &Path, settings: &Map<String, Value>) -> Vec<Val
             let Some(handlers) = group.get("hooks").and_then(Value::as_array) else { continue };
             for (hook_index, hook) in handlers.iter().enumerate() {
                 let kind = hook.get("type").and_then(Value::as_str).unwrap_or("command");
-                let command = hook
-                    .get("command")
-                    .or_else(|| hook.get("prompt"))
-                    .or_else(|| hook.get("url"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
+                let command = hook_command(hook);
                 out.push(json!({
                     "scope": scope.as_str(),
                     "file": file.display().to_string(),
@@ -211,6 +216,10 @@ fn hooks_of(scope: Scope, file: &Path, settings: &Map<String, Value>) -> Vec<Val
         }
     }
     out
+}
+
+fn hook_command(hook: &Value) -> &str {
+    hook.get("command").or_else(|| hook.get("prompt")).or_else(|| hook.get("url")).and_then(Value::as_str).unwrap_or("")
 }
 
 fn frontmatter(text: &str) -> Map<String, Value> {
@@ -330,10 +339,11 @@ pub fn save_hook(input: &Value) -> Result<(), String> {
         (Some(group), Some(hook)) => Some((group as usize, hook as usize, bounded(input, "previousEvent", 64)?)),
         _ => None,
     };
+    let expected = input.get("expectedCommand").and_then(Value::as_str);
     edit_settings(scope, project, |settings| {
         if let Some((group, hook, previous)) = &at {
             let previous = if previous.is_empty() { event.as_str() } else { previous.as_str() };
-            let old = take_hook(settings, previous, *group, *hook)?;
+            let old = take_hook(settings, previous, *group, *hook, expected)?;
             let mut handler = old.as_object().cloned().unwrap_or_default();
             handler.insert("type".into(), json!("command"));
             handler.insert("command".into(), json!(command));
@@ -355,13 +365,20 @@ pub fn save_hook(input: &Value) -> Result<(), String> {
     })
 }
 
-fn take_hook(settings: &mut Map<String, Value>, event: &str, group: usize, hook: usize) -> Result<Value, String> {
+fn take_hook(
+    settings: &mut Map<String, Value>,
+    event: &str,
+    group: usize,
+    hook: usize,
+    expected: Option<&str>,
+) -> Result<Value, String> {
     let missing = || "The hook was changed outside the app. Reload and try again.".to_string();
     let events = settings.get_mut("hooks").and_then(Value::as_object_mut).ok_or_else(missing)?;
     let groups = events.get_mut(event).and_then(Value::as_array_mut).ok_or_else(missing)?;
     let entry = groups.get_mut(group).ok_or_else(missing)?;
     let handlers = entry.get_mut("hooks").and_then(Value::as_array_mut).ok_or_else(missing)?;
-    if hook >= handlers.len() {
+    let found = handlers.get(hook).ok_or_else(missing)?;
+    if expected.is_some_and(|expected| expected != hook_command(found)) {
         return Err(missing());
     }
     let removed = handlers.remove(hook);
@@ -407,7 +424,8 @@ pub fn remove_hook(input: &Value) -> Result<(), String> {
     let event = bounded(input, "event", 64)?;
     let group = input.get("groupIndex").and_then(Value::as_u64).ok_or("groupIndex is missing.")? as usize;
     let hook = input.get("hookIndex").and_then(Value::as_u64).ok_or("hookIndex is missing.")? as usize;
-    edit_settings(scope, project, |settings| take_hook(settings, &event, group, hook).map(|_| ()))
+    let expected = input.get("expectedCommand").and_then(Value::as_str);
+    edit_settings(scope, project, |settings| take_hook(settings, &event, group, hook, expected).map(|_| ()))
 }
 
 pub fn set_value(input: &Value) -> Result<(), String> {
@@ -644,11 +662,38 @@ mod tests {
         insert_hook(&mut settings, "PreToolUse", "Bash", json!({ "type": "command", "command": "b" }));
         insert_hook(&mut settings, "Stop", "", json!({ "type": "command", "command": "c" }));
         assert_eq!(settings["hooks"]["PreToolUse"][0]["hooks"].as_array().unwrap().len(), 2);
-        let removed = take_hook(&mut settings, "Stop", 0, 0).unwrap();
+        let removed = take_hook(&mut settings, "Stop", 0, 0, None).unwrap();
         assert_eq!(removed["command"], "c");
         assert!(settings["hooks"].get("Stop").is_none());
         assert_eq!(settings["model"], "opus");
         assert_eq!(settings["hooks"]["PreToolUse"][0]["hooks"][0]["extra"], 1);
+    }
+
+    #[test]
+    fn only_the_expected_hook_is_removed() {
+        let mut settings: Map<String, Value> = serde_json::from_value(json!({
+            "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "a" }, { "type": "command", "command": "b" }] }] }
+        }))
+        .unwrap();
+        take_hook(&mut settings, "Stop", 0, 0, Some("a")).unwrap();
+        assert!(take_hook(&mut settings, "Stop", 0, 0, Some("a")).is_err());
+        assert_eq!(settings["hooks"]["Stop"][0]["hooks"], json!([{ "type": "command", "command": "b" }]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_keeps_the_link_and_the_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let real = folder.path().join("dotfiles.json");
+        let link = folder.path().join("settings.json");
+        std::fs::write(&real, "{}").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        write_atomic(&link, "{\"a\":1}").unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "{\"a\":1}");
+        assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600);
     }
 
     #[test]

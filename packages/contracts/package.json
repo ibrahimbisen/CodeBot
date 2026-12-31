@@ -187,6 +187,7 @@
     "./team-protocol/storage-user-files-v1": "./src/team-protocol/storage-user-files-v1.ts",
     "./team-protocol/machine-resources-v1": "./src/team-protocol/machine-resources-v1.ts",
     "./team-protocol/machine-load-v1": "./src/team-protocol/machine-load-v1.ts",
+    "./team-protocol/machine-usage-v1": "./src/team-protocol/machine-usage-v1.ts",
     "./team-protocol/agent-admin-v1": "./src/team-protocol/agent-admin-v1.ts",
     "./team-protocol/agent-memories-v1": "./src/team-protocol/agent-memories-v1.ts",
     "./team-protocol/agent-backup-models-v1": "./src/team-protocol/agent-backup-models-v1.ts",

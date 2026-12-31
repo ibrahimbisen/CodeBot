@@ -1,5 +1,8 @@
 //! Behaviour tests with fake CLI scripts and real files. Nothing here calls a real `bw`, `op` or `pass` binary
 //! and no real secret is read: every value below is made up for the test.
+#[cfg(unix)]
+#[path = "../../bridge/tests/support/executable.rs"]
+mod executable;
 use codebot_services::FakeCipher;
 use codebot_services::bitwarden::{self, BitwardenService, BwCli, BwRunner, ProcessRunner, RunError};
 use codebot_services::connectors::{BitwardenRecord, ConnectorStore};
@@ -34,12 +37,10 @@ fn bw_environment_is_clean_and_carries_only_what_is_needed() {
 #[cfg(unix)]
 mod fake_cli {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn script(dir: &std::path::Path, body: &str) -> String {
         let path = dir.join("bw");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write script");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        crate::executable::write(&path, format!("#!/bin/sh\n{body}\n"));
         path.to_string_lossy().into_owned()
     }
 
