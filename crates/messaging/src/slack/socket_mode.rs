@@ -183,8 +183,13 @@ impl SlackSocketMode {
                         Some(Ok(_)) => continue,
                     };
                     let Ok(envelope) = serde_json::from_str::<Value>(text.as_str()) else { continue };
-                    if let Some(id) = envelope["envelope_id"].as_str()
-                        && socket.send(Message::text(json!({"envelope_id": id}).to_string())).await.is_err()
+                    let receipt = envelope["envelope_id"]
+                        .as_str()
+                        .map(|id| Message::text(json!({"envelope_id": id}).to_string()));
+                    let is_event = envelope["type"].as_str() == Some("events_api");
+                    if !is_event
+                        && let Some(receipt) = &receipt
+                        && socket.send(receipt.clone()).await.is_err()
                     {
                         return Ended::Reconnect(hello);
                     }
@@ -197,9 +202,15 @@ impl SlackSocketMode {
                         Some("events_api") => {
                             let body = envelope["payload"].to_string().into_bytes();
                             let retry_num = envelope["retry_attempt"].as_u64().map(|n| n as u32);
-                            self.transport
+                            let answer = self.transport
                                 .deliver(IngressDelivery::Slack { kind: SlackDeliveryKind::Events, retry_num, body })
                                 .await;
+                            if answer.status < 500
+                                && let Some(receipt) = receipt
+                                && socket.send(receipt).await.is_err()
+                            {
+                                return Ended::Reconnect(hello);
+                            }
                         }
                         Some("interactive") => {
                             let form = url::form_urlencoded::Serializer::new(String::new())

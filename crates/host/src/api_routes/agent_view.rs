@@ -15,7 +15,7 @@ use codebot_team::error::HttpError;
 use codebot_team::ipc::AGENT_PROVIDERS;
 use codebot_team::v4_adapter::ResponseOptions;
 use codebot_team::webrtc_adapter::{HttpCodecOptions, team_http_codec};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
 use super::RouteRequest;
 use crate::texts::text;
@@ -55,6 +55,9 @@ pub trait TeamAgents: Send + Sync {
     }
     /// `agentAccess.claimAgents(serverId, agentIds, memberId)`: a failure is logged, as in TS.
     fn claim(&self, _member_id: &str, _agent_ids: &[String]) {}
+    fn can_claim(&self) -> bool {
+        true
+    }
     /// Which chats of the agent the member reads (`effectiveAccess`). Only the answer `Scoped` changes what the host
     /// does: the agent is then hidden on every route and event that has no row in the scope rules.
     fn scope(&self, _member_id: &str, _role: &str, _agent_id: &str) -> Scope {
@@ -116,6 +119,12 @@ pub struct AgentView {
     member_id: String,
     role: String,
     port: Option<Arc<dyn TeamAgents>>,
+}
+
+const DEFAULT_ACCOUNT: &str = "default";
+
+fn account_of(choice: &Value) -> String {
+    choice["providerAccountId"].as_str().filter(|account| !account.is_empty()).unwrap_or(DEFAULT_ACCOUNT).to_string()
 }
 
 pub(super) fn role_name(role: TeamRole) -> &'static str {
@@ -224,6 +233,36 @@ impl AgentView {
         self.admin || self.port.as_ref().is_none_or(|port| port.made(&self.member_id, agent_id))
     }
 
+    pub fn require_account_choice(&self, agent_id: &str, runtime: &Value, also: Option<&Value>) -> Result<(), HttpError> {
+        if self.made(agent_id) || runtime.get("providerAccountId").is_none() {
+            return Ok(());
+        }
+        let agent = self.agents.iter().find(|agent| agent["id"].as_str() == Some(agent_id)).unwrap_or(&Value::Null);
+        let account = account_of(runtime);
+        let known = if runtime["provider"] == agent["provider"] {
+            account == account_of(agent) || also.is_some_and(|also| account == account_of(also))
+        } else {
+            account == DEFAULT_ACCOUNT
+        };
+        if known { Ok(()) } else { Err(HttpError::new(403, text("error.team.adminRequired"))) }
+    }
+
+    pub fn require_update_accounts(&self, agent_id: &str, body: &Map<String, Value>) -> Result<(), HttpError> {
+        let agent = self.agents.iter().find(|agent| agent["id"].as_str() == Some(agent_id)).unwrap_or(&Value::Null);
+        if let Some(account) = body.get("providerAccountId") {
+            let provider = body.get("provider").unwrap_or(&agent["provider"]);
+            self.require_account_choice(agent_id, &json!({ "provider": provider, "providerAccountId": account }), None)?;
+        }
+        let stored = agent["backupModels"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let same = |backup: &Value, kept: &Value| kept["provider"] == backup["provider"] && account_of(kept) == account_of(backup);
+        for backup in body.get("backupModels").and_then(Value::as_array).into_iter().flatten() {
+            if !stored.iter().any(|kept| same(backup, kept)) {
+                self.require_account_choice(agent_id, backup, None)?;
+            }
+        }
+        Ok(())
+    }
+
     /// `requireAgentLevel(context, agentId, required)`.
     pub fn require_level(&self, agent_id: &str, required: &str) -> Result<(), HttpError> {
         let level = self.level(agent_id);
@@ -254,6 +293,80 @@ impl super::RouteServices {
         match self.agents.get() {
             Some(port) if port.has_access() => port.level(&member.id, role_name(member.role), agent_id),
             _ => "manage".to_string(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Port(bool);
+
+    #[async_trait]
+    impl TeamAgents for Port {
+        async fn list_agents(&self) -> Vec<Value> {
+            Vec::new()
+        }
+        fn has_access(&self) -> bool {
+            true
+        }
+        fn level(&self, _: &str, _: &str, _: &str) -> String {
+            "manage".into()
+        }
+        fn made(&self, _: &str, _: &str) -> bool {
+            self.0
+        }
+    }
+
+    fn view(admin: bool, made: bool) -> AgentView {
+        AgentView {
+            admin,
+            agents: vec![json!({ "id": "a", "provider": "codex", "providerAccountId": "first" })],
+            listed: HashSet::from(["a".to_string()]),
+            hidden: HashSet::new(),
+            scoped: HashMap::new(),
+            sharing_capability: false,
+            member_id: "m".into(),
+            role: "member".into(),
+            port: Some(Arc::new(Port(made))),
+        }
+    }
+
+    #[test]
+    fn a_member_keeps_the_account_of_an_agent_that_somebody_else_made() {
+        let runtime = |provider: &str, account: &str| json!({ "provider": provider, "model": "m", "reasoningEffort": "high", "providerAccountId": account });
+        let refused = |view: AgentView, runtime: Value, also: Option<Value>| view.require_account_choice("a", &runtime, also.as_ref()).is_err();
+        assert!(refused(view(false, false), runtime("codex", "second"), None));
+        assert!(refused(view(false, false), runtime("codex", "default"), None));
+        assert!(refused(view(false, false), runtime("claude", "first"), None));
+        assert!(!refused(view(false, false), runtime("codex", "first"), None));
+        assert!(!refused(view(false, false), runtime("claude", "default"), None));
+        assert!(!refused(view(false, false), runtime("codex", "second"), Some(runtime("codex", "second"))));
+        assert!(!refused(view(false, false), json!({ "provider": "codex", "model": "m", "reasoningEffort": "high" }), None));
+        assert!(!refused(view(false, true), runtime("codex", "second"), None));
+        assert!(!refused(view(true, false), runtime("codex", "second"), None));
+    }
+
+    #[test]
+    fn a_change_of_an_agent_that_somebody_else_made_keeps_its_accounts() {
+        let refused = |made: bool, body: Value| {
+            let mut view = view(false, made);
+            view.agents[0]["backupModels"] = json!([{ "provider": "claude", "model": "m", "providerAccountId": "backup" }]);
+            view.require_update_accounts("a", body.as_object().unwrap()).is_err()
+        };
+        for (body, expected) in [
+            (json!({ "name": "New" }), false),
+            (json!({ "providerAccountId": "first" }), false),
+            (json!({ "providerAccountId": "second" }), true),
+            (json!({ "provider": "claude", "providerAccountId": "first" }), true),
+            (json!({ "backupModels": [] }), false),
+            (json!({ "backupModels": [{ "provider": "claude", "model": "other", "providerAccountId": "backup" }] }), false),
+            (json!({ "backupModels": [{ "provider": "claude", "model": "m", "providerAccountId": "second" }] }), true),
+            (json!({ "backupModels": [{ "provider": "claude", "model": "m", "providerAccountId": null }] }), false),
+        ] {
+            assert_eq!(refused(false, body.clone()), expected, "{body}");
+            assert!(!refused(true, body.clone()), "{body}");
         }
     }
 }

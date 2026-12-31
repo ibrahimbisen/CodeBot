@@ -4,7 +4,7 @@ use crate::prefs::files::{self, Text};
 use codebot_agent_host::member_rules::MemberRules;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,11 +25,17 @@ fn path(context: &Context) -> PathBuf {
     context.user_data.join(FILE)
 }
 
-fn read(context: &Context) -> Record {
-    let Text::Read(text) = files::read_text(&path(context)) else { return Record::default() };
-    let saved = files::parse_json(&text).unwrap_or_default();
+fn read(path: &Path) -> Option<Record> {
+    let text = match files::read_text(path) {
+        Text::Missing => return Some(Record::default()),
+        Text::Failed(_) => return None,
+        Text::Read(text) => text,
+    };
+    let Some(saved) = files::parse_json(&text) else {
+        return files::keep_damaged_file(path).is_ok().then(Record::default);
+    };
     let people = |key: &str| saved[key].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
-    Record { known: people("known"), stopped: people("stopped") }
+    Some(Record { known: people("known"), stopped: people("stopped") })
 }
 
 fn write(context: &Context, record: &Record) {
@@ -62,7 +68,10 @@ pub async fn stop_departed(context: &Context) -> bool {
     let _one = turn.0.lock().await;
     let rules = member_rules(context);
     let Some(people) = rules.people() else { return true };
-    let before = read(context);
+    let Some(before) = read(&path(context)) else {
+        tracing::warn!("The list of the people who left this server did not read.");
+        return false;
+    };
     let mut record = before.clone();
     record.known.extend(people.active.iter().cloned());
     record.stopped.retain(|person| !people.active.contains(person));

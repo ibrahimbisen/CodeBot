@@ -568,6 +568,12 @@ fn one_line_keep(text: &str) -> String {
 const BROWSER_SIGN_IN_TOOLS: [&str; 3] = ["submit_secret", "list_logins", "request_takeover"];
 const BROWSER_VAULT_TOOLS: [&str; 5] = ["list_vault_items", "fill_card", "save_vault_item", "request_vault_item", "delete_vault_item"];
 
+pub const START_TASK_ON_REQUEST: &str = "Open a thread for the user, only when the user clearly asks for a thread or a CodeBot task in this chat, or a routine instruction names one. For other work, use background subagents of your own. The thread is a separate conversation of yours that runs beside this chat, at the same time, with its own context. The brief is its first message: write everything it needs, because it does not see this chat. Its final answer comes back to this chat as a task report. Only your own chat can start a task.";
+
+pub const TASKS_ON_REQUEST_GUIDANCE: &str = "Call codebot.start_task only when the user clearly asks for a thread or a CodeBot task in this chat, or when a routine instruction names one. Never start one on your own, also not for long work, for parallel parts or to keep the chat free: use background subagents of your own in this chat when you have them, else do the work here. Do not start one for work on the same files as another running task: tasks share your workspace. A task has its own browser tabs and no Computer Use, so keep desktop work in your own chat.
+Ask in the brief for a compact result. Tell the user in one sentence what runs, then end your turn. Do not wait for, poll or read a running task: its final answer comes back to this chat as a task report.
+On a task report, give the user the result. While other tasks for the same request still run, give a partial result only when it is useful alone, and combine all results when the last one arrives. Use codebot.message_task to continue or correct a task, history_read with its taskId when a report is cut, and codebot.close_task to stop a task that is no longer needed. Leave finished tasks open.";
+
 /// `toolGuidance(namespace, tool, { passwordVault })`.
 pub fn tool_guidance(namespace: &str, tool: &str, password_vault: bool) -> Vec<&'static str> {
     if namespace == "codebot_browser" {

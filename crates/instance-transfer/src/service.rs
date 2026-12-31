@@ -403,7 +403,7 @@ impl InstanceTransfer {
                 item.insert("preferences".into(), read_preferences(agent, port.as_ref()).await);
             }
             if flag("includeHistory") {
-                let (index, size) = export_history(agents_service.as_ref(), id, &prefix, &keys, &mut entries).await?;
+                let (index, size) = export_history(agents_service.as_ref(), (id, field(agent, "name")), &prefix, &keys, &mut entries, &mut warnings).await?;
                 bytes += size;
                 if let Some(index) = index {
                     item.insert("history".into(), json!(index));

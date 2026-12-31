@@ -27,6 +27,7 @@ fn unit(program: &Path) -> Option<String> {
 }
 
 fn run(program: &str, words: &[&str]) -> Result<String, String> {
+    // No console flag: systemd exists on Linux only.
     let out = Command::new(program).args(words).output().map_err(|error| format!("{program} did not start: {error}"))?;
     if !out.status.success() {
         return Err(format!("{program} {} failed: {}", words.join(" "), String::from_utf8_lossy(&out.stderr).trim()));

@@ -457,6 +457,16 @@ fn stored_files(world: &World) -> usize {
     world.host.mailbox().with(|mailbox| mailbox.state().generated_attachments.len())
 }
 
+async fn wait_for_report(world: &World, task: &str) -> Value {
+    for _ in 0..1000 {
+        if let Some(report) = report_of(world, task) {
+            return report;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("no report of the thread in 10 seconds");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_pages_of_a_thread_are_copied_into_the_main_chat_when_every_reader_reads_the_thread() {
     let world = world().await;
@@ -466,6 +476,7 @@ async fn the_pages_of_a_thread_are_copied_into_the_main_chat_when_every_reader_r
     put_page_in_thread(&world, &task).await;
     let before = stored_files(&world);
     finish(&world, &task).await;
+    wait_for_report(&world, &task).await;
     assert_eq!(stored_files(&world), before + 1, "the page is copied into the main chat");
 }
 
@@ -477,6 +488,7 @@ async fn the_pages_of_a_withheld_thread_are_not_copied_into_the_main_chat() {
     put_page_in_thread(&world, &task).await;
     let before = stored_files(&world);
     finish(&world, &task).await;
+    let report = wait_for_report(&world, &task).await;
     assert_eq!(stored_files(&world), before, "no copy of the page is made");
-    assert_eq!(report_of(&world, &task).expect("the report")["text"], json!(REPORT_WITHHELD));
+    assert_eq!(report["text"], json!(REPORT_WITHHELD));
 }

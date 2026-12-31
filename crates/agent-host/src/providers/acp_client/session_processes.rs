@@ -3,6 +3,7 @@
 //! process of its own. The first process serves the account, the models and the reads of chats that are not open.
 use super::*;
 use crate::slash_commands::older_version;
+use codebot_providers::acp::{NOT_RUNNING, with_detail};
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicU64;
 use tokio::time::Instant;
@@ -15,7 +16,6 @@ const IDLE_RELEASE: Duration = Duration::from_secs(5 * 60);
 const BUSY_CHECK: Duration = Duration::from_secs(30);
 /// How long the last events of a broken turn may take after the exit of its process.
 const LAST_EVENTS_WAIT: Duration = Duration::from_secs(2);
-const NOT_RUNNING: &str = "ACP client is not running.";
 const REQUEST_PREFIX: &str = "chat-";
 const FIRST: u64 = 0;
 
@@ -66,6 +66,7 @@ struct Inner {
     before: Option<String>,
     separate: OnceLock<bool>,
     running: AtomicBool,
+    ended: Mutex<Option<String>>,
     next: AtomicU64,
     out: Mutex<Option<mpsc::UnboundedSender<RuntimeEvent>>>,
     opening: Arc<Mutex<Turns>>,
@@ -122,6 +123,7 @@ impl SessionProcesses {
                 before,
                 separate: OnceLock::new(),
                 running: AtomicBool::new(false),
+                ended: Mutex::default(),
                 next: AtomicU64::new(FIRST),
                 out: Mutex::new(Some(sender)),
                 opening: Arc::default(),
@@ -191,8 +193,12 @@ impl Inner {
     /// The end of a chat's process ends only the turn of that chat; its next message opens the chat in a new process. The
     /// end of the first process, or a lost sign-in, ends the client.
     fn process_ended(self: &Arc<Self>, number: u64, message: String, detail: Option<String>, process_exit: bool) {
-        let process = if number == FIRST { None } else { lock(&self.state).processes.get(&number).cloned() };
+        let process = lock(&self.state).processes.get(&number).cloned();
+        if number != FIRST && process.is_none() && process_exit {
+            return;
+        }
         let Some(process) = process.filter(|process| !process.sign_in_lost()) else {
+            *lock(&self.ended) = Some(with_detail(&message, detail.as_deref()));
             if !self.running.swap(false, Ordering::SeqCst) {
                 return;
             }
@@ -254,7 +260,7 @@ impl Inner {
         let opened = process.request(method, params.clone(), timeout).await?;
         let thread = opened["thread"]["id"].as_str().unwrap_or_default().to_string();
         if !self.running() {
-            return Err(ClientFailure::Other(NOT_RUNNING.into()));
+            return Err(ClientFailure::Other(with_detail(NOT_RUNNING, lock(&self.ended).as_deref())));
         }
         {
             let mut state = lock(&self.state);
@@ -593,14 +599,12 @@ mod tests {
 
     /// The fake agent of `tests/support`, which keeps one MCP server for its whole process.
     fn agent(folder: &Path, flavor: &str, version: &str) -> Option<(FacadeSpec, PathBuf)> {
-        use std::os::unix::fs::PermissionsExt;
         if !std::process::Command::new("node").arg("--version").output().is_ok_and(|output| output.status.success()) {
             eprintln!("SKIPPED: the fake agent needs Node on PATH.");
             return None;
         }
         let executable = folder.join("fake-agent");
-        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/fake-acp-agent.cjs"), &executable).unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_executable::write(&executable, std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/fake-acp-agent.cjs")).unwrap());
         let log = folder.join("agent.log");
         let variable = |name: &str, value: &str| (name.to_string(), value.to_string());
         let spec = FacadeSpec {
@@ -656,8 +660,19 @@ mod tests {
     impl App {
         async fn start(client: Arc<dyn RuntimeClient>, folder: &Path) -> Self {
             client.start().unwrap();
-            let events = client.take_events().unwrap();
-            client.request("initialize", json!({ "clientInfo": { "name": "codebot", "title": "CodeBot", "version": "0" } }), None).await.unwrap();
+            let mut events = client.take_events().unwrap();
+            let ready = client.request("initialize", json!({ "clientInfo": { "name": "codebot", "title": "CodeBot", "version": "0" } }), None).await;
+            if let Err(error) = ready {
+                let mut heard = Vec::new();
+                while let Ok(Some(event)) = tokio::time::timeout(Duration::from_secs(5), events.recv()).await {
+                    let ended = matches!(event, RuntimeEvent::Exit { .. });
+                    heard.push(format!("{event:?}"));
+                    if ended {
+                        break;
+                    }
+                }
+                panic!("the agent did not start: {error:?}, {heard:?}");
+            }
             Self { client, events, cwd: folder.to_string_lossy().into_owned() }
         }
 
@@ -738,6 +753,19 @@ mod tests {
         assert_eq!(app.turn(&first, "Use the tool.").await, done(&first), "a chat goes on after a crash of its process");
         app.client.stop().await;
         assert!(app.running_chats().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_late_end_of_a_closed_chat_process_does_not_end_the_client() {
+        let folder = tempfile::tempdir().unwrap();
+        let Some((spec, _)) = agent(folder.path(), "mistral", "9.9.9") else { return };
+        let client = SessionProcesses::new(spec, None, None, None, IDLE_RELEASE);
+        client.inner.running.store(true, Ordering::SeqCst);
+        client.inner.process_ended(7, "mistral exited with code 1.".into(), None, true);
+        assert!(client.running());
+        client.inner.process_ended(FIRST, "mistral exited with code 3.".into(), Some("fatal: no memory".into()), true);
+        assert!(!client.running());
+        assert_eq!(lock(&client.inner.ended).as_deref(), Some("mistral exited with code 3. fatal: no memory"));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

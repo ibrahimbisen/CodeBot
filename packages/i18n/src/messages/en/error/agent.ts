@@ -9,6 +9,8 @@ export const messages = defineMessages("error.agent", {
     "The person who asks is a member of this server and cannot change this agent. Only the owner, an admin or the member who made the agent can do that.",
   "error.agent.toolNotForMembers":
     "This tool is not available to the agent of a server member. It works with the owner's computer, files or settings.",
+  "error.agent.ownerNotKnown":
+    "CodeBot cannot read who made the agents of this server, so this agent has only the tools of a member's agent. The owner can restore the file codebot-agent-access-v1.json from a backup and start CodeBot again.",
   "error.agent.toolNotForMemberRequest":
     "A server member sent this request. Only the owner or an admin can ask for this action.",
   "error.agent.toolRequestInvalid":

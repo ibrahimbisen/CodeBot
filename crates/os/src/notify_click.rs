@@ -5,7 +5,9 @@
 //!   bundle (the center crashes without one); outside a bundle the caller falls back to `notify-rust` (no click).
 //! - Windows: [`windows`] shows a toast with `on_activated`.
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
+
+use serde_json::Value;
 
 /// A click callback.
 pub type OnClick = Box<dyn FnOnce() + Send>;
@@ -56,15 +58,38 @@ impl Clicks {
 
 /// The process's click table.
 pub fn clicks() -> &'static Clicks {
-    static CLICKS: std::sync::OnceLock<Clicks> = std::sync::OnceLock::new();
+    static CLICKS: OnceLock<Clicks> = OnceLock::new();
     CLICKS.get_or_init(Clicks::new)
 }
 
-/// A new notification id.
-pub fn next_id() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    format!("codebot-notification-{}", NEXT.fetch_add(1, Ordering::Relaxed))
+pub type OnEarlierClick = Box<dyn Fn(Value) + Send + Sync>;
+
+static ON_EARLIER_CLICK: OnceLock<OnEarlierClick> = OnceLock::new();
+
+pub fn on_earlier_click(open: OnEarlierClick) {
+    let _ = ON_EARLIER_CLICK.set(open);
+}
+
+pub fn next_id(opens: Option<&Value>) -> String {
+    let id = format!("codebot-notification-{:032x}", rand::random::<u128>());
+    match opens {
+        Some(opens) => format!("{id}|{opens}"),
+        None => id,
+    }
+}
+
+fn opened_by(id: &str) -> Option<Value> {
+    serde_json::from_str(id.split_once('|')?.1).ok()
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn clicked(clicks: &Clicks, id: &str, open: Option<&OnEarlierClick>) {
+    if clicks.fire(id) {
+        return;
+    }
+    if let (Some(open), Some(target)) = (open, opened_by(id)) {
+        open(target);
+    }
 }
 
 /// True when the executable is the one of an app bundle (`*.app/Contents/MacOS/<name>`).
@@ -90,7 +115,7 @@ pub mod macos {
         UNUserNotificationCenterDelegate,
     };
 
-    use super::{OnClick, clicks, next_id};
+    use super::{ON_EARLIER_CLICK, OnClick, Value, clicked, clicks, next_id};
 
     define_class!(
         /// Reports the click of a notification and lets banners show while the app is in front.
@@ -119,7 +144,7 @@ pub mod macos {
                 completion: &block2::DynBlock<dyn Fn()>,
             ) {
                 let id = response.notification().request().identifier().to_string();
-                clicks().fire(&id);
+                clicked(clicks(), &id, ON_EARLIER_CLICK.get());
                 completion.call(());
             }
         }
@@ -134,6 +159,10 @@ pub mod macos {
             std::mem::forget(delegate);
         });
         center
+    }
+
+    pub fn listen() {
+        let _ = center();
     }
 
     static LAST_FAILURE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
@@ -159,9 +188,9 @@ pub mod macos {
         center().addNotificationRequest_withCompletionHandler(&request, Some(&done));
     }
 
-    pub fn show(title: &str, body: &str, silent: bool, on_click: OnClick) -> Result<(), String> {
+    pub fn show(title: &str, body: &str, silent: bool, opens: Option<&Value>, on_click: OnClick) -> Result<(), String> {
         static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        let id = next_id();
+        let id = next_id(opens);
         clicks().add(&id, on_click);
         if ASKED.swap(true, std::sync::atomic::Ordering::SeqCst) {
             post(id, title, body, silent);
@@ -199,7 +228,7 @@ pub mod windows {
 
     /// Shows a toast; `on_click` runs when the user activates it.
     pub fn show(app_id: &str, title: &str, body: &str, silent: bool, on_click: OnClick) -> Result<(), String> {
-        let id = next_id();
+        let id = next_id(None);
         clicks().add(&id, on_click);
         let fired = id.clone();
         let mut toast = tauri_winrt_notification::Toast::new(app_id).title(title).text1(body).on_activated(move |_| {
@@ -241,7 +270,24 @@ mod tests {
 
     #[test]
     fn ids_are_unique() {
-        assert_ne!(next_id(), next_id());
+        assert_ne!(next_id(None), next_id(None));
+        assert_ne!(next_id(None), "codebot-notification-1", "an id of an earlier run must not come back");
+    }
+
+    #[test]
+    fn a_click_on_a_notification_of_an_earlier_run_tells_what_it_opens() {
+        let opened = Arc::new(Mutex::new(Vec::new()));
+        let seen = opened.clone();
+        let open: OnEarlierClick = Box::new(move |target| seen.lock().unwrap().push(target));
+        let target = serde_json::json!({ "serverId": "local", "agentId": "a|1", "threadId": null });
+        let id = next_id(Some(&target));
+        let clicks = Clicks::new();
+        clicked(&clicks, &id, Some(&open));
+        assert_eq!(*opened.lock().unwrap(), std::slice::from_ref(&target));
+        clicked(&clicks, &next_id(None), Some(&open));
+        clicks.add(&id, Box::new(|| {}));
+        clicked(&clicks, &id, Some(&open));
+        assert_eq!(opened.lock().unwrap().len(), 1, "a click of this run uses its own callback");
     }
 
     #[test]

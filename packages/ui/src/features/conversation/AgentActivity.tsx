@@ -2,6 +2,7 @@ import type { AgentStepActivity } from "@codebot/contracts/ipc";
 import type { AppTextKey } from "@codebot/i18n";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, createUniqueId, Show } from "solid-js";
+import { documentRests } from "../../ambient-motion";
 import { Button } from "../../button";
 import type { AgentProfile } from "../../data";
 import { ChevronDown } from "../../icons";
@@ -200,7 +201,9 @@ function createElapsed(since: () => number | undefined) {
     (from) => {
       if (from === undefined) return;
       setNow(Date.now());
-      const clock = window.setInterval(() => setNow(Date.now()), 1_000);
+      const clock = window.setInterval(() => {
+        if (!documentRests()) setNow(Date.now());
+      }, 1_000);
       return () => window.clearInterval(clock);
     },
   );

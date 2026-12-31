@@ -12,6 +12,7 @@
 use crate::dev_servers::dev_servers;
 use std::time::Duration;
 
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 const LSOF_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Whether one of the dev servers (the `info` JSON of [`dev_servers`]) belongs to `agent_id` and runs.
@@ -37,7 +38,19 @@ pub fn listeners_besides(output: &str, leaders: &[u32]) -> Vec<u32> {
 }
 
 /// Whether a process in the process groups led by `leaders` (other than a leader) listens on a TCP port.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
+pub async fn group_listens(leaders: &[u32]) -> bool {
+    use crate::listeners::{PROC, members_besides_leaders, ports_of};
+    let leaders = leaders.to_vec();
+    tokio::task::spawn_blocking(move || {
+        let proc = std::path::Path::new(PROC);
+        members_besides_leaders(proc, &leaders).into_iter().any(|pid| !ports_of(proc, pid).is_empty())
+    })
+    .await
+    .unwrap_or(false)
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
 pub async fn group_listens(leaders: &[u32]) -> bool {
     if leaders.is_empty() {
         return false;

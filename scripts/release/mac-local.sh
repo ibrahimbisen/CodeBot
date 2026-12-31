@@ -19,6 +19,8 @@
 #   --notes <file>    The news of this version, in Markdown. The app shows them in "What's new", and they are the text of
 #       the release page. A new release needs them: without them it stops at once and shows an example. --no-notes
 #       releases without news. Give a --dry-run the same file, or --publish builds again.
+#   --rollback        Permit a release that lacks the commit of the newest release. Without it the script stops, because
+#       such a release takes fixes away from all users.
 #   --full-optimize   Use the slower compiler settings of Cargo.toml (smaller app, slower build). See "Compiler settings".
 #   scripts/release/mac-local.sh --clean [--all]
 #       Delete the worktrees, the cargo target dirs and the temp files in $OBC/build. --all also deletes build/out.
@@ -55,14 +57,15 @@ VELM_URL="https://github.com/ibrahimbisen/Velm.git"
 TARGET="$BUILD/target"
 WORK="$BUILD/tmp"
 
-mode=""; version=""; commit=""; tag=""; clean_all=0; push=0; new_release=0; full_optimize=0; notes=""; no_notes=0
-usage() { sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+mode=""; version=""; commit=""; tag=""; clean_all=0; push=0; new_release=0; full_optimize=0; rollback=0; notes=""; no_notes=0
+usage() { sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) mode=dry ;;
     --publish) mode=publish; case "${2:-}" in v*) tag="$2"; shift ;; esac ;;
     --push) push=1 ;;
     --full-optimize) full_optimize=1 ;;
+    --rollback) rollback=1 ;;
     --clean) mode=clean ;;
     --all) clean_all=1 ;;
     --version) version="${2:-}"; shift ;;
@@ -207,6 +210,27 @@ next_version() { # <commit>
     | sed -nE "s/^v${base//./\\.}\.([0-9]+)\$/\1/p" | sort -n | tail -n 1)"
   echo "$base.$((${highest:-0} + 1))"
 }
+require_newest_release() { # <commit>
+  local newest released
+  newest="$(gh release view --repo "$REPOSITORY" --json tagName --jq .tagName)" || die "Cannot read the newest release."
+  git -C "$REPO_ROOT" fetch -q --no-tags "$REMOTE" "refs/tags/$newest" || die "Cannot fetch the tag $newest of the newest release."
+  released="$(git -C "$REPO_ROOT" rev-parse 'FETCH_HEAD^{commit}')"
+  if git -C "$REPO_ROOT" merge-base --is-ancestor "$released" "$1"; then return 0; fi
+  if [ "$rollback" = 1 ]; then
+    echo "WARNING: rollback: commit $1 lacks changes of the newest release $newest." >&2
+    return 0
+  fi
+  die "Commit $1 lacks the newest release $newest ($released): users would lose its changes. Merge main first, or add --rollback."
+}
+warn_without_full_test() { # <commit>
+  local runs
+  if ! runs="$(gh api "repos/$REPOSITORY/actions/runs?event=push&status=success&per_page=100" \
+    --jq '.workflow_runs[]|select(.name=="Rust tests")|.head_commit.message' 2>/dev/null)"; then
+    echo "WARNING: the test runs on GitHub could not be read. The release goes on." >&2
+  elif ! grep -qxF "Full test of $1" <<<"$runs"; then
+    echo "WARNING: no successful full test run of commit $1 was found on GitHub. The release goes on." >&2
+  fi
+}
 if [ "$mode" = publish ] && [ -z "$tag" ]; then
   new_release=1
   [ -z "$version" ] || die "--publish picks the version itself. Leave out --version."
@@ -246,6 +270,10 @@ if ! git -C "$REPO_ROOT" cat-file -e "$commit^{commit}" 2>/dev/null; then
   git -C "$REPO_ROOT" fetch "$REMOTE" "$commit" || die "Commit $commit is not here and not on $REMOTE."
 fi
 commit="$(git -C "$REPO_ROOT" rev-parse "$commit^{commit}")"
+if [ "$mode" = publish ]; then
+  require_newest_release "$commit"
+  warn_without_full_test "$commit"
+fi
 velm_ref="${VELM_REF:-$VELM_DEFAULT_REF}"
 printf '%s' "$velm_ref" | grep -Eq '^[0-9a-f]{40}$' || die "VELM_REF must be a full 40-character commit SHA."
 

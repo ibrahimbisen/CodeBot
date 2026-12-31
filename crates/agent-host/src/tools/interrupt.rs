@@ -37,7 +37,12 @@ pub async fn handle(cx: &Cx<'_>, params: &Value, caller: &str) -> Res<Value> {
             agents.into_iter().filter(|agent| agent.get("id").and_then(Value::as_str) != Some(caller)).collect();
         return Err(ToolError::failed(unknown_agent_message(&agent_id, &candidates)));
     }
-    let requester_ids = turn::member_requesters(cx, caller, param(params, "turnId"))?;
+    let mut requester_ids = turn::member_requesters(cx, caller, param(params, "turnId"))?;
+    if let Some(member) = env.agent_member(caller)?
+        && !requester_ids.contains(&member)
+    {
+        requester_ids.push(member);
+    }
     let audience = share::audience(env, caller, param(params, "threadId"), param(params, "turnId"))?;
     env.interrupt_agent(params, &agent_id, reason.as_deref(), caller, &requester_ids, &audience).await
 }

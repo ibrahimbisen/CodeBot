@@ -57,7 +57,7 @@ fn namespaces(config: &ThreadConfig) -> Vec<(String, Vec<ToolDef>)> {
         .cloned()
         .collect();
     let all = if config.channel_tools {
-        with_channel_tools(&listed, &Gate::default())
+        with_channel_tools(&listed, &Gate::from_json(&json!({ "features": { "channels": true } })))
     } else {
         listed.clone()
     };
@@ -327,4 +327,30 @@ pub(crate) fn cancel_thread(inner: &Inner, thread_id: &str) {
 /// `serverRequests.rejectAll`: the client stopped.
 pub(crate) fn drop_all(inner: &Inner) {
     lock(&inner.server_requests.0).clear();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::options::read_thread_config;
+
+    fn tools(channel: bool) -> Vec<String> {
+        let params = json!({
+            "cwd": "/w",
+            "channelTools": channel,
+            "dynamicTools": [{ "type": "namespace", "name": "codebot", "tools": [{ "name": "tool_call" }, { "name": "ask_user" }] }],
+        });
+        let config = read_thread_config(&params, false).expect("the config");
+        namespaces(&config).into_iter().flat_map(|(name, tools)| tools.into_iter().map(move |tool| format!("mcp__{name}__{}", tool.name))).collect()
+    }
+
+    #[test]
+    fn a_channel_task_has_the_tools_that_end_it() {
+        let channel = tools(true);
+        for tool in CLAUDE_TERMINAL_CHANNEL_TOOLS {
+            assert!(channel.iter().any(|name| name == tool), "{tool}: {channel:?}");
+        }
+        assert_eq!(channel.len(), 1 + CLAUDE_TERMINAL_CHANNEL_TOOLS.len());
+        assert_eq!(tools(false), ["mcp__codebot__tool_call"]);
+    }
 }

@@ -3,6 +3,7 @@ import type { AppTextKey } from "@codebot/i18n";
 import {
   Button,
   Columns2,
+  ConfirmDialog,
   DropdownMenu,
   IconButton,
   Maximize2,
@@ -31,6 +32,7 @@ import { useServers } from "../servers/servers-context";
 import { ProjectChatPanel } from "./ProjectChatPanel";
 import { createAgentContentBridge } from "./project-agent-content";
 import type { OpenChatRequest, OpenSlotRequest, ProjectDockController } from "./project-dock-controller";
+import { discardFilePanelDraft, hasFilePanelDraft } from "./project-dock-drafts";
 import {
   type ChatPanelParams,
   type DockPanelParams,
@@ -43,6 +45,7 @@ import {
 } from "./project-dock-panels";
 import { createPreviewDock } from "./project-dock-previews";
 import { readDockLayout, writeDockLayout } from "./project-dock-storage";
+import { createDockTab } from "./project-dock-tab";
 import "./project-panel-contents";
 import { useProjects } from "./projects-context";
 
@@ -55,6 +58,7 @@ const SLOT_ADD_LABEL = {
 
 const CHAT_COMPONENT = "chat";
 const SLOT_COMPONENT = "slot";
+const TAB_COMPONENT = "tab";
 const SAVE_DELAY_MS = 350;
 const NARROW_GROUP_WIDTH = 200;
 
@@ -94,6 +98,7 @@ export function ProjectDock(props: { projectId: string }) {
   const [panelCount, setPanelCount] = createSignal(0);
   const [maximized, setMaximized] = createSignal(false);
   const [activeTick, setActiveTick] = createSignal(0);
+  const [closing, setClosing] = createSignal<string | null>(null);
   let container: HTMLDivElement | undefined;
   let api: DockviewApi | undefined;
   let loadedProjectId: string | null = null;
@@ -211,6 +216,23 @@ export function ProjectDock(props: { projectId: string }) {
     if (!loading) previews.noteShownChat(shownKey);
     setActiveTick((value) => value + 1);
     setMaximized(active?.api.isMaximized() === true);
+  }
+
+  function requestClose(panel: DockviewPanelApi): void {
+    if (!hasFilePanelDraft(panel.id)) {
+      panel.close();
+      return;
+    }
+    panel.setActive();
+    setClosing(panel.id);
+  }
+
+  function discardAndClose(): void {
+    const id = closing();
+    setClosing(null);
+    if (id === null) return;
+    api?.getPanel(id)?.api.close();
+    discardFilePanelDraft(id);
   }
 
   function scheduleSave(): void {
@@ -413,6 +435,8 @@ export function ProjectDock(props: { projectId: string }) {
       disableFloatingGroups: true,
       noPanelsOverlay: "emptyGroup",
       createComponent: ({ id }) => createRenderer(id),
+      defaultTabComponent: TAB_COMPONENT,
+      createTabComponent: () => createDockTab(requestClose),
       createRightHeaderActionComponent: createActionsRenderer,
     });
     api = dock;
@@ -491,7 +515,7 @@ export function ProjectDock(props: { projectId: string }) {
                   host={host}
                   params={value()}
                   project={project(value().projectId)}
-                  onClose={() => host.api.close()}
+                  onClose={() => requestClose(host.api)}
                 />
               )}
             </Show>
@@ -555,6 +579,10 @@ export function ProjectDock(props: { projectId: string }) {
                 entry.group.api.setActive();
                 toggleMaximize();
               }}
+              onClose={() => {
+                const panel = entry.group.activePanel;
+                if (panel) requestClose(panel.api);
+              }}
             />
           </Portal>
         )}
@@ -570,6 +598,14 @@ export function ProjectDock(props: { projectId: string }) {
           </Button>
         </div>
       </Show>
+      <ConfirmDialog
+        open={closing() !== null}
+        title={t("explorer.file.discardTitle")}
+        description={t("explorer.file.discardDescription")}
+        confirmLabel={t("explorer.file.discard")}
+        onCancel={() => setClosing(null)}
+        onConfirm={discardAndClose}
+      />
     </section>
   );
 }
@@ -634,6 +670,7 @@ function GroupActions(props: {
   onSlot: (kind: SlotPanelKind) => void;
   onSplit: (direction: DockSplitDirection) => void;
   onMaximize: () => void;
+  onClose: () => void;
 }) {
   const { t } = useText();
   let keepFocus = false;
@@ -722,12 +759,7 @@ function GroupActions(props: {
           <Minimize2 />
         </Show>
       </IconButton>
-      <IconButton
-        label={t("panel.close")}
-        size="icon-sm"
-        variant="ghost"
-        onClick={() => props.group.activePanel?.api.close()}
-      >
+      <IconButton label={t("panel.close")} size="icon-sm" variant="ghost" onClick={props.onClose}>
         <X />
       </IconButton>
     </div>

@@ -854,7 +854,10 @@ each branch under its source. The branch has no provider session, so its first t
 its own transcript, with a note that workspace files were not rolled back. A branch counts toward the
 open-thread limit.
 
-The agent starts a side thread with the `start_task` CodeBot tool, up to 8 open tasks. On desktop and
+The agent starts a side thread with the `start_task` CodeBot tool, up to 8 open tasks. The setting
+"Agents may open threads" (`codebot-agent-thread-opening-v1.json`, default `when-asked`) sets
+`Gate::threads_on_request`. It changes the tool texts and the instructions, so that an agent opens a thread
+only when the user asks for one. It does not block the tool. On desktop and
 the web, it opens as a tab of the agent and does not take focus. An agent has at most 50
 open tasks (`INPUT_LIMITS.agentTasks`, the size of the task list), so each open task stays visible. A message to a
 running task waits in the task, or steers the turn when the agent's busy-message mode is "steer"
@@ -1021,8 +1024,9 @@ A person can take an agent's own chat back to one of their messages ("Go back to
 and all later ones leave the chat for the screen and for the model. `crates/agent-host/src/rewind.rs`
 owns the steps, and `thread_rewinds` (migration 70) keeps the removed rows for Undo. Nothing is deleted.
 
-1. The queue of the chat is held. Waiting messages of the removed part are taken back, a running Checker
-   pauses and an active goal stops, so that nothing sends by itself.
+1. The queue of the chat is held. A running Checker pauses and an active goal stops, so that nothing sends
+   by itself. Waiting messages of the removed part are taken back only after the turn has stopped, so they
+   stay in the queue when the step back fails.
 2. Only the main turn stops. Claude gets `interrupt` with `spare_background_tasks` (CLI 2.1.358 or later).
 3. The provider session is left, not closed: a Claude process with background helpers goes on
    (`crates/claude/src/agent/rewind.rs`). It takes no new turn, sends each result as
@@ -1033,7 +1037,8 @@ owns the steps, and `thread_rewinds` (migration 70) keeps the removed rows for U
    `lastTurnId`. When there is no copy, and for all other providers, the new session gets the kept
    messages as a handoff, as after a change of provider.
 
-Undo is possible until the next message. It puts the rows back and uses the old session again. An app
+Undo is possible until the next message. It puts the rows back and uses the old session again. The waiting
+messages that were taken back go into the queue again. An app
 restart keeps an open rewind (`rewind::recover`). `/clear` ends it. The confirmation names the number of
 helpers that stop: helpers of a provider other than Claude, a subagent that the main turn waits for, and
 all helpers of an older Claude CLI. Files on disk, sent messages, memories and usage records stay.

@@ -49,7 +49,9 @@ impl CliLookup for AppCopy {
 struct Script {
     failures: Mutex<HashMap<String, Vec<ClientFailure>>>,
     background: AtomicBool,
+    loading: AtomicBool,
     started: Mutex<Vec<String>>,
+    providers: Mutex<Vec<String>>,
     running: Mutex<Vec<String>>,
 }
 
@@ -75,12 +77,16 @@ impl RuntimeClient for Scripted {
     fn start(&self) -> Result<(), String> {
         self.running.store(true, Ordering::SeqCst);
         lock(&self.script.started).push(self.version.clone());
+        lock(&self.script.providers).push(self.provider.clone());
         lock(&self.script.running).push(self.version.clone());
         Ok(())
     }
     async fn request(&self, method: &str, _params: Value, _timeout: Option<Duration>) -> Result<Value, ClientFailure> {
         match method {
             "initialize" => {
+                while self.script.loading.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
                 let mut failures = lock(&self.script.failures);
                 match failures.get_mut(&self.version) {
                     Some(list) if !list.is_empty() => Err(list.remove(0)),
@@ -279,6 +285,17 @@ fn broken() -> Vec<ClientFailure> {
     vec![ClientFailure::Other("The scripted CLI is broken.".into())]
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_update_during_background_work_names_the_version_that_still_runs() {
+    let world = open("1.0.0");
+    world.download("1.0.0");
+    assert!(world.start("claude").await);
+    world.script.background.store(true, Ordering::SeqCst);
+    world.update("claude", "2.0.0").await.expect("the update");
+    assert_eq!(world.running(), ["1.0.0"]);
+    assert_eq!(world.host.providers().running_clis(), [executable(world.folder.path(), "1.0.0")]);
+}
+
 const REFUSED: &str = "CodeBot could not update the ChatGPT CLI. The new version did not start.";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -392,4 +409,73 @@ async fn opencode_gets_more_time_while_it_still_loads() {
     let row = world.row("opencode");
     assert_eq!(row["message"], "OpenCode did not finish loading in time. CodeBot will try again.", "{row}");
     world.until("OpenCode starts by itself", |world| world.row("opencode")["state"] == "available").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_goes_on_when_its_caller_stops_waiting() {
+    let world = open("1.0.0");
+    world.download("1.0.0");
+    world.script.loading.store(true, Ordering::SeqCst);
+    let gave_up = world
+        .host
+        .run(|host| async move {
+            tokio::time::timeout(Duration::from_millis(200), host.providers().ensure_provider("codex")).await.is_err()
+        })
+        .await
+        .expect("the agent thread runs");
+    assert!(gave_up);
+    world.script.loading.store(false, Ordering::SeqCst);
+    let started = tokio::time::timeout(Duration::from_secs(20), world.start("codex")).await;
+    assert!(started.expect("the next caller gets the start"));
+    assert_eq!(world.running(), ["1.0.0"]);
+    assert!(!world.host.providers().has_pending_operation());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refresh_and_a_restart_go_on_when_their_caller_stops_waiting() {
+    let world = open("1.0.0");
+    world.download("1.0.0");
+    world.script.loading.store(true, Ordering::SeqCst);
+    let gave_up = world
+        .host
+        .run(|host| async move {
+            let wait = Duration::from_millis(200);
+            let refresh = tokio::time::timeout(wait, host.providers().refresh_providers(false)).await.is_err();
+            let restart = tokio::time::timeout(wait, host.providers().restart_provider("codex")).await.is_err();
+            refresh && restart
+        })
+        .await
+        .expect("the agent thread runs");
+    assert!(gave_up);
+    world.script.loading.store(false, Ordering::SeqCst);
+    let refreshed = world.host.run(|host| async move {
+        tokio::time::timeout(Duration::from_secs(20), host.providers().refresh_providers(false)).await.is_ok()
+    });
+    assert!(refreshed.await.expect("the agent thread runs"));
+    world.until("no start is pending", |world| !world.host.providers().has_pending_operation()).await;
+    assert_eq!(world.row("codex")["state"], "available");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_during_the_launch_waits_for_the_first_provider() {
+    let world = open("1.0.0");
+    world.download("1.0.0");
+    world.script.loading.store(true, Ordering::SeqCst);
+    let launch = world.host.run(|host| async move { host.providers().start().await.is_ok() });
+    let message = async {
+        world.until("the first provider starts", |world| !lock(&world.script.providers).is_empty()).await;
+        let first = lock(&world.script.providers)[0].clone();
+        let name = first.clone();
+        let ready = world.host.run(move |host| async move { host.providers().ensure_provider(&name).await.is_ok() });
+        let release = async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            world.script.loading.store(false, Ordering::SeqCst);
+        };
+        let (ready, ()) = tokio::join!(ready, release);
+        assert!(ready.expect("the agent thread runs"));
+        first
+    };
+    let (launched, first) = tokio::join!(launch, message);
+    assert!(launched.expect("the agent thread runs"));
+    assert_eq!(lock(&world.script.providers).iter().filter(|provider| **provider == first).count(), 1);
 }

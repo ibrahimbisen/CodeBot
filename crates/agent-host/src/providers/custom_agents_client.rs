@@ -1036,14 +1036,12 @@ mod tests {
     }
 
     fn agents(folder: &Path) -> Option<CustomAgentsClient> {
-        use std::os::unix::fs::PermissionsExt;
         if !std::process::Command::new("node").arg("--version").output().is_ok_and(|output| output.status.success()) {
             eprintln!("SKIPPED: the fake agent needs Node on PATH.");
             return None;
         }
         let command = folder.join("fake-agent");
-        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/fake-acp-agent.cjs"), &command).unwrap();
-        std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_executable::write(&command, std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/fake-acp-agent.cjs")).unwrap());
         let log = folder.join("agent.log").to_string_lossy().into_owned();
         let client = CustomAgentsClient::create(Duration::from_secs(20), &Agents { command: command.to_string_lossy().into_owned(), log });
         client.start().unwrap();

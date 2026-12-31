@@ -388,6 +388,36 @@ impl Visibility<'_> {
         Ok(detail)
     }
 
+    fn step_visible(&self, step: &Value) -> bool {
+        self.view.admin || step["agentId"].as_str().is_none_or(|agent| self.agents_visible(&[agent.to_string()]))
+    }
+
+    async fn run_visible(&self, detail: &Value) -> Done<bool> {
+        if self.view.admin {
+            return Ok(true);
+        }
+        let run_id = detail["run"]["id"].as_str();
+        let scope = self.workflows.workflow_of(run_id, None).await.map_err(WorkflowFailure::into_http)?;
+        let steps = detail["steps"].as_array().map_or(&[][..], Vec::as_slice);
+        Ok(scope.is_some_and(|scope| self.agents_visible(&agent_ids(&scope))) && steps.iter().all(|step| self.step_visible(step)))
+    }
+
+    async fn visible_page(&self, mut page: Value) -> Done<Value> {
+        if let Some(runs) = page.get_mut("runs").and_then(Value::as_array_mut) {
+            let mut shown = Vec::with_capacity(runs.len());
+            for run in std::mem::take(runs) {
+                if self.run_visible(&run).await? {
+                    shown.push(run);
+                }
+            }
+            *runs = shown;
+        }
+        if let Some(steps) = page.get_mut("soloSteps").and_then(Value::as_array_mut) {
+            steps.retain(|step| self.step_visible(step));
+        }
+        Ok(page)
+    }
+
     /// The ids of the workflows the peer sees (`visibleWorkflowIds`) with every graph (`routeWorkflowFolders`).
     pub async fn listed(&self) -> Done<Vec<(Value, bool)>> {
         let all = self.workflows.list_with_graphs().await.map_err(WorkflowFailure::into_http)?;
@@ -624,7 +654,8 @@ pub async fn route_workflows(
             let input = parse(&visibility, "workflows:runs", &body)?;
             let workflow_id = field(&input, "workflowId");
             visibility.visible_detail(&workflow_id).await?;
-            return json(member_page(&visibility.call("workflows:runs", Value::Object(body.clone())).await?)?);
+            let page = visibility.call("workflows:runs", Value::Object(body.clone())).await?;
+            return json(member_page(&visibility.visible_page(page).await?)?);
         }
         "/v1/workflows/run" => {
             let run_id = id("runId")?;
@@ -634,7 +665,11 @@ pub async fn route_workflows(
                 return Err(HttpError::new(404, text("error.workflow.runMissing")));
             };
             visibility.visible_detail(workflow_id).await?;
-            return json(fitted_run(&visibility.call("workflows:run", json!(run_id)).await?)?);
+            let run = visibility.call("workflows:run", json!(run_id)).await?;
+            if !visibility.run_visible(&run).await? {
+                return Err(HttpError::new(404, text("error.workflow.runMissing")));
+            }
+            return json(fitted_run(&run)?);
         }
         "/v1/workflows/rotate-webhook-secret" => {
             require_admin(request)?;

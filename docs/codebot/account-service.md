@@ -27,8 +27,12 @@ With no `OIDC_ISSUER_URL` and no `NEXTCLOUD_URL`, the service keeps its own acco
   service does not send email, so it does not check the address. It stores an argon2id hash of the password
   (`account_passwords`, migration `migrations-codebot/0002_account_passwords.sql`). The identity of the account is
   `codebot:own-account` with the user ID; the access check of the identity provider does not apply.
-- Limits for each 15 minutes: 30 form posts for each network address, 10 sign-in attempts for each email address and
-  10 new accounts for each network address. A wrong password and an unknown address get the same answer.
+- Limits for each 15 minutes: 30 form posts and 10 new accounts for each network address, 10 sign-in attempts for one
+  email address from one network address, and 50 for one email address from all network addresses together that did
+  not sign in to the account in the last 90 days. The limit of 50 does not count or stop an address that did, so other
+  people cannot keep the person out there. `account_known_addresses` (migration
+  `0009_known_sign_in_addresses.sql`) holds a keyed hash of these addresses, never the address. A wrong password and
+  an unknown email address get the same answer.
 - `ACCOUNT_SIGN_UP=false` stops new accounts. Existing accounts can still sign in.
 - There is no "forgot password" (no email). The administrator sets a new password or deletes an account:
 
@@ -36,6 +40,11 @@ With no `OIDC_ISSUER_URL` and no `NEXTCLOUD_URL`, the service keeps its own acco
   printf '%s\n' "$NEW_PASSWORD" | bun run --cwd apps/auth-api admin set-password --email person@example.com
   bun run --cwd apps/auth-api admin delete-account --email person@example.com
   ```
+
+  A new password ends all sessions of the account, so each device must sign in again. A computer that shares its
+  CodeBot stops when its session ends: it is not reachable until somebody signs in on it. Do not set the password of
+  your own account from far away when you need such a computer. A deleted account also deletes its servers: the
+  members lose the connection.
 
   `ACCOUNT_DATA_DIR` must be set. In the home stack: `docker exec -i codebot-home-account-1 bun src/bun/admin.ts ...`.
 - In-app sign-in (no browser): `POST /v1/auth/password/sign-in` with `{"email","password"}` and
@@ -271,14 +280,26 @@ Signal accepts no ticket from another key set.
 
 `ACCOUNT_SECRET_KEY` encrypts the refresh tokens. The service writes a check value at the first start and
 refuses to start with another key (exit code 78). If you lose the key, start once with
-`ACCOUNT_REPLACE_SECRET_KEY=true` and the new key: every session ends, every identity is blocked with the
-reason `key_replaced`, and each user signs in again and keeps the same account. Then remove the variable.
+`ACCOUNT_REPLACE_SECRET_KEY=true` and the new key: every session ends, and each user signs in again and keeps the
+same account. An account of an identity provider is blocked with the reason `key_replaced` until that sign-in; an
+own account stays active. Then remove the variable.
+
+An older release blocked own accounts too ("This account is disabled" with the correct password). Open them with
+`admin unblock-account --all`, or `--email <address>` for one. The command changes only own accounts with the reason
+`key_replaced`; it does not change the key check, and each person still needs the password.
 
 ## Data and backup
 
 `ACCOUNT_DATA_DIR` holds `account.sqlite` (with `-wal` and `-shm` files while the service runs),
-`blobs/avatars`, the Marketplace bundles `blobs/skills` and the built catalog `marketplace-catalog`. Back up the folder, `ACCOUNT_SECRET_KEY` and the ticket key pair. Stop the service or use
-`sqlite3 account.sqlite ".backup <file>"` for a consistent copy.
+`blobs/avatars`, the Marketplace bundles `blobs/skills` and the built catalog `marketplace-catalog`. Back up the folder, `ACCOUNT_SECRET_KEY` and the ticket key pair. `bun run --cwd apps/auth-api backup --to <folder>`
+makes a checked copy while the service runs and keeps the newest 14. Nothing starts it by itself: see
+[Backup of the account data](https://github.com/ibrahimbisen/CodeBot-Servers/blob/main/remote/BACKUP.md).
+
+Each hour the service deletes sessions, tickets and links that ended, and invitations that ended more than a day ago.
+A chat or server invitation stays for 90 days, because its state shows in the app.
+
+`/health/ready` answers 503 when the database cannot be written, for example on a full disk. `/health/live` does not
+check the database.
 
 ## Who sees which data (PRD 11.6, service part)
 
@@ -407,6 +428,7 @@ All tests start the real service and a mock provider. They write `.codebot-build
 
 | Command | What it checks |
 | --- | --- |
+| `bun run --cwd apps/auth-api test:safety` | New password, new secret key, deleted account, sign-in limits, clean-up, ready check, backup and restore |
 | `bun run test:account-login` | Sign-in with the mock provider in both modes: redirects, PKCE, device flow, faults |
 | `bun run test:account-user-disabled` | Encrypted token at rest, timer, check before a request, disabled and removed users, Signal events, grace time, secret key |
 | `bun run test:account-remote-access` | Hosts, invitations, members with no plan limit, sessions, tickets, removed routes, isolation between users |

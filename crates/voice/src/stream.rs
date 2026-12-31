@@ -29,6 +29,7 @@ const IDLE_TIMEOUT: Duration = Duration::from_millis(15_000);
 /// `VOICE_AUDIO_LIMITS.maximumSeconds * BYTES_PER_SECOND`.
 const MAXIMUM_STREAM_BYTES: usize = contract::MAXIMUM_SECONDS as usize * 32_000;
 const PROVIDER: &str = "ElevenLabs";
+const HEARD_SAMPLE_LEVEL: u16 = 160;
 
 /// The Scribe address. Tests point it at a local server.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,6 +221,10 @@ fn join_segments<'a>(segments: impl IntoIterator<Item = &'a str>) -> String {
     text
 }
 
+fn has_sound(pcm: &[u8]) -> bool {
+    pcm.chunks_exact(2).any(|sample| i16::from_le_bytes([sample[0], sample[1]]).unsigned_abs() >= HEARD_SAMPLE_LEVEL)
+}
+
 #[derive(Clone)]
 enum Phase {
     Opening,
@@ -245,6 +250,7 @@ struct Core {
     phase: Phase,
     committed: Vec<String>,
     partial: String,
+    unanswered_sound: bool,
     settle_ready: Option<ReadySender>,
     settle_finish: Option<FinishSender>,
     timers: [Option<(u64, tokio::task::AbortHandle)>; 3],
@@ -317,7 +323,8 @@ impl Core {
     }
 
     fn arm_finish_timer(&mut self) {
-        let delay = if self.partial.is_empty() { QUIET_FINISH } else { FINAL_SEGMENT_TIMEOUT };
+        let complete = self.partial.is_empty() && !self.unanswered_sound;
+        let delay = if complete { QUIET_FINISH } else { FINAL_SEGMENT_TIMEOUT };
         self.arm(Timer::Finish, delay, |core| core.end_finish(None));
     }
 
@@ -329,6 +336,7 @@ impl Core {
         }
         self.arm_idle_timer();
         if !pcm.is_empty() {
+            self.unanswered_sound |= has_sound(pcm);
             self.send_chunk(&STANDARD.encode(pcm), false);
         }
         Ok(())
@@ -388,6 +396,7 @@ impl Core {
             }
             ("partial_transcript", Some(text)) => {
                 self.partial = text.to_owned();
+                self.unanswered_sound = false;
                 self.text_changed();
                 if finishing {
                     self.arm_finish_timer();
@@ -396,6 +405,7 @@ impl Core {
             ("committed_transcript", Some(text)) => {
                 self.committed.push(text.to_owned());
                 self.partial.clear();
+                self.unanswered_sound = false;
                 self.text_changed();
                 if finishing {
                     self.end_finish(None);
@@ -449,7 +459,7 @@ impl Core {
     }
 
     fn closed(&mut self) {
-        if matches!(self.phase, Phase::Finishing) {
+        if matches!(self.phase, Phase::Finishing) && !self.unanswered_sound {
             self.end_finish(None);
         } else {
             self.fail("closed");
@@ -477,6 +487,7 @@ impl ScribeSession {
                 phase: Phase::Opening,
                 committed: Vec::new(),
                 partial: String::new(),
+                unanswered_sound: false,
                 settle_ready: Some(settle_ready),
                 settle_finish: None,
                 timers: [None, None, None],

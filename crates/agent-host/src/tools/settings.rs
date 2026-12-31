@@ -243,6 +243,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_agent_finds_the_working_style_and_the_choice_for_threads() {
+        for (query, id) in [
+            ("working style", "general.working-style"),
+            ("agents may open threads", "general.agent-threads"),
+            ("stop agents from opening threads", "general.agent-threads"),
+        ] {
+            let first = search_setting_links(query).into_iter().next().unwrap_or_default();
+            assert_eq!(first["id"], id, "{query}: {first}");
+        }
+    }
+
+    #[test]
     fn a_question_about_switching_accounts_finds_the_button() {
         for query in ["switch account", "switch claude account", "change codex account"] {
             let first = search_server_places(query).into_iter().next().unwrap_or_default();

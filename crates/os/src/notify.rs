@@ -66,6 +66,14 @@ fn ensure_macos_application() {
     let _ = notify_rust::set_application(MACOS_FALLBACK_APPLICATION);
 }
 
+pub fn listen_for_clicks(on_earlier_click: impl Fn(serde_json::Value) + Send + Sync + 'static) {
+    crate::notify_click::on_earlier_click(Box::new(on_earlier_click));
+    #[cfg(target_os = "macos")]
+    if !crate::test_mode::on() && crate::notify_click::in_app_bundle(std::env::current_exe().ok().as_deref()) {
+        crate::notify_click::macos::listen();
+    }
+}
+
 pub fn permission() -> &'static str {
     #[cfg(target_os = "macos")]
     if crate::notify_click::in_app_bundle(std::env::current_exe().ok().as_deref()) {
@@ -95,7 +103,7 @@ pub fn show(request: &NotificationRequest) -> Result<(), NotifyError> {
     }
     #[cfg(target_os = "macos")]
     if crate::notify_click::in_app_bundle(std::env::current_exe().ok().as_deref()) {
-        return crate::notify_click::macos::show(&request.title, &request.body, request.silent, Box::new(|| {})).map_err(NotifyError::Failed);
+        return crate::notify_click::macos::show(&request.title, &request.body, request.silent, None, Box::new(|| {})).map_err(NotifyError::Failed);
     }
     let mut notification = notify_rust::Notification::new();
     notification.summary(&request.title).body(&request.body);
@@ -137,7 +145,7 @@ pub fn show_with_click_opening(
     #[cfg(target_os = "macos")]
     {
         if crate::notify_click::in_app_bundle(std::env::current_exe().ok().as_deref()) {
-            crate::notify_click::macos::show(&request.title, &request.body, request.silent, Box::new(on_click)).map_err(NotifyError::Failed)?;
+            crate::notify_click::macos::show(&request.title, &request.body, request.silent, opens, Box::new(on_click)).map_err(NotifyError::Failed)?;
             return Ok(true);
         }
         let _ = on_click;

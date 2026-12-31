@@ -75,6 +75,7 @@ fn ensure_watcher(app: &App) {
     if !crate::enabled(&app.data) || watcher_lock(&app.data).is_none() {
         return;
     }
+    // No console flag: the watcher runs on macOS only (`supported`).
     let mut command = Command::new(&app.program);
     command.arg(WATCHER_FLAG).arg(&app.data).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(unix)]

@@ -1,4 +1,7 @@
 //! The model list of the custom agents answers the first time too, when no process of the agent runs yet.
+#[cfg(unix)]
+#[path = "../../bridge/tests/support/executable.rs"]
+mod executable;
 use codebot_agent_host::providers::ProviderContext;
 use codebot_agent_host::providers::client::RuntimeClient;
 use codebot_agent_host::providers::custom_agents_client::CustomAgentsClient;
@@ -52,15 +55,13 @@ impl ProviderContext for Saved {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_first_saved_custom_agent_starts_and_the_last_removed_one_stops() {
-    use std::os::unix::fs::PermissionsExt;
     if !std::process::Command::new("node").arg("--version").output().is_ok_and(|output| output.status.success()) {
         eprintln!("SKIPPED: the fake agent needs Node on PATH.");
         return;
     }
     let folder = tempfile::tempdir().unwrap();
     let command = folder.path().join("fake-agent");
-    std::fs::copy(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/fake-acp-agent.cjs"), &command).unwrap();
-    std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&command, std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/fake-acp-agent.cjs")).unwrap());
     let services = AppServices::not_ready();
     let host = AgentHost::new(AgentHostConfig {
         user_data: folder.path().join("userData"),

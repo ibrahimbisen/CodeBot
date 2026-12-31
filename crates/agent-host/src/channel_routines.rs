@@ -12,7 +12,7 @@ use crate::channels::store::store;
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
 use crate::routines::failed;
-use crate::routine_crud::{assert_once_ahead, delivery_to_receive, event_run, limit_policy_for, now_ms, record_to_save, validate_fields, validate_schedule, with_owner, AGENT_ROUTINE_LIMIT};
+use crate::routine_crud::{assert_once_ahead, changes_instruction, delivery_to_receive, event_run, limit_policy_for, now_ms, record_to_save, validate_fields, validate_schedule, with_askers, with_owner, AGENT_ROUTINE_LIMIT};
 use codebot_db::routines::RoutineStore;
 use codebot_workflows::schedule::{self, to_iso};
 use serde_json::{Value, json};
@@ -98,6 +98,10 @@ pub fn quiet_run(host: &AgentHost, request_message_id: &str) -> bool {
     }
 }
 
+pub fn askers(host: &AgentHost, routine_id: &str) -> AgentResult<Vec<String>> {
+    routines(host, |store| store.askers(routine_id))
+}
+
 pub fn list(host: &AgentHost, channel_id: &str) -> AgentResult<Vec<Value>> {
     require_channel(host, channel_id)?;
     Ok(routines(host, |store| store.list(channel_id))?.iter().map(ts_routine).collect())
@@ -110,7 +114,7 @@ fn require_room(host: &AgentHost, channel_id: &str) -> AgentResult<()> {
     Ok(())
 }
 
-pub fn create(host: &AgentHost, input: &Value) -> AgentResult<Value> {
+pub fn create(host: &AgentHost, input: &Value, options: &Value) -> AgentResult<Value> {
     let channel_id = text(input, "channelId").to_owned();
     require_channel(host, &channel_id)?;
     let (name, instruction, timezone) = (text(input, "name"), text(input, "instruction"), text(input, "timezone"));
@@ -137,14 +141,14 @@ pub fn create(host: &AgentHost, input: &Value) -> AgentResult<Value> {
         "limitPolicy": limit_policy_for(&new_schedule, input.get("limitPolicy").and_then(Value::as_str)),
         "missedPolicy": input.get("missedPolicy").and_then(Value::as_str).unwrap_or_else(|| codebot_workflows::routines::default_missed_policy(kind)),
         "runIn": input.get("runIn").and_then(Value::as_str).unwrap_or("chat"),
-        "payload": with_owner(input, &channel_id),
+        "payload": with_askers(with_owner(input, &channel_id), options),
     });
     let created = routines(host, |store| store.create(&record))?;
     changed(host, &channel_id);
     Ok(ts_routine(&created))
 }
 
-pub fn update(host: &AgentHost, input: &Value) -> AgentResult<Value> {
+pub fn update(host: &AgentHost, input: &Value, options: &Value) -> AgentResult<Value> {
     let channel_id = text(input, "channelId").to_owned();
     let routine_id = text(input, "routineId").to_owned();
     require_channel(host, &channel_id)?;
@@ -171,6 +175,10 @@ pub fn update(host: &AgentHost, input: &Value) -> AgentResult<Value> {
     if active && (schedule_changed || reactivating) {
         assert_once_ahead(&new_schedule, &timezone, now)?;
     }
+    let mut payload = with_owner(input, &channel_id);
+    if changes_instruction(&current, instruction) {
+        payload = with_askers(payload, options);
+    }
     let mut record = json!({
         "ownerId": channel_id,
         "routineId": routine_id,
@@ -182,7 +190,7 @@ pub fn update(host: &AgentHost, input: &Value) -> AgentResult<Value> {
         "active": active,
         "limitPolicy": limit_policy,
         "missedPolicy": missed_policy,
-        "payload": with_owner(input, &channel_id),
+        "payload": payload,
     });
     if let Some(run_in) = input.get("runIn").and_then(Value::as_str).filter(|value| !value.is_empty()) {
         record["runIn"] = json!(run_in);
@@ -377,20 +385,42 @@ async fn issue(host: &Arc<AgentHost>, run: &Value) -> AgentResult<Value> {
     Ok(routines(host, |store| store.run_by_id(text(run, "id")))?.unwrap_or_else(|| run.clone()))
 }
 
+fn requested(host: &AgentHost, channel_id: &str, run: &Value) -> AgentResult<bool> {
+    let Some(request_id) = handle(run) else { return Ok(false) };
+    let actor_id = format!("routine:{}", text(run, "routineId"));
+    Ok(committed(host, &actor_id, &operation_id(run))? || (store(host).exists(channel_id)? && store(host).message(channel_id, request_id)?.is_some()))
+}
+
+fn made_long_ago(run: &Value) -> bool {
+    codebot_db::schema::parse_iso_millis(text(run, "createdAt")).is_some_and(|made| now_ms() - made > crate::channels::recover::LATE_START_MS)
+}
+
 /// `resumePendingRuns()`: runs that had no request when the app stopped go into their channels.
 pub async fn resume_pending_runs(host: &Arc<AgentHost>) -> AgentResult<()> {
-    for run in routines(host, |store| store.pending_runs())? {
-        let channel_id = text(&run, "ownerId").to_owned();
-        let excluded = store(host).archived_ids()?.contains(&channel_id);
-        if excluded || !store(host).exists(&channel_id)? {
-            settle(host, &run, "cancelled", None)?;
-            continue;
-        }
-        if let Err(error) = issue_run(host, &run).await {
-            tracing::warn!(error = %error.message, "A pending channel routine run could not be queued again.");
+    for run in routines(host, |store| store.queued_runs())? {
+        if let Err(error) = resume_run(host, &run).await {
+            tracing::warn!(run_id = text(&run, "id"), error = %error.message, "A pending channel routine run could not be queued again.");
         }
     }
     Ok(())
+}
+
+async fn resume_run(host: &Arc<AgentHost>, run: &Value) -> AgentResult<()> {
+    let channel_id = text(run, "ownerId").to_owned();
+    if requested(host, &channel_id, run)? {
+        return Ok(());
+    }
+    let excluded = store(host).archived_ids()?.contains(&channel_id);
+    if excluded || !store(host).exists(&channel_id)? {
+        settle(host, run, "cancelled", None)?;
+        return Ok(());
+    }
+    if handle(run).is_some() && made_long_ago(run) {
+        settle(host, run, "failed", Some(&crate::texts::text("error.backend.channelStartTooLate")))?;
+        changed(host, &channel_id);
+        return Ok(());
+    }
+    issue_run(host, run).await.map(|_| ())
 }
 
 /// `skipMissed(now, held)` of the channel routines at the start. `held` is the window of an update restart.

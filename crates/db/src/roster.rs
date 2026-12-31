@@ -211,6 +211,23 @@ fn placeholders(count: usize) -> String {
     vec!["?"; count].join(", ")
 }
 
+const EVENT_TYPES: &str = "WITH RECURSIVE types(name) AS (
+       SELECT MIN(aggregate_type) FROM orchestration_events
+       UNION ALL
+       SELECT (SELECT MIN(aggregate_type) FROM orchestration_events WHERE aggregate_type > types.name)
+         FROM types WHERE types.name IS NOT NULL
+     )
+     SELECT name FROM types WHERE name IS NOT NULL";
+
+fn events_of(types: usize, owners: usize) -> String {
+    format!(
+        "((aggregate_type IN ({}) AND aggregate_id IN ({})) OR
+              (aggregate_type = 'agents' AND aggregate_id = 'agents' AND sequence < ?))",
+        placeholders(types),
+        placeholders(owners)
+    )
+}
+
 fn hard_delete(conn: &rusqlite::Connection, agent_id: &str, thread_id: Option<&str>, sequence: i64) -> Result<()> {
     for table in ["agent_usage_records", "agent_usage_checkpoints", "agent_usage_activity", "agent_usage_skill_loads"] {
         conn.execute(&format!("DELETE FROM {table} WHERE agent_id = ?"), [agent_id])?;
@@ -276,14 +293,10 @@ fn hard_delete(conn: &rusqlite::Connection, agent_id: &str, thread_id: Option<&s
         [agent_id],
     )?;
     conn.execute(&format!("DELETE FROM orchestration_events WHERE {hosted}"), [agent_id])?;
-    let filter = if thread_id.is_some() {
-        "(aggregate_id = ? OR aggregate_id = ? OR
-              (aggregate_type = 'agents' AND aggregate_id = 'agents' AND sequence < ?))"
-    } else {
-        "(aggregate_id = ? OR
-              (aggregate_type = 'agents' AND aggregate_id = 'agents' AND sequence < ?))"
-    };
-    let mut args: Vec<rusqlite::types::Value> = vec![agent_id.to_string().into()];
+    let types = column_strings(conn, EVENT_TYPES, &[])?;
+    let filter = events_of(types.len(), 1 + usize::from(thread_id.is_some()));
+    let mut args: Vec<rusqlite::types::Value> = types.into_iter().map(Into::into).collect();
+    args.push(agent_id.to_string().into());
     if let Some(thread) = thread_id {
         args.push(thread.to_string().into());
     }
@@ -459,8 +472,40 @@ pub(crate) fn ensure_projection_of(conn: &rusqlite::Connection, agent_json: &str
 
 #[cfg(test)]
 mod lone_surrogate_tests {
-    use super::AgentRoster;
+    use super::{AgentRoster, EVENT_TYPES, column_strings, events_of};
     use crate::store::CodeBotDb;
+
+    #[test]
+    fn the_events_of_a_deleted_agent_are_found_with_the_index() {
+        let dir = tempfile::tempdir().expect("temp");
+        let db = CodeBotDb::open(dir.path()).expect("open");
+        for (number, (kind, owner)) in
+            [("agent-usage", "a1"), ("direct-thread", "a1"), ("thread", "t1"), ("thread", "t2"), ("agents", "agents")].iter().enumerate()
+        {
+            db.connection()
+                .execute(
+                    "INSERT INTO orchestration_events (event_id, command_id, aggregate_type, aggregate_id, event_type, occurred_at, payload_json)
+                     VALUES (?1, ?1, ?2, ?3, 'x', '2026-01-01T00:00:00.000Z', '{}')",
+                    rusqlite::params![format!("e{number}"), kind, owner],
+                )
+                .expect("insert");
+        }
+        let types = column_strings(db.connection(), EVENT_TYPES, &[]).expect("types");
+        assert_eq!(types, ["agent-usage", "agents", "direct-thread", "thread"]);
+        let filter = events_of(types.len(), 2);
+        let mut args = types.clone();
+        args.extend(["a1".to_owned(), "t1".to_owned(), "0".to_owned()]);
+        let read = |sql: &str, column: usize| -> Vec<String> {
+            let mut statement = db.connection().prepare(sql).expect("prepare");
+            let rows = statement.query_map(rusqlite::params_from_iter(args.iter()), |row| row.get(column)).expect("query");
+            rows.collect::<Result<_, _>>().expect("rows")
+        };
+        let mut found = read(&format!("SELECT event_id FROM orchestration_events WHERE {filter}"), 0);
+        found.sort();
+        assert_eq!(found, ["e0", "e1", "e2"]);
+        let plan = read(&format!("EXPLAIN QUERY PLAN DELETE FROM orchestration_events WHERE {filter}"), 3);
+        assert!(plan.iter().all(|step| !step.contains("SCAN orchestration_events")), "{plan:?}");
+    }
 
     /// TS `JSON.parse` reads a roster payload with a lone UTF-16 surrogate escape (a name cut inside an emoji); the
     /// roster must not come back empty.

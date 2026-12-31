@@ -36,6 +36,9 @@ fn main() {
         let (Some(method), id) = (message["method"].as_str(), message.get("id").cloned()) else { continue };
         let params = &message["params"];
         if crash_on.as_deref() == Some(method) {
+            for index in 0..std::env::var("FAKE_LAST_NOTES").ok().and_then(|count| count.parse().ok()).unwrap_or(0u32) {
+                note("item/agentMessage/delta", json!({ "threadId": "thr_1", "delta": index.to_string() }));
+            }
             eprintln!("2026-01-01T00:00:00Z thread 'main' panicked at fake.rs:1: boom sk-secretsecret123");
             std::process::exit(101);
         }

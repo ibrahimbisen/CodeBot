@@ -1,5 +1,6 @@
 import type { JSX } from "@solidjs/web";
 import { createContext, useContext } from "solid-js";
+import { STILL_MOTION_ATTRIBUTE } from "./document-rendering";
 
 const AmbientMotionContext = createContext<() => boolean>(() => true);
 
@@ -11,4 +12,9 @@ export function AmbientMotion(props: { when: boolean; children: JSX.Element }): 
 
 export function useAmbientMotion(): () => boolean {
   return useContext(AmbientMotionContext);
+}
+
+export function documentRests(): boolean {
+  const root = document.documentElement;
+  return root.hasAttribute(STILL_MOTION_ATTRIBUTE) && root.hasAttribute(AMBIENT_MOTION_PAUSED_ATTRIBUTE);
 }

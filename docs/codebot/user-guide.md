@@ -176,8 +176,14 @@ Settings, in **Settings > General**:
   hands each task to background subagents, says in one line what it handed out, and ends its turn so that
   you can talk to it. It then checks the result and reports it. Edit it and choose **Save style**, or
   choose **Use default style**. An empty text turns it off. Agents get it in their main chat. Claude agents
-  also get it in threads that you open. Tasks that an agent starts, routine runs, channels and subagents
+  also get it in threads that you open. With **Only when I ask** below, Gemini, OpenCode and Kimi agents
+  get it there too. Tasks that an agent starts, routine runs, channels and subagents
   do not get it. A change applies from the next turn. On a joined server, an admin changes it.
+- **Agents may open threads**: **Only when I ask** (the default) or **When they think it helps**. With
+  **Only when I ask**, agents hand work to subagents in the same chat, and open a thread only when you ask
+  for one in that chat. Claude, Gemini, OpenCode and Kimi agents have subagents that work in the background.
+  Other agents do the work in the chat and answer your messages in between. Threads that you open yourself
+  do not change. On a joined server, an admin changes it.
 
 A project can have its own reply rule. The engine supports it, but the project settings screen has no
 field for it yet.

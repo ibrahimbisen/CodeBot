@@ -48,6 +48,12 @@ pub struct EventInput {
     pub occurred_at: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DatabaseSize {
+    pub bytes: i64,
+    pub free_bytes: i64,
+}
+
 pub struct CodeBotDb {
     pub path: PathBuf,
     conn: Connection,
@@ -84,19 +90,31 @@ impl StreamedEvents {
     }
 }
 
+fn wal_path(user_data_path: &Path) -> PathBuf {
+    user_data_path.join("codebot.db-wal")
+}
+
+fn was_closed_cleanly(user_data_path: &Path) -> bool {
+    !wal_path(user_data_path).exists()
+}
+
 impl CodeBotDb {
     /// `DatabaseCore.initialize`: create the folder, open, set pragmas and functions, migrate.
     pub fn open(user_data_path: &Path) -> Result<CodeBotDb> {
         Self::open_with(user_data_path, &MigrationOptions::default())
     }
 
-    /// The app's entry point: back up first (see `backup::backup_before_upgrade`), then `open`.
     pub fn open_for_app(user_data_path: &Path, app_version: &str) -> Result<CodeBotDb> {
+        let closed_cleanly = was_closed_cleanly(user_data_path);
         crate::backup::backup_before_upgrade(user_data_path, app_version)?;
-        Self::open(user_data_path)
+        Self::open_known(user_data_path, closed_cleanly, &MigrationOptions::default())
     }
 
     pub fn open_with(user_data_path: &Path, options: &MigrationOptions) -> Result<CodeBotDb> {
+        Self::open_known(user_data_path, was_closed_cleanly(user_data_path), options)
+    }
+
+    fn open_known(user_data_path: &Path, closed_cleanly: bool, options: &MigrationOptions) -> Result<CodeBotDb> {
         // TS `mkdir(dirname(path), { recursive: true, mode: 0o700 })`: every folder it makes is 0700, a folder that
         // exists keeps its mode (Electron's user data folder stays 0755).
         let mut folder = std::fs::DirBuilder::new();
@@ -108,8 +126,7 @@ impl CodeBotDb {
         }
         folder.create(user_data_path)?;
         let path = user_data_path.join("codebot.db");
-        let wal = PathBuf::from(format!("{}-wal", path.display()));
-        let closed_cleanly = !wal.exists();
+        let wal = wal_path(user_data_path);
         let conn = Connection::open(&path)?;
         match Self::configure(&conn, closed_cleanly, options) {
             Ok(()) => {}
@@ -134,6 +151,7 @@ impl CodeBotDb {
         conn.execute_batch("PRAGMA foreign_keys = ON")?;
         conn.execute_batch("PRAGMA busy_timeout = 5000")?;
         conn.execute_batch("PRAGMA synchronous = NORMAL")?;
+        conn.execute_batch("PRAGMA checkpoint_fullfsync = ON")?;
         register_functions(conn)?;
         // After an unclean close the migration step runs `quick_check` (TS may use a separate probe first).
         migrate_codebot_database(
@@ -142,6 +160,16 @@ impl CodeBotDb {
         )?;
         migrate_project_tables(conn, options.applied_at.as_deref())?;
         Ok(())
+    }
+
+    pub fn close(self) -> Result<()> {
+        self.conn.close().map_err(|(_, error)| DbError::Sqlite(error))
+    }
+
+    pub fn size(&self) -> Result<DatabaseSize> {
+        let pragma = |name: &str| self.conn.query_row(&format!("PRAGMA {name}"), [], |row| row.get::<_, i64>(0));
+        let page = pragma("page_size")?;
+        Ok(DatabaseSize { bytes: pragma("page_count")? * page, free_bytes: pragma("freelist_count")? * page })
     }
 
     pub fn connection(&self) -> &Connection {
@@ -242,6 +270,15 @@ impl CodeBotDb {
             None => Ok(None),
             Some(text) => crate::line_json::parse_stored(&text).map(Some),
         }
+    }
+
+    pub fn first_command_of(&self, aggregate_type: &str, aggregate_id: &str) -> Result<Option<String>> {
+        let first = self
+            .conn
+            .prepare_cached("SELECT command_id FROM orchestration_events WHERE aggregate_type = ? AND aggregate_id = ? ORDER BY sequence LIMIT 1")?
+            .query_row([aggregate_type, aggregate_id], |row| row.get(0))
+            .optional()?;
+        Ok(first)
     }
 
     pub fn delete_events_and_receipt(&self, command_id: &str) -> Result<()> {

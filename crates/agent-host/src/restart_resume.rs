@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 
 use crate::error::{AgentError, AgentResult};
 use crate::host::AgentHost;
+use crate::mailbox::queries::Chat;
 use crate::mailbox::{EnqueueInput, Io};
+use crate::tools::host_env::HostEnv;
 
 pub use codebot_runtime::delivery::AUTOMATIC_RESTART_PREFIX as MESSAGE_PREFIX;
 
@@ -31,9 +33,34 @@ impl State {
     fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
 
-    pub fn note_stopped(&self, turn_id: &str) {
-        self.inner().stopped.insert(turn_id.to_string());
+pub fn note_stopped(host: &Arc<AgentHost>, turn_id: &str) {
+    let listed = {
+        let state = host.restart();
+        let mut inner = state.inner();
+        inner.stopped.insert(turn_id.to_string());
+        inner.written.is_some()
+    };
+    if let Err(error) = plan::note_stopped_turn(host.user_data(), turn_id) {
+        tracing::warn!(%error, "A stopped turn was not saved for a restart.");
+    }
+    if listed {
+        write_working(host);
+    }
+}
+
+fn write_working(host: &Arc<AgentHost>) {
+    match working(host) {
+        Ok(working) => {
+            if host.restart().inner().written.as_ref() != Some(&working) {
+                match plan::save_working(host.user_data(), &working) {
+                    Ok(()) => host.restart().inner().written = Some(working),
+                    Err(error) => tracing::warn!(%error, "The list of working agents was not saved."),
+                }
+            }
+        }
+        Err(error) => tracing::warn!(error = %error.message, "The working agents could not be read."),
     }
 }
 
@@ -46,14 +73,50 @@ fn waits(host: &Arc<AgentHost>, agent_id: &str) -> bool {
     crate::goals::waiting_for_user(host, agent_id).is_some()
 }
 
+fn people_of(host: &Arc<AgentHost>, agent_id: &str, turn_id: Option<&str>, delivery: Option<&Value>) -> Option<Vec<String>> {
+    let mut deliveries: Vec<Value> = delivery.into_iter().cloned().collect();
+    if let Some(turn_id) = turn_id {
+        let asked = crate::turn_origins::asked_by_turn(host, agent_id, turn_id).ok()?;
+        if !asked.complete {
+            return None;
+        }
+        deliveries.extend(asked.deliveries);
+    }
+    let asked = crate::turn_origins::with_requests_of_waits(host, deliveries).ok()?;
+    if !asked.complete {
+        return None;
+    }
+    all_people(host, &asked.deliveries)
+}
+
+fn all_people(host: &Arc<AgentHost>, deliveries: &[Value]) -> Option<Vec<String>> {
+    let mut people = crate::member_rules::people_behind_deliveries(host, &HostEnv::detached(host), deliveries).ok()?;
+    people.sort();
+    Some(people)
+}
+
+fn join_same_chats(mut units: Vec<Unit>) -> Vec<Unit> {
+    units.sort_by(|a, b| (&a.agent_id, a.channel, &a.task_id).cmp(&(&b.agent_id, b.channel, &b.task_id)));
+    units.dedup_by(|next, kept| {
+        let same = kept.same_chat(next);
+        if same {
+            kept.also_for(next.people.take());
+        }
+        same
+    });
+    units
+}
+
 fn delivery_units(host: &Arc<AgentHost>) -> AgentResult<Vec<Unit>> {
     let stopped = host.restart().inner().stopped.clone();
+    let handed_over = crate::usage_handoff::handed_over(host);
     let contexts = host.mailbox().with(|mailbox| mailbox.unresolved_deliveries())?;
     let mut units = Vec::new();
     for context in contexts {
         let delivery = &context["delivery"];
         let (Some(id), Some(agent_id)) = (delivery["id"].as_str(), delivery["recipientAgentId"].as_str()) else { continue };
-        if delivery["turnId"].as_str().is_some_and(|turn| stopped.contains(turn)) {
+        let was_stopped = stopped.contains(id) || delivery["turnId"].as_str().is_some_and(|turn| stopped.contains(turn));
+        if was_stopped || handed_over.contains(id) {
             continue;
         }
         units.push(Unit {
@@ -61,6 +124,7 @@ fn delivery_units(host: &Arc<AgentHost>) -> AgentResult<Vec<Unit>> {
             task_id: host.mailbox().with(|mailbox| mailbox.task_id_for_delivery(id)),
             channel: !context["channelId"].is_null(),
             waiting: false,
+            people: people_of(host, agent_id, delivery["turnId"].as_str(), Some(&context)),
         });
     }
     Ok(units)
@@ -81,24 +145,24 @@ pub fn working(host: &Arc<AgentHost>) -> AgentResult<Working> {
             Some(thread) => crate::threads::tasks::store(host).task_for_thread(thread)?.map(|task| task.task_id),
             None => None,
         };
-        units.push(Unit { agent_id, task_id, channel: false, waiting: false });
+        let people = people_of(host, &agent_id, Some(turn), None);
+        units.push(Unit { agent_id, task_id, channel: false, waiting: false, people });
     }
     for agent_id in host.turns().background_agent_ids() {
         if units.iter().all(|unit| unit.agent_id != agent_id) {
-            units.push(Unit { agent_id, task_id: None, channel: false, waiting: false });
+            units.push(Unit { agent_id, task_id: None, channel: false, waiting: false, people: None });
         }
     }
     units.retain(|unit| agent_of(host, &unit.agent_id).is_some());
     for unit in &mut units {
         unit.waiting = waits(host, &unit.agent_id);
     }
-    units.sort_by(|a, b| (&a.agent_id, a.channel, &a.task_id).cmp(&(&b.agent_id, b.channel, &b.task_id)));
-    units.dedup();
-    Ok(Working { units })
+    Ok(Working { units: join_same_chats(units) })
 }
 
 pub fn before_recovery(host: &Arc<AgentHost>) {
     let data = host.user_data();
+    host.restart().inner().stopped.extend(plan::stopped_turns(data));
     let mut resume = plan::resume(data);
     let Some(end) = resume.open_end.take() else { return };
     match delivery_units(host) {
@@ -110,12 +174,13 @@ pub fn before_recovery(host: &Arc<AgentHost>) {
     }
 }
 
-pub fn will_continue(host: &Arc<AgentHost>, agent_id: &str) -> bool {
+pub fn will_continue(host: &Arc<AgentHost>, agent_id: &str, task_id: Option<&str>) -> bool {
     let now = codebot_restart_guard::now_ms();
     plan::resume(host.user_data())
         .items
         .iter()
-        .any(|item| item.unit.agent_id == agent_id && now.saturating_sub(item.ended_at) <= TOO_OLD_MS)
+        .filter(|item| item.unit.agent_id == agent_id && item.unit.task_id.as_deref() == task_id)
+        .any(|item| now.saturating_sub(item.ended_at) <= TOO_OLD_MS)
 }
 
 pub async fn tick(host: &Arc<AgentHost>, now: u64, free_memory_percent: Option<u64>) {
@@ -126,17 +191,7 @@ pub async fn tick(host: &Arc<AgentHost>, now: u64, free_memory_percent: Option<u
     if !*host.initialization().lock().await {
         return;
     }
-    match working(host) {
-        Ok(working) => {
-            if host.restart().inner().written.as_ref() != Some(&working) {
-                match plan::save_working(host.user_data(), &working) {
-                    Ok(()) => host.restart().inner().written = Some(working),
-                    Err(error) => tracing::warn!(%error, "The list of working agents was not saved."),
-                }
-            }
-        }
-        Err(error) => tracing::warn!(error = %error.message, "The working agents could not be read."),
-    }
+    write_working(host);
     send_next(host, now, free_memory_percent).await;
 }
 
@@ -226,9 +281,22 @@ async fn send(host: &Arc<AgentHost>, item: &Item) -> AgentResult<bool> {
         Ok(Err(error)) => tracing::warn!(provider, error = %error.message(), "The provider of an agent did not start."),
         Err(_) => tracing::warn!(provider, "The provider of an agent is slow to start."),
     }
+    let mut people = match &item.unit.people {
+        Some(people) => people.clone(),
+        None => {
+            let chat = match &item.unit.task_id {
+                None if item.unit.channel => Chat::AnyChannel,
+                task_id => Chat::Lane(task_id.clone()),
+            };
+            let deliveries = crate::turn_origins::last_known_askers(host, &agent_id, Some(&chat), "")?;
+            all_people(host, &deliveries).ok_or_else(|| AgentError::new("The people of the stopped work could not be read."))?
+        }
+    };
+    people.retain(|person| host.has_smaller_rights(person));
     host.mailbox()
         .enqueue(
             EnqueueInput {
+                requester_ids: Some(people),
                 sender: json!({ "kind": "agent", "agentId": agent_id }),
                 recipient_agent_ids: vec![agent_id.clone()],
                 task_id: item.unit.task_id.clone(),

@@ -108,7 +108,10 @@ pub struct AppConfig {
 
 impl AppConfig {
     pub fn new(user_data: PathBuf) -> AppConfig {
-        let env = std::env::vars().filter(|(k, _)| k.starts_with("CODEBOT_")).collect();
+        let env = std::env::vars_os()
+            .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+            .filter(|(name, _)| name.starts_with("CODEBOT_"))
+            .collect();
         AppConfig { user_data, downloads_root: None, chrome_root: None, languages: vec![], system_version: None, env }
     }
 

@@ -27,7 +27,7 @@
   animation-delay: var(--codebot-duration-overlay);
 }
 
-:root[data-codebot-ambient-motion-paused]
+:root:is([data-codebot-ambient-motion-paused], [data-codebot-still-motion])
   :is(
     .task-list-mark[data-state="active"],
     .task-list-item[data-state="active"] .task-list-item-text,
@@ -37,7 +37,9 @@
   animation-play-state: paused;
 }
 
-:root[data-codebot-ambient-motion-paused] .task-list-title[data-showing="task"] .task-list-title-task-text {
+:root:is([data-codebot-ambient-motion-paused], [data-codebot-still-motion])
+  .task-list-title[data-showing="task"]
+  .task-list-title-task-text {
   animation-play-state: running, paused;
 }
 

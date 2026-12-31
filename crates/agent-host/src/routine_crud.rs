@@ -172,6 +172,13 @@ pub(crate) fn record_to_save(owner_id: &str, current: Option<&Value>, input: &Va
         Some(schedule) => json!({ "kind": "schedule", "schedule": schedule }),
         None => json!({ "kind": "webhook", "eventType": trigger["eventType"], "filters": trigger["filters"], "secretCiphertext": trigger["secretCiphertext"] }),
     };
+    let mut payload = json!({
+        "ownerId": owner_id, "name": name, "instruction": instruction, "active": active, "timezone": timezone,
+        "limitPolicy": limit_policy, "missedPolicy": missed_policy, "runIn": run_in, "trigger": event_trigger,
+    });
+    if current.is_none_or(|current| changes_instruction(current, instruction)) {
+        payload = with_askers(payload, &Value::Null);
+    }
     Ok(json!({
         "ownerId": owner_id,
         "routineId": id,
@@ -187,10 +194,7 @@ pub(crate) fn record_to_save(owner_id: &str, current: Option<&Value>, input: &Va
         "missedPolicy": missed_policy,
         "runIn": run_in,
         "trigger": store_trigger,
-        "payload": {
-            "ownerId": owner_id, "name": name, "instruction": instruction, "active": active, "timezone": timezone,
-            "limitPolicy": limit_policy, "missedPolicy": missed_policy, "runIn": run_in, "trigger": event_trigger,
-        },
+        "payload": payload,
     }))
 }
 
@@ -313,7 +317,7 @@ pub fn create(host: &Arc<AgentHost>, input: &Value, options: &Value) -> AgentRes
         "limitPolicy": limit_policy_for(&new_schedule, input.get("limitPolicy").and_then(Value::as_str)),
         "missedPolicy": input.get("missedPolicy").and_then(Value::as_str).unwrap_or_else(|| codebot_workflows::routines::default_missed_policy(kind)),
         "runIn": input.get("runIn").and_then(Value::as_str).unwrap_or("chat"),
-        "payload": with_owner(input, &agent_id),
+        "payload": with_askers(with_owner(input, &agent_id), options),
     });
     let created = routines(host, |store| store.create(&record))?;
     let options = Options::from(options);
@@ -335,6 +339,7 @@ pub fn duplicate(
     let now = now_ms();
     let mut copies = std::collections::HashMap::new();
     for routine in routines(host, |store| store.list(source_agent_id))? {
+        let askers = json!({ ASKERS: routines(host, |store| store.askers(text(&routine, "id")))? });
         let schedule = routine["trigger"]["schedule"].clone();
         let kind = schedule.get("kind").and_then(Value::as_str).unwrap_or_default().to_owned();
         let mut input = json!({
@@ -366,7 +371,7 @@ pub fn duplicate(
                 .and_then(Value::as_str)
                 .unwrap_or_else(|| codebot_workflows::routines::default_missed_policy(&kind)),
             "runIn": input.get("runIn").and_then(Value::as_str).unwrap_or("chat"),
-            "payload": with_owner(&input, target_agent_id),
+            "payload": with_askers(with_owner(&input, target_agent_id), &askers),
         });
         let created = routines(host, |store| store.create(&record))?;
         copies.insert(text(&routine, "id").to_owned(), text(&created, "id").to_owned());
@@ -374,9 +379,31 @@ pub fn duplicate(
     Ok(copies)
 }
 
+const ASKERS: &str = "requesterIds";
+
+pub fn options_for(host: &AgentHost, mut options: Value, askers: Vec<String>) -> Value {
+    if !options.is_object() {
+        options = json!({});
+    }
+    options[ASKERS] = json!(askers.into_iter().filter(|person| host.has_smaller_rights(person)).collect::<Vec<_>>());
+    options
+}
+
+pub(crate) fn with_askers(mut payload: Value, options: &Value) -> Value {
+    payload[ASKERS] = options.get(ASKERS).filter(|askers| askers.is_array()).cloned().unwrap_or_else(|| json!([]));
+    payload
+}
+
+pub(crate) fn changes_instruction(current: &Value, instruction: &str) -> bool {
+    text(current, "instruction").trim() != instruction.trim()
+}
+
 /// `{ ...input, ownerId }` of the event payload.
 pub(crate) fn with_owner(input: &Value, agent_id: &str) -> Value {
     let mut payload = input.clone();
+    if let Some(fields) = payload.as_object_mut() {
+        fields.remove(ASKERS);
+    }
     payload["ownerId"] = json!(agent_id);
     payload
 }
@@ -413,6 +440,10 @@ pub fn update(host: &Arc<AgentHost>, input: &Value, options: &Value) -> AgentRes
     if active && (schedule_changed || reactivating) {
         assert_once_ahead(&new_schedule, &timezone, now)?;
     }
+    let mut payload = with_owner(input, &agent_id);
+    if changes_instruction(&current, instruction) {
+        payload = with_askers(payload, options);
+    }
     let mut record = json!({
         "ownerId": agent_id,
         "routineId": routine_id,
@@ -424,7 +455,7 @@ pub fn update(host: &Arc<AgentHost>, input: &Value, options: &Value) -> AgentRes
         "active": active,
         "limitPolicy": limit_policy,
         "missedPolicy": missed_policy,
-        "payload": with_owner(input, &agent_id),
+        "payload": payload,
     });
     if let Some(run_in) = input.get("runIn").and_then(Value::as_str).filter(|value| !value.is_empty()) {
         record["runIn"] = json!(run_in);

@@ -38,4 +38,10 @@ export const messages = defineMessages("reply", {
   "reply.style.saved": "Style saved",
   "reply.style.failed": "Could not save the working style. Try again.",
   "reply.style.empty": "Empty: no working style is sent",
+  "reply.threads.title": "Agents may open threads",
+  "reply.threads.description":
+    "Agents hand work to subagents in the same chat. Choose if they may also open threads without your request.",
+  "reply.threads.whenAsked": "Only when I ask",
+  "reply.threads.whenHelpful": "When they think it helps",
+  "reply.threads.failed": "Could not save the choice for threads. Try again.",
 });

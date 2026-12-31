@@ -325,6 +325,7 @@ pub fn write_atomic(target: &Path, bytes: &[u8], mode: Option<u32>) -> std::io::
     let attempt = (|| {
         let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary)?;
         file.write_all(bytes)?;
+        file.sync_all()?;
         drop(file);
         #[cfg(unix)]
         if let Some(mode) = mode {

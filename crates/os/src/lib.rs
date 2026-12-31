@@ -1,6 +1,7 @@
 //! codebot-os: OS services (plan section 3, S4), leaf parts that need no windowing shell.
 //! See 69bec9a41:docs/rust-migration/os-services.md for the koffi table and what is left to the Tauri shell.
 
+pub mod heap;
 pub mod host;
 pub mod idle;
 pub mod launcher;
@@ -14,6 +15,7 @@ pub mod memory;
 pub mod node_spawn;
 pub mod notify;
 pub mod notify_click;
+pub mod process_use;
 pub mod resource;
 pub mod safe_storage;
 #[cfg(any(target_os = "linux", feature = "linux-secrets"))]

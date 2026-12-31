@@ -707,6 +707,7 @@
   border-radius: var(--codebot-radius-pill);
   background: var(--codebot-text-muted);
   animation: agent-dock-dot 1s var(--codebot-ease-in-out) infinite;
+  animation-play-state: var(--codebot-ambient-play-state);
 }
 
 .agent-dock-typing-dots i:nth-child(2) {

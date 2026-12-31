@@ -27,6 +27,8 @@ pub const CHANNEL_PRESENTATION: &str = "dynamic-island:presentation";
 pub const CHANNEL_PREFERENCE: &str = "dynamic-island:preference";
 pub const CHANNEL_GEOMETRY: &str = "dynamic-island:geometry";
 pub const CHANNEL_ACTION: &str = "dynamic-island:action";
+const REOPEN_MAX: usize = 3;
+const REOPEN_WINDOW_MS: u64 = 60_000;
 
 pub const TEXT_WINDOW_TEMPORARILY_UNAVAILABLE: &str = "The CodeBot window is temporarily unavailable.";
 
@@ -54,6 +56,7 @@ pub struct Island {
     /// the person clicked back into another window, must not take the keys of that window (the message box).
     keyboard_taken: HashSet<u64>,
     shown: HashSet<String>,
+    reopens: Vec<u64>,
     next_window: u64,
     destroyed: bool,
     /// Memory: island windows open only while the island shows something, and close after showing nothing for
@@ -86,6 +89,7 @@ impl Island {
             keyboard_return: HashMap::new(),
             keyboard_taken: HashSet::new(),
             shown: HashSet::new(),
+            reopens: Vec::new(),
             next_window: 1,
             destroyed: false,
             reclaim_ms: RECLAIM_AFTER_MS,
@@ -556,6 +560,20 @@ impl Island {
         host.set_bounds(label, self.window_bounds(&display, bounds, held), Some(&display));
     }
 
+    pub fn on_renderer_gone(&mut self, host: &dyn Host, label: &str, now_ms: u64) {
+        let Some(display_id) = self.display_of(label) else { return };
+        self.forget(display_id, label);
+        if host.exists(label) {
+            host.close(label);
+        }
+        self.reopens.retain(|time| now_ms.saturating_sub(*time) < REOPEN_WINDOW_MS);
+        if self.reopens.len() >= REOPEN_MAX {
+            return;
+        }
+        self.reopens.push(now_ms);
+        self.reconcile(host);
+    }
+
     /// `closed`.
     pub fn on_closed(&mut self, label: &str) {
         if let Some(display_id) = self.display_of(label) {
@@ -995,6 +1013,24 @@ mod tests {
         let none = FakeHost::new(Platform::Mac, vec![notched()]);
         *none.main_creatable.borrow_mut() = false;
         assert_eq!(island.route_action(&none, &open).unwrap_err(), "The CodeBot window is unavailable.");
+    }
+
+    #[test]
+    fn a_dead_renderer_reopens_at_most_three_times_a_minute() {
+        let host = mac(vec![notched()]);
+        let mut island = island(Some(WindowKind::Panel));
+        island.reconcile(&host);
+        for (step, label) in ["island-1-1", "island-1-2", "island-1-3"].iter().enumerate() {
+            island.on_renderer_gone(&host, label, 1_000 + step as u64);
+            assert_eq!(host.labels().len(), 1);
+        }
+        island.on_renderer_gone(&host, "island-1-4", 2_000);
+        assert!(host.labels().is_empty());
+        island.reconcile(&host);
+        island.on_renderer_gone(&host, "island-1-5", 70_000);
+        assert_eq!(host.labels(), vec!["island-1-6"], "a minute later it may reopen again");
+        island.on_renderer_gone(&host, "dock-1", 70_001);
+        assert_eq!(host.labels(), vec!["island-1-6"], "a window of another surface changes nothing");
     }
 
     #[test]

@@ -1,3 +1,6 @@
+#[cfg(unix)]
+#[path = "../../bridge/tests/support/executable.rs"]
+mod executable;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -21,10 +24,8 @@ fn scratch_folder() -> PathBuf {
 
 #[cfg(unix)]
 fn executable_copy(script: &Path, folder: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let target = folder.join(script.file_name().unwrap());
-    std::fs::copy(script, &target).unwrap();
-    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&target, std::fs::read(script).unwrap());
     target
 }
 

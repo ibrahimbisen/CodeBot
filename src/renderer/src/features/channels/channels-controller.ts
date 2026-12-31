@@ -392,17 +392,18 @@ export function createChannelsController(env: ChannelsEnvironment) {
         });
     }
   }
-  async function send(input: Extract<ChannelCommand, { type: "send" }>): Promise<ChannelPage> {
+  async function send(input: Extract<ChannelCommand, { type: "send" }>): Promise<ChannelPage | null> {
     const account = env.scopeKey();
     const port = env.port();
     const before = state.page?.channel.id === input.channelId ? state.page.throughSequence : null;
+    const readPage = () => port.agent.readChannel({ channelId: input.channelId }).catch(() => null);
     await port.agent.channelCommand(input);
-    if (disposed || account !== env.scopeKey()) return port.agent.readChannel({ channelId: input.channelId });
+    if (disposed || account !== env.scopeKey()) return readPage();
     await refreshAfter();
     const page = state.page;
     return page?.channel.id === input.channelId && (before === null || page.throughSequence > before)
       ? page
-      : port.agent.readChannel({ channelId: input.channelId });
+      : readPage();
   }
   async function loadClosedTasks(channelId: string, sequences: readonly number[], account: string) {
     let covered = Number.POSITIVE_INFINITY;
@@ -758,6 +759,7 @@ export function createChannelsController(env: ChannelsEnvironment) {
     invites,
     visiting,
     selfMemberId: () => env.selfMemberId?.() ?? null,
+    current: () => !disposed,
     people: () => state.people,
     loadPeople,
     setPeople,

@@ -13,6 +13,7 @@ use codebot_db::endpoints::MainDb;
 use codebot_db::messaging;
 use codebot_db::store::CodeBotDb;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 const LINK_LIST_LIMIT: i64 = 200;
@@ -70,6 +71,13 @@ impl SharedDb {
     fn try_q(&self, op: &str, args: Vec<Value>) -> Result<Value, StoreError> {
         self.call("q", &json!({"op": op, "args": args}))
     }
+}
+
+fn logged<T: Default>(op: &str, read: Result<T, StoreError>) -> T {
+    read.unwrap_or_else(|error| {
+        tracing::warn!(op, %error, "A messaging statement failed.");
+        T::default()
+    })
 }
 
 fn rows(value: Value) -> Vec<Value> {
@@ -142,10 +150,20 @@ impl DbMessagingStore {
 
 impl MessagingStore for DbMessagingStore {
     fn connections(&self) -> Vec<ConnectionRecord> {
-        rows(self.db.q("connections", vec![]))
+        logged("connections", self.try_connections())
+    }
+
+    fn try_connections(&self) -> Result<Vec<ConnectionRecord>, StoreError> {
+        let found = rows(self.db.try_q("connections", vec![])?);
+        Ok(found.iter().filter_map(connection_of).collect())
+    }
+
+    fn try_connection_ids(&self) -> Result<HashSet<String>, StoreError> {
+        let found = rows(self.db.try_q("connections", vec![])?);
+        Ok(found
             .iter()
-            .filter_map(connection_of)
-            .collect()
+            .map(|row| text(row, "connection_id"))
+            .collect())
     }
 
     fn connection_for_workspace(
@@ -153,14 +171,29 @@ impl MessagingStore for DbMessagingStore {
         platform: Platform,
         workspace_id: &str,
     ) -> Option<ConnectionRecord> {
-        connection_of(&self.db.q(
+        logged(
             "connectionForWorkspace",
-            vec![json!(platform.as_str()), json!(workspace_id)],
-        ))
+            self.try_connection_for_workspace(platform, workspace_id),
+        )
+    }
+
+    fn try_connection_for_workspace(
+        &self,
+        platform: Platform,
+        workspace_id: &str,
+    ) -> Result<Option<ConnectionRecord>, StoreError> {
+        let args = vec![json!(platform.as_str()), json!(workspace_id)];
+        let row = self.db.try_q("connectionForWorkspace", args)?;
+        Ok(connection_of(&row))
     }
 
     fn connection(&self, connection_id: &str) -> Option<ConnectionRecord> {
-        connection_of(&self.db.q("connection", vec![json!(connection_id)]))
+        logged("connection", self.try_connection(connection_id))
+    }
+
+    fn try_connection(&self, connection_id: &str) -> Result<Option<ConnectionRecord>, StoreError> {
+        let row = self.db.try_q("connection", vec![json!(connection_id)])?;
+        Ok(connection_of(&row))
     }
 
     fn ensure_connection(
@@ -190,50 +223,39 @@ impl MessagingStore for DbMessagingStore {
     }
 
     fn update_connection(&self, connection_id: &str, changes: ConnectionChanges) {
-        let Some(mut next) = self.connection(connection_id) else {
-            return;
+        let changed = |value: &Option<Option<String>>| {
+            [
+                json!(i64::from(value.is_some())),
+                nullable(&value.clone().flatten()),
+            ]
         };
-        if let Some(value) = changes.enabled {
-            next.enabled = value;
-        }
-        if let Some(value) = changes.workspace_name {
-            next.workspace_name = value;
-        }
-        if let Some(value) = changes.bot_user_id {
-            next.bot_user_id = value;
-        }
-        if let Some(value) = changes.app_id {
-            next.app_id = value;
-        }
-        if let Some(value) = changes.orchestrator_agent_id {
-            next.orchestrator_agent_id = value;
-        }
-        if let Some(value) = changes.last_error_code {
-            next.last_error_code = value;
-        }
-        self.db.q(
-            "updateConnection",
-            vec![
-                json!(i64::from(next.enabled)),
-                json!(next.workspace_name),
-                nullable(&next.bot_user_id),
-                nullable(&next.app_id),
-                nullable(&next.orchestrator_agent_id),
-                nullable(&next.last_error_code),
-                json!(now_iso()),
-                json!(connection_id),
-            ],
-        );
+        let mut args = vec![
+            json!(i64::from(changes.enabled.is_some())),
+            json!(i64::from(changes.enabled.unwrap_or_default())),
+            json!(i64::from(changes.workspace_name.is_some())),
+            json!(changes.workspace_name.unwrap_or_default()),
+        ];
+        args.extend(changed(&changes.bot_user_id));
+        args.extend(changed(&changes.app_id));
+        args.extend(changed(&changes.orchestrator_agent_id));
+        args.extend(changed(&changes.last_error_code));
+        args.extend([json!(now_iso()), json!(connection_id)]);
+        self.db.q("changeConnection", args);
     }
 
     fn allowed_roles(&self, connection_id: &str) -> Vec<AllowedRole> {
-        rows(self.db.q("allowedRoles", vec![json!(connection_id)]))
+        logged("allowedRoles", self.try_allowed_roles(connection_id))
+    }
+
+    fn try_allowed_roles(&self, connection_id: &str) -> Result<Vec<AllowedRole>, StoreError> {
+        let found = rows(self.db.try_q("allowedRoles", vec![json!(connection_id)])?);
+        Ok(found
             .iter()
             .map(|row| AllowedRole {
                 id: text(row, "role_id"),
                 name: text(row, "role_name"),
             })
-            .collect()
+            .collect())
     }
 
     fn replace_allowed_roles(&self, connection_id: &str, roles: &[AllowedRole]) {
@@ -318,22 +340,33 @@ impl MessagingStore for DbMessagingStore {
     }
 
     fn pings(&self, connection_id: &str, platform_channel_id: &str, thread_key: &str) -> Vec<Ping> {
-        rows(self.db.q(
+        logged(
             "pings",
-            vec![
-                json!(connection_id),
-                json!(platform_channel_id),
-                json!(thread_key),
-            ],
-        ))
-        .iter()
-        .map(|row| Ping {
-            user_id: text(row, "user_id"),
-            agent_id: text(row, "agent_id"),
-            text: text(row, "text"),
-            created_at: text(row, "created_at"),
-        })
-        .collect()
+            self.try_pings(connection_id, platform_channel_id, thread_key),
+        )
+    }
+
+    fn try_pings(
+        &self,
+        connection_id: &str,
+        platform_channel_id: &str,
+        thread_key: &str,
+    ) -> Result<Vec<Ping>, StoreError> {
+        let args = vec![
+            json!(connection_id),
+            json!(platform_channel_id),
+            json!(thread_key),
+        ];
+        let found = rows(self.db.try_q("pings", args)?);
+        Ok(found
+            .iter()
+            .map(|row| Ping {
+                user_id: text(row, "user_id"),
+                agent_id: text(row, "agent_id"),
+                text: text(row, "text"),
+                created_at: text(row, "created_at"),
+            })
+            .collect())
     }
 
     fn link(&self, link_id: &str) -> Option<Link> {
@@ -347,15 +380,25 @@ impl MessagingStore for DbMessagingStore {
         platform_channel_id: &str,
         thread_key: &str,
     ) -> Option<Link> {
-        let row = self.db.q(
+        logged(
             "linkByKey",
-            vec![
-                json!(connection_id),
-                json!(platform_channel_id),
-                json!(thread_key),
-            ],
-        );
-        (!row.is_null()).then(|| link_of(&row))
+            self.try_link_by_key(connection_id, platform_channel_id, thread_key),
+        )
+    }
+
+    fn try_link_by_key(
+        &self,
+        connection_id: &str,
+        platform_channel_id: &str,
+        thread_key: &str,
+    ) -> Result<Option<Link>, StoreError> {
+        let args = vec![
+            json!(connection_id),
+            json!(platform_channel_id),
+            json!(thread_key),
+        ];
+        let row = self.db.try_q("linkByKey", args)?;
+        Ok((!row.is_null()).then(|| link_of(&row)))
     }
 
     fn link_for_thread(&self, thread_id: &str) -> Option<Link> {

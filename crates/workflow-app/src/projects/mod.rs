@@ -193,7 +193,7 @@ pub fn run(service: &mut ProjectService, channel: &str, parsed: Parsed) -> Outco
         "projects:delete" => service.delete(&id).map(|()| Value::Null),
         "projects:add-folder" => service.add_folder(&input),
         "projects:remove-folder" => service.remove_folder(&input),
-        "projects:create-agent" => service.create_agent(&input),
+        "projects:create-agent" => service.create_agent(&input, None),
         "projects:update-agent" => service.update_agent(&input),
         "projects:add-agent" => service.add_agent(&input),
         "projects:set-agent-workspace" => service.set_agent_workspace(&input),
@@ -220,6 +220,7 @@ pub fn run_as(
 ) -> Outcome<Value> {
     match (channel, parsed) {
         ("projects:create", Parsed::Input(input)) => service.create(&input, owner_id),
+        ("projects:create-agent", Parsed::Input(input)) => service.create_agent(&input, owner_id),
         ("projects:start-chat", Parsed::Input(input)) => service.start_chat_as(&input, sender),
         (channel, parsed) => run(service, channel, parsed),
     }

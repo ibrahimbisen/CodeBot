@@ -56,7 +56,7 @@ pub struct ProcessRunner {
 
 impl ProcessRunner {
     pub fn from_environment() -> Self {
-        Self { parent_env: std::env::vars().collect() }
+        Self { parent_env: std::env::vars_os().filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?))).collect() }
     }
 }
 
@@ -86,7 +86,7 @@ impl BwRunner for ProcessRunner {
         // `codebot_bridge::process::hide_console` (this crate does not depend on codebot-bridge).
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
-        let mut child = command.spawn().map_err(|_| RunError::Failed)?;
+        let mut child = codebot_catalog::password::start_installed(|| command.spawn()).map_err(|_| RunError::Failed)?;
         let mut stdout = child.stdout.take().expect("piped");
         let mut stderr = child.stderr.take().expect("piped");
         let out = std::thread::spawn(move || {

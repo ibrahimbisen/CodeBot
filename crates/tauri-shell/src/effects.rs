@@ -158,13 +158,20 @@ pub async fn choose_save_file(app: &AppHandle, options: &Value) -> Result<Option
     }
 }
 
-pub async fn show_message(app: &AppHandle, window: &str, request: &dialogs::MessageRequest) -> Result<usize, String> {
+pub async fn show_message(
+    app: &AppHandle,
+    window: Option<&str>,
+    request: &dialogs::MessageRequest,
+) -> Result<usize, String> {
     if shell::test_mode() {
         eprintln!("[shell-effect] {}", json!({ "effect": "message-box" }));
         let answer = std::env::var(TEST_MESSAGE_ANSWER_ENV).ok().and_then(|text| text.parse().ok());
         return Ok(answer.filter(|answer| *answer < request.buttons.len()).unwrap_or(request.cancel_index));
     }
-    dialogs::message_in(app, window, request).await
+    match window {
+        Some(window) => dialogs::message_in(app, window, request).await,
+        None => dialogs::message(app, request).await,
+    }
 }
 
 #[async_trait]
@@ -214,7 +221,7 @@ impl ShellEffects for Effects {
 
     async fn show_message_box(&self, options: Value) -> Result<Value, ServiceError> {
         let request = dialogs::parse_message(&options).map_err(failed)?;
-        let choice = show_message(&self.app, shell::MAIN_LABEL, &request).await.map_err(failed)?;
+        let choice = show_message(&self.app, None, &request).await.map_err(failed)?;
         Ok(dialogs::message_result(choice))
     }
 

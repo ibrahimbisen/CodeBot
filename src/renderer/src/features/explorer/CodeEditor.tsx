@@ -33,10 +33,12 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
   let api: Monaco | undefined;
   let editor: ReturnType<Monaco["editor"]["create"]> | undefined;
   let model: ReturnType<Monaco["editor"]["createModel"]> | undefined;
+  let saveAction: { dispose: () => void } | undefined;
   let disposed = false;
 
   onCleanup(() => {
     disposed = true;
+    saveAction?.dispose();
     editor?.dispose();
     model?.dispose();
     editor = undefined;
@@ -81,7 +83,12 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
         editor.onDidChangeModelContent(() => {
           if (model) props.onChange(model.getValue());
         });
-        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => props.onSave());
+        saveAction = editor.addAction({
+          id: "codebot-save-file",
+          label: t("explorer.file.save"),
+          keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS],
+          run: () => props.onSave(),
+        });
         props.handle?.({
           focus: () => editor?.focus(),
           revealLine: (line) => editor?.revealLineInCenter(line),

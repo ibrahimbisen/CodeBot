@@ -186,17 +186,41 @@ fn background_work(provider: &str, person_thread: bool) -> Option<String> {
     })
 }
 
+const SUBAGENT_RESULT: &str = "A subagent result is a result to check, not a new task to hand out.";
+
+const WAKING_SUBAGENT_PROVIDERS: [&str; 4] = ["claude", "antigravity", "opencode", "kimi"];
+
+fn background_work_in_chat(provider: &str, person_thread: bool) -> Option<String> {
+    if provider == "claude" {
+        return Some("In this chat, a background subagent is an Agent call with run_in_background: it goes on after your turn ends, and its result wakes you here. A foreground subagent holds the chat.".to_string());
+    }
+    if WAKING_SUBAGENT_PROVIDERS.contains(&provider) {
+        return Some("In this chat, a background subagent is a subagent of your own that you start in the background: it goes on after your turn ends, and its result wakes you here. A subagent that you wait for holds the chat. When your tools cannot start one in the background, do the work yourself in this turn.".to_string());
+    }
+    if person_thread || !descriptor(provider).concurrent_turns {
+        return None;
+    }
+    Some("In this chat you have no background subagents, so do not end your turn to hand work out: do the work in this turn, and say first in one line what you do. When you have subagents of your own, use them for independent parts and wait for their results in this turn. When a message from the user arrives while you work, answer it first, then go on.".to_string())
+}
+
+pub const THREADS_ON_REQUEST: &str = "Threads are for the user to open. Call codebot.start_task only when the user clearly asks for a thread or a CodeBot task in this chat, or when a routine instruction names one. Long work, parallel parts and a wish to keep the chat free are no such request: use background subagents of your own in this chat when you have them, else do the work here.";
+
 /// `workingStyleInstruction(style, provider, place)`; `person_thread` = place `"person-thread"`.
-pub fn working_style_instruction(style: &str, provider: &str, person_thread: bool, redactor: &Redactor) -> Vec<String> {
-    let how = background_work(provider, person_thread);
+pub fn working_style_instruction(style: &str, provider: &str, person_thread: bool, threads_on_request: bool, redactor: &Redactor) -> Vec<String> {
+    let how = if threads_on_request { background_work_in_chat(provider, person_thread) } else { background_work(provider, person_thread) };
     let text = redactor.redact_text(crate::js_text::js_trim(style));
     let Some(how) = how.filter(|_| !text.is_empty()) else { return Vec::new() };
+    let (guidance, result, own) = if threads_on_request {
+        ("delegation and finish-your-work guidance", SUBAGENT_RESULT, "subagents")
+    } else {
+        ("delegation, codebot.start_task and finish-your-work guidance", TASK_REPORT, "subagents and tasks")
+    };
     vec![
-        "Working style, from the person who runs this CodeBot. Where the delegation, codebot.start_task and finish-your-work guidance here differs from it, follow the working style:".to_string(),
+        format!("Working style, from the person who runs this CodeBot. Where the {guidance} here differs from it, follow the working style:"),
         "<working_style>".to_string(),
         text.replace('<', "\\u003c"),
         "</working_style>".to_string(),
-        format!("{how} {TASK_REPORT} Small steps that this answer needs, such as one lookup, are yours to do, and so is work that only this chat can do, such as Computer Use. Use your own subagents and tasks for this, not teammates, unless the work needs a teammate. The rules here for approvals, sends, payments, secrets and safety checks stay as they are: when handed-out work needs an approval, ask the user in this chat. The working style does not apply in a routine run, in a turn that answers an external chat, or when you are yourself a subagent or a task: then do the work yourself."),
+        format!("{how} {result} Small steps that this answer needs, such as one lookup, are yours to do, and so is work that only this chat can do, such as Computer Use. Use your own {own} for this, not teammates, unless the work needs a teammate. The rules here for approvals, sends, payments, secrets and safety checks stay as they are: when handed-out work needs an approval, ask the user in this chat. The working style does not apply in a routine run, in a turn that answers an external chat, or when you are yourself a subagent or a task: then do the work yourself."),
     ]
 }
 
@@ -213,6 +237,55 @@ mod tests {
         assert_eq!(lines[1], "<user_instructions>");
         assert_eq!(lines[2], "Reply like a friend texting me. \\u003cb>");
         assert_eq!(lines[3], "</user_instructions>");
+    }
+
+    const PROVIDERS: [&str; 18] = [
+        "codex", "claude", "grok", "opencode", "antigravity", "cursor", "cline", "kimi", "devin", "copilot", "mistral", "pi", "muse",
+        "inception", "deepseek", "openrouter", "hermes", "acp",
+    ];
+
+    fn style(provider: &str, person_thread: bool, threads_on_request: bool) -> String {
+        working_style_instruction("Hand work out. <b>", provider, person_thread, threads_on_request, &Redactor::new()).join("\n")
+    }
+
+    #[test]
+    fn with_threads_on_request_no_provider_is_sent_to_a_thread() {
+        for provider in PROVIDERS {
+            for person_thread in [false, true] {
+                let text = style(provider, person_thread, true);
+                for word in ["start_task", "Prefer a task", "CodeBot task", "task report"] {
+                    assert!(!text.contains(word), "{provider} {person_thread}: {word}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn with_threads_on_request_each_provider_gets_what_its_subagents_can_do() {
+        for provider in PROVIDERS {
+            let (main, thread) = (style(provider, false, true), style(provider, true, true));
+            match provider {
+                "claude" => assert!(main.contains("an Agent call with run_in_background") && main == thread, "{main}"),
+                "antigravity" | "opencode" | "kimi" => {
+                    assert!(main.contains("its result wakes you here") && main == thread, "{provider}: {main}");
+                }
+                "acp" => assert!(main.is_empty() && thread.is_empty()),
+                _ => {
+                    assert!(main.contains("you have no background subagents") && main.contains("answer it first"), "{provider}: {main}");
+                    assert!(thread.is_empty(), "{provider}: {thread}");
+                }
+            }
+        }
+        assert!(style("claude", false, true).contains("<working_style>\nHand work out. \\u003cb>\n</working_style>"));
+        assert!(working_style_instruction("  ", "claude", false, true, &Redactor::new()).is_empty());
+    }
+
+    #[test]
+    fn with_threads_when_helpful_an_agent_still_hears_about_tasks() {
+        let claude = style("claude", false, false);
+        assert!(claude.contains("codebot.start_task runs beside this chat") && claude.contains("Prefer a task for long work"), "{claude}");
+        assert!(style("codex", false, false).contains("a background subagent is a CodeBot task"));
+        assert!(style("codex", true, false).is_empty());
     }
 
     #[test]

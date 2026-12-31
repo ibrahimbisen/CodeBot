@@ -1,11 +1,12 @@
 #![cfg(unix)]
 
+#[path = "../../bridge/tests/support/executable.rs"]
+mod executable;
 use async_trait::async_trait;
 use codebot_claude::agent::{AgentEvent, ClaudeAgentClient, ClaudeCli, ClaudeHost, CliSource, IdleRelease};
 use codebot_claude::cloud_config::{CloudFiles, Limits, SetupFile, StartFolders, online_only_files};
 use serde_json::{Value, json};
 use std::collections::HashSet;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -86,8 +87,7 @@ impl Setup {
         }
         let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../e2e/fixtures/fake-claude.cjs");
         let launcher = folder.path().join("claude");
-        std::fs::write(&launcher, format!("#!/bin/sh\nexec node \"{}\" \"$@\"\n", fake.display())).unwrap();
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        executable::write(&launcher, format!("#!/bin/sh\nexec node \"{}\" \"$@\"\n", fake.display()));
         let cloud = Arc::new(Cloud::default());
         cloud.online_only.lock().unwrap().insert(folder.path().join("project/.claude").join(online_only));
         let cli = ClaudeCli {
@@ -169,5 +169,23 @@ async fn an_optional_file_is_skipped_named_once_and_used_after_its_download() {
     }
     assert!(setup.client.thread_processes().is_empty(), "the process ends, so the next message reads the file");
     assert!(setup.turn(&thread).await.is_empty());
+    setup.client.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_goes_on_after_its_new_settings_could_not_start_once() {
+    let mut setup = Setup::new("none");
+    let thread = setup.start().await.unwrap();
+    setup.turn(&thread).await;
+
+    let needed = setup.folder.path().join("project/.claude/settings.json");
+    setup.cloud.online_only.lock().unwrap().insert(needed);
+    let project = setup.folder.path().join("project");
+    let params = json!({"threadId": thread, "cwd": project, "model": "haiku", "codebotAgentId": AGENT, "developerInstructions": "Be short."});
+    let text = setup.client.request("thread/resume", params, None).await.unwrap_err().to_string();
+    assert!(text.starts_with("Claude needs 1 setup file"), "{text}");
+
+    setup.download_all();
+    setup.turn(&thread).await;
     setup.client.stop().await;
 }

@@ -33,6 +33,21 @@ fn delivery_prompt_input_matches_ts() {
 }
 
 #[test]
+fn a_message_names_the_plugin_tool_only_when_the_agent_has_it() {
+    let all = fixture("delivery.json");
+    let service = RuntimeService::new();
+    let named = |value: &Value| value.to_string().contains("suggest_marketplace_app");
+    let mut checked = 0;
+    for case in all["delivery"].as_array().unwrap().iter().filter(|case| named(&case["result"])) {
+        let mut args = case["args"].clone();
+        args["resolved"]["missingTools"] = serde_json::json!(["suggest_marketplace_app"]);
+        assert!(!named(&service.call("runtime:text.deliveryPromptInput", &args).expect("call")), "args: {args}");
+        checked += 1;
+    }
+    assert!(checked > 0);
+}
+
+#[test]
 fn live_voice_matches_ts() {
     let all = fixture("delivery.json");
     let list = all["liveVoice"].as_array().expect("cases");

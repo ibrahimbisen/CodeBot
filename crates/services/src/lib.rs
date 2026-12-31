@@ -26,6 +26,9 @@ pub mod model_servers;
 pub mod secret_cipher;
 pub mod skill_install;
 pub mod skill_lock;
+#[cfg(all(test, unix))]
+#[path = "../../bridge/tests/support/executable.rs"]
+mod test_executable;
 pub mod skill_source;
 pub mod skill_state;
 

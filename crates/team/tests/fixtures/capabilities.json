@@ -1764,6 +1764,16 @@
    "name": "voice-server-v1",
    "since": 10,
    "bootstrap": false
+  },
+  {
+   "name": "agent-thread-opening-v1",
+   "since": 10,
+   "bootstrap": false
+  },
+  {
+   "name": "machine-usage-v1",
+   "since": 10,
+   "bootstrap": false
   }
  ],
  "limits": {
@@ -3483,7 +3493,9 @@
     "browser-view-files-v1",
     "provider-account-use-v1",
     "agent-background-stop-v1",
-    "voice-server-v1"
+    "voice-server-v1",
+    "agent-thread-opening-v1",
+    "machine-usage-v1"
    ]
   },
   {
@@ -3842,7 +3854,9 @@
     "browser-view-files-v1",
     "provider-account-use-v1",
     "agent-background-stop-v1",
-    "voice-server-v1"
+    "voice-server-v1",
+    "agent-thread-opening-v1",
+    "machine-usage-v1"
    ]
   },
   {
@@ -4201,7 +4215,9 @@
     "browser-view-files-v1",
     "provider-account-use-v1",
     "agent-background-stop-v1",
-    "voice-server-v1"
+    "voice-server-v1",
+    "agent-thread-opening-v1",
+    "machine-usage-v1"
    ]
   },
   {
@@ -4560,7 +4576,9 @@
     "browser-view-files-v1",
     "provider-account-use-v1",
     "agent-background-stop-v1",
-    "voice-server-v1"
+    "voice-server-v1",
+    "agent-thread-opening-v1",
+    "machine-usage-v1"
    ]
   }
  ],
@@ -4686,6 +4704,7 @@
     "peer-agents-v1",
     "chat-rewind-v1",
     "agent-background-stop-v1",
+    "machine-usage-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -4859,6 +4878,7 @@
     "peer-agents-v1",
     "chat-rewind-v1",
     "agent-background-stop-v1",
+    "machine-usage-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -5032,6 +5052,7 @@
     "peer-agents-v1",
     "chat-rewind-v1",
     "agent-background-stop-v1",
+    "machine-usage-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -5247,6 +5268,7 @@
     "peer-agents-v1",
     "chat-rewind-v1",
     "agent-background-stop-v1",
+    "machine-usage-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -5369,6 +5391,7 @@
     "peer-agents-v1",
     "chat-rewind-v1",
     "agent-background-stop-v1",
+    "machine-usage-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ]
@@ -5494,6 +5517,7 @@
     "peer-agents-v1",
     "chat-rewind-v1",
     "agent-background-stop-v1",
+    "machine-usage-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -5616,6 +5640,7 @@
     "peer-agents-v1",
     "chat-rewind-v1",
     "agent-background-stop-v1",
+    "machine-usage-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ]

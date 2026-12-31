@@ -25,6 +25,16 @@ pub trait PersonAccountsSource: Send + Sync {
     fn pool_on(&self, member_id: &str, provider: &str) -> bool;
     fn rule(&self, person: Option<&str>, provider: &str) -> Option<PersonPoolRule>;
     fn may_start(&self, agent_id: &str) -> bool;
+    fn owners_known(&self) -> bool {
+        true
+    }
+}
+
+const UNKNOWN_OWNER: &str = "unknown";
+
+fn owner_in(source: &dyn PersonAccountsSource, account_id: &str) -> Option<String> {
+    let hidden = || !source.owners_known() && account_id != super::failover::CLAUDE_API_KEY_ACCOUNT_ID;
+    source.owner_of(account_id).or_else(|| hidden().then(|| UNKNOWN_OWNER.to_string()))
 }
 
 static SOURCE: RwLock<Option<Arc<dyn PersonAccountsSource>>> = RwLock::new(None);
@@ -44,12 +54,16 @@ fn added(account_id: Option<&str>) -> Option<&str> {
 
 /// `ownerOf(accountId)`.
 pub fn owner_of(account_id: &str) -> Option<String> {
-    source()?.owner_of(account_id)
+    owner_in(source()?.as_ref(), account_id)
 }
 
 /// `pendingOwner(provider)`: the member whose sign-in adds the next account.
 pub fn pending_owner(provider: &str) -> Option<String> {
     source()?.pending_owner(provider)
+}
+
+pub fn owners_known() -> bool {
+    source().is_none_or(|source| source.owners_known())
 }
 
 /// `claimNew(provider, accountId, owner)`.
@@ -78,7 +92,7 @@ pub fn may_start(agent_id: &str) -> bool {
 pub fn account_allowed(agent_id: Option<&str>, account_id: Option<&str>) -> bool {
     let Some(source) = source() else { return true };
     let person = agent_id.and_then(|agent| source.person_of(agent));
-    let owner = added(account_id).and_then(|account| source.owner_of(account));
+    let owner = added(account_id).and_then(|account| owner_in(source.as_ref(), account));
     match (person, owner) {
         (None, owner) => owner.is_none(),
         (Some(person), Some(owner)) => owner == person,
@@ -93,7 +107,10 @@ pub fn account_block(agent_id: &str, provider: &str, account_id: Option<&str>) -
     }
     let source = source()?;
     let person = source.person_of(agent_id);
-    let owner = added(account_id).and_then(|account| source.owner_of(account));
+    let owner = added(account_id).and_then(|account| owner_in(source.as_ref(), account));
+    if owner.as_deref() == Some(UNKNOWN_OWNER) {
+        return Some(crate::texts::text("error.host.borrowOwnersUnknown"));
+    }
     if owner.is_some() && owner != person {
         return Some(with_provider("error.host.borrowOtherPersonAccount", provider));
     }

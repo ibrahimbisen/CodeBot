@@ -148,7 +148,7 @@ mod platform {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { question(view, kind, message, frame) }));
         let Ok(Some((app, window, request))) = asked else { return waiting.give(false) };
         tauri::async_runtime::spawn(async move {
-            let choice = crate::effects::show_message(&app, &window, &request).await;
+            let choice = crate::effects::show_message(&app, Some(window.as_str()), &request).await;
             let yes = choice.is_ok_and(|choice| choice == 0 && request.buttons.len() > 1);
             let _ = app.run_on_main_thread(move || waiting.give(yes));
         });

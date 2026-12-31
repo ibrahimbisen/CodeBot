@@ -218,6 +218,19 @@ async fn acp_prompt_permission_cancel_and_load() {
 }
 
 #[tokio::test]
+async fn everything_that_codex_wrote_before_its_end_arrives() {
+    let (client, mut events) = codex(&[("FAKE_CRASH_ON", "model/list"), ("FAKE_LAST_NOTES", "400")]);
+    client.start().unwrap();
+    start_thread(&client).await;
+    client.request("model/list", json!({})).await.unwrap_err();
+    for index in 0..400 {
+        let Event::Notification { params, .. } = next(&mut events).await else { panic!("the end came before note {index}") };
+        assert_eq!(params["delta"], index.to_string());
+    }
+    assert_eq!(method_of(&next(&mut events).await), "exit");
+}
+
+#[tokio::test]
 async fn acp_crash_then_restart() {
     let (client, mut events) = acp(&[("FAKE_CRASH_ON", "session/new")]);
     client.start().unwrap();
@@ -226,6 +239,9 @@ async fn acp_crash_then_restart() {
     let AcpEvent::Exit { message, detail } = next_acp(&mut events).await else { panic!() };
     assert!(message.contains("101"));
     assert_eq!(detail.as_deref(), Some("fatal: fake acp crashed"));
+    let refused = client.new_session(".", json!([])).await.unwrap_err().to_string();
+    assert!(refused.starts_with("ACP client is not running. Fake ACP agent exited with code 101."), "{refused}");
+    assert!(refused.ends_with("fatal: fake acp crashed"), "{refused}");
     client.start().unwrap();
     client.initialize("test", "0").await.unwrap();
     client.stop().await;

@@ -187,11 +187,9 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_prompt_past_its_time_limit_fails_and_its_process_ends() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let (program, pid_file) = (dir.path().join("osascript"), dir.path().join("pid"));
-        std::fs::write(&program, format!("#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n", pid_file.display())).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_executable::write(&program, format!("#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n", pid_file.display()));
         let automation = MacAutomation { program: program.into(), deadline: Duration::from_millis(300), mac: true };
         let started = std::time::Instant::now();
         assert_eq!(automation.request(&["mail".to_owned()]).await, [json!({ "target": "mail", "status": "failed" })]);
