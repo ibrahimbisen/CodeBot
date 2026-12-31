@@ -1451,7 +1451,7 @@ async fn listening_ports(root: u32) -> Option<Vec<u16>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PortNews, PortWatch, ProcessConfinement, SavedServer};
+    use super::{PortNews, PortWatch, ProcessConfinement, SLOW_PORT_INTERVAL, SavedServer};
     use serde_json::json;
     use std::time::Duration;
 
