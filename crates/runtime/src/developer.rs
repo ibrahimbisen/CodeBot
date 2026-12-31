@@ -10,6 +10,7 @@
 //! Everything else (the prose and its conditions) is here.
 use crate::prompts::{Reply, invalid, s};
 use crate::static_text;
+use crate::thread_lifecycle::provider::THREADS_ON_REQUEST;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -286,6 +287,7 @@ pub fn developer_instructions(p: &Value) -> String {
     let style_natural = s(options, "responseStyle").unwrap_or("classic") == "natural";
     let working_style = list(options, "workingStyle");
     let has_working_style = !working_style.is_empty();
+    let threads_on_request = flag(options, "threadsOnRequest");
     let browser_allowed = flag(env, "browserAllowed");
     let routines_off = flag(env, "routinesOff");
     let logins_in_prompt = options.get("passwordVault").and_then(Value::as_bool) == Some(true)
@@ -318,6 +320,9 @@ pub fn developer_instructions(p: &Value) -> String {
     out.extend(list(env, "replyRuleLines"));
     out.extend(list(env, "userInstructionLines"));
     out.extend(working_style.iter().cloned());
+    if threads_on_request {
+        out.push(THREADS_ON_REQUEST.to_string());
+    }
     out.push(
         if style_natural {
             STYLE_OPENING_NATURAL
@@ -390,7 +395,11 @@ pub fn developer_instructions(p: &Value) -> String {
     if flag(options, "httpMcpServers") {
         out.push("When an MCP server's tools are missing or fail with an authorization, sign-in, or client registration error, describe and call codebot.test_mcp_server with the server name: CodeBot then shows a Sign in card in this chat. Do not send the user to /mcp or Server settings to sign in.".into());
     }
-    out.push(format!("{} a build, deploy, or other job of up to ~15 minutes in {} turn at growing intervals; {}. {}", if has_working_style { "In a background subagent or task, check" } else { "Check" }, if has_working_style { "its" } else { "this" }, long_job_start(platform), if routines_off { WITHOUT_ROUTINES } else { WITH_ROUTINES }));
+    out.push(format!("{} a build, deploy, or other job of up to ~15 minutes in {} turn at growing intervals; {}. {}", match (has_working_style, threads_on_request) {
+        (true, true) => "In a background subagent when you have one, check",
+        (true, false) => "In a background subagent or task, check",
+        (false, _) => "Check",
+    }, if has_working_style { "its" } else { "this" }, long_job_start(platform), if routines_off { WITHOUT_ROUTINES } else { WITH_ROUTINES }));
     out.push("To run a dev server or another command that keeps running, such as npm run dev, bun dev or vite, call codebot.dev_server_start (describe it first): it runs in the background, survives your turn, and the user sees it with its ports and output. Never start one with a shell command that blocks your turn, and do not use & or nohup for it. Check it with codebot.dev_server_list and codebot.dev_server_logs, pass path (the page, e.g. /server-plan/) when the page is not the root, open its url to test the page, and reuse a running server instead of starting another. codebot.project_scripts lists the project's named scripts (Setup, Dev, Test, Build).".into());
     if provider == "claude" {
         out.push(format!("When a background-job wake has nothing new for the user, such as one check that ended and the next that started, call codebot.{ROUTINE_NO_UPDATE_TOOL}, not a text answer; a result they wait for is a report."));

@@ -2,6 +2,8 @@
 //! driver socket. Nothing here starts the real cua-driver.
 #![cfg(unix)]
 
+#[path = "../../bridge/tests/support/executable.rs"]
+mod executable;
 use codebot_remote::cua::Endpoint;
 use codebot_remote::mcp::{PermissionRead, PermissionReader};
 use codebot_remote::permissions::{ComputerUsePermission, ComputerUseStatus, MacPermissionId};
@@ -447,23 +449,11 @@ async fn mcp_reader_talks_json_rpc_over_stdio_to_a_fake_proxy() {
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("fake-mcp");
     // answers initialize (id 1) and check_permissions (id 2), ignoring the notification line in between
-    std::fs::write(
-        &script,
-        "#!/bin/sh\nread a\necho '{\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{}}'\necho '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"serverInfo\":{\"name\":\"x\",\"version\":\"1\"}}}'\nread b\nread c\necho '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"structuredContent\":{\"screen_recording\":true,\"accessibility\":false}}}'\nsleep 5\n",
-    )
-    .unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    executable::write(&script, "#!/bin/sh\nread a\necho '{\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{}}'\necho '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"serverInfo\":{\"name\":\"x\",\"version\":\"1\"}}}'\nread b\nread c\necho '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"structuredContent\":{\"screen_recording\":true,\"accessibility\":false}}}'\nsleep 5\n");
     let read = McpPermissionReader.read(&script, &["mcp".into(), "--socket".into(), "/x".into()], "darwin", false).await.unwrap();
     assert_eq!(read.permissions, vec![ComputerUsePermission { id: MacPermissionId::ScreenRecording, granted: true }, ComputerUsePermission { id: MacPermissionId::Accessibility, granted: false }]);
     // a proxy that dies at once is an error, not a hang
     let dead = dir.path().join("dead");
-    std::fs::write(&dead, "#!/bin/sh\nexit 1\n").unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dead, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    executable::write(&dead, "#!/bin/sh\nexit 1\n");
     assert!(McpPermissionReader.read(&dead, &[], "darwin", false).await.is_err());
 }

@@ -105,6 +105,12 @@ export interface VoiceStoreDeps {
   offerVoiceLanguageChoice?: (target: ConversationTarget) => void;
   hooks: VoiceSubmitHooks;
   thread?: VoiceThreadHooks;
+  afterClose?: VoiceAfterCloseHooks;
+}
+
+interface VoiceAfterCloseHooks {
+  keepTranscript: (target: ConversationTarget, threadKey: string | undefined, text: string) => void;
+  reportError: (message: string) => void;
 }
 
 interface VoiceThreadHooks {
@@ -391,7 +397,7 @@ export function createVoiceStore(deps: VoiceStoreDeps) {
     stopVoiceStream();
     const heard = watch;
     watch = undefined;
-    if (!targetAgentId || !targetServerId || resources.voiceDisposed) {
+    if (!targetAgentId || !targetServerId || (resources.voiceDisposed && !deps.afterClose)) {
       if (cloud) {
         cloud.stopTranscript();
         void conversationRuntime(deps.props)
@@ -431,7 +437,10 @@ export function createVoiceStore(deps: VoiceStoreDeps) {
         audio_duration_seconds: audioDurationSeconds,
         duration_ms: Math.max(0, Math.round(performance.now() - startedAt)),
       });
-      if (resources.voiceDisposed) return;
+      if (resources.voiceDisposed) {
+        deps.afterClose?.keepTranscript({ agentId: targetAgentId, serverId: targetServerId }, threadKey, result.text);
+        return;
+      }
       if (threadKey !== undefined) {
         deps.thread?.appendTranscript(threadKey, result.text);
         if (atLimit) deps.thread?.reportLimit();
@@ -484,8 +493,9 @@ export function createVoiceStore(deps: VoiceStoreDeps) {
         duration_ms: Math.max(0, Math.round(performance.now() - startedAt)),
         failure_code: "transcription_failed",
       });
-      if (!resources.voiceDisposed && threadKey !== undefined) deps.thread?.reportError(voiceTranscriptionError(error));
-      else if (!resources.voiceDisposed) {
+      if (resources.voiceDisposed) deps.afterClose?.reportError(voiceTranscriptionError(error));
+      else if (threadKey !== undefined) deps.thread?.reportError(voiceTranscriptionError(error));
+      else {
         const target = { agentId: targetAgentId, serverId: targetServerId };
         deps.setConversationErrors((current) => ({
           ...current,

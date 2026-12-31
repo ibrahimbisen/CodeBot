@@ -315,6 +315,7 @@ pub(super) fn register_ports(host: &Arc<AgentHost>) {
         Ok(source(host, "userInstructions", request.args).unwrap_or(Value::Null))
     }));
     ports.answer(scope, "options.workingStyle", port_now(&weak, |host, _| Ok(json!(working_style(host)))));
+    ports.answer(scope, "options.threadsOnRequest", port_now(&weak, |host, _| Ok(json!(host.tools().gate().threads_on_request))));
     ports.answer(scope, "options.skillRevision", port_now(&weak, |host, _| {
         Ok(json!(source(host, "skillLearning", &[]).is_some_and(|mode| mode == "automatic")))
     }));

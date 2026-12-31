@@ -48,6 +48,7 @@ export const messages = defineMessages("mobile.browser", {
   "mobile.browser.notice.copyFailed": "Could not copy from the page.",
   "mobile.browser.notice.copyTooLarge": "The selection is too long to copy.",
   "mobile.browser.notice.clipboardEmpty": "Your clipboard is empty.",
+  "mobile.browser.notice.pasteCut": "The text is too long. Only the first {count} characters were pasted.",
   "mobile.browser.notice.pasteFailed": "Could not read your clipboard.",
   "mobile.browser.notice.handBackFailed": "Could not hand the browser back. Try again.",
   "mobile.browser.notice.navigateFailed": "The page did not respond. Try again.",

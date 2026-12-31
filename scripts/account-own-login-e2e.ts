@@ -1,5 +1,6 @@
 // Own accounts of the account service (no identity provider): create an account and sign in with an email
 // address and a password on the pages of the service, in the app flow (loopback redirect) and the device flow.
+import { join } from "node:path";
 import {
   type AccountService,
   api,
@@ -14,12 +15,13 @@ import {
   loopbackReceiver,
   objectField,
   pkcePair,
+  ROOT,
   startAccountService,
   textField,
 } from "./account-e2e-support";
 
 const checks = new Checks();
-const ADMIN_ENTRY = new URL("../apps/auth-api/src/bun/admin.ts", import.meta.url).pathname;
+const ADMIN_ENTRY = join(ROOT, "apps/auth-api/src/bun/admin.ts");
 const PASSWORD = "e2e-own-password-7c1d";
 const services: AccountService[] = [];
 

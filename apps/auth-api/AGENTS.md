@@ -15,6 +15,10 @@ The Bun entry (`src/bun/server.ts`) is the service that CodeBot runs; see `docs/
   `server/remote-control-plane.ts` runs only with the option `chatInvitations`, because the upstream Worker has no such
   tables. An answer must never show if an email has an account. Tests: `test:account-chat-invitations`,
   `test:account-people-access`, `test:account-join-page`, `test:account-push`.
+- Everything that ends the access of an account (a block, a new password, a new secret key, a deleted account) uses
+  `endAccessStatements` in `src/bun/login/end-access.ts`. Add a new kind of session, ticket or link there.
+- The administrator's commands are in `src/bun/admin.ts` (work in `account-admin.ts`), the backup command in
+  `src/bun/backup.ts` (guide: `remote/BACKUP.md` in CodeBot-Servers). Test: `bun run --cwd apps/auth-api test:safety`.
 - CodeBot tables go in `migrations-codebot/`, never in `migrations/`.
 - Marketplace: read routes, downloads, install receipts and skill publishing (`MARKETPLACE_ROUTE_FILES`; auto-approved,
   Community, owner only; no agent publishing, no admin routes), bundles in

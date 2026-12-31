@@ -88,6 +88,7 @@ import {
   decodeOpenCodeServerSettings,
   decodeOptionalBrowserComputerSharing,
   decodeOptionalBrowserProxyList,
+  decodeOptionalComputerUsage,
   decodeOptionalLibraryFoldersSnapshot,
   decodeOptionalMachineLoadReading,
   decodeOptionalMachineMetrics,
@@ -443,7 +444,12 @@ import {
   decodeRemoteTerminalOutput,
   decodeRemoteToolsPolicy,
 } from "./remote-tools-decoding";
-import { decodeReplyRuleFromMain, decodeTurnStepDetailsFromMain, decodeWorkingStyleFromMain } from "./reply-decoding";
+import {
+  decodeReplyRuleFromMain,
+  decodeThreadOpeningFromMain,
+  decodeTurnStepDetailsFromMain,
+  decodeWorkingStyleFromMain,
+} from "./reply-decoding";
 import {
   decodeRoutineResultDeliveries,
   decodeRoutineResultDestination,
@@ -1983,6 +1989,7 @@ const codebotApi: CodeBotDesktopApi = {
     getDisk: decodeOptionalStorageDisk,
     getMachineMetrics: decodeOptionalMachineMetrics,
     getMachineLoad: decodeOptionalMachineLoadReading,
+    getComputerUsage: decodeOptionalComputerUsage,
     deleteFile: decodeVoid,
     clear: decodeVoid,
     openFile: decodeVoid,
@@ -2031,6 +2038,8 @@ const codebotApi: CodeBotDesktopApi = {
     setRule: decodeReplyRuleFromMain,
     getWorkingStyle: decodeWorkingStyleFromMain,
     setWorkingStyle: decodeWorkingStyleFromMain,
+    getThreadOpening: decodeThreadOpeningFromMain,
+    setThreadOpening: decodeThreadOpeningFromMain,
     readTurnSteps: decodeTurnStepDetailsFromMain,
   }),
   velm: bridgeGroup(IPC_ENDPOINTS.velm, {

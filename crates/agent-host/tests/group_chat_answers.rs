@@ -314,7 +314,7 @@ impl World {
         let folder = tempfile::tempdir().unwrap();
         let (host, factory) = open(folder.path());
         prepare(&factory);
-        host.tools().set_gate(Arc::new(|| Gate { features: [("channels".to_string(), true)].into_iter().collect(), browser: true }));
+        host.tools().set_gate(Arc::new(|| Gate { features: [("channels".to_string(), true)].into_iter().collect(), browser: true, ..Gate::default() }));
         host.run(|host| async move { codebot_agent_host::startup::start(&host).await }).await.unwrap().unwrap();
         let mut agents = Vec::new();
         for name in ["Ada", "Bob", "Cleo"] {

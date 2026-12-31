@@ -142,13 +142,14 @@ async fn port_report(port: u16) -> String {
         [("lsof", vec!["-nP", filter.as_str()]), ("ps", vec!["-A", "-o", "pid,ppid,pgid,stat,command"])]
     };
     for (program, args) in probes {
+        let asked = std::time::Instant::now();
         let output = tokio::time::timeout(Duration::from_secs(20), tokio::process::Command::new(program).args(&args).kill_on_drop(true).output()).await;
         let text = match output {
             Ok(Ok(output)) => format!("{}\n{}{}", output.status, String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr)),
             Ok(Err(error)) => error.to_string(),
             Err(_) => "no answer in 20 s".to_owned(),
         };
-        report.push_str(&format!("\n--- {program} {}: {text}", args.join(" ")));
+        report.push_str(&format!("\n--- {program} {} ({:?}): {text}", args.join(" "), asked.elapsed()));
     }
     report
 }
@@ -164,12 +165,17 @@ async fn a_web_server_shows_its_port_stops_with_its_children_and_starts_again() 
     let id = started["id"].as_str().unwrap().to_owned();
 
     for round in ["start", "restart"] {
+        let asked = std::time::Instant::now();
+        while !open(port).await && asked.elapsed() < Duration::from_secs(90) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let answered = asked.elapsed();
         let info = dev_servers().wait_for_port(&id, Duration::from_secs(30)).await.unwrap();
         let log = dev_servers().logs(&id, None).unwrap();
         assert_eq!(info["status"], "running", "{round}: {log}");
         if info["ports"] != serde_json::json!([port]) {
             let report = port_report(port).await;
-            panic!("{round}: the ports are {}: {log}\n{report}", info["ports"]);
+            panic!("{round}: the ports are {}, the server answered after {answered:?}: {log}\n{report}", info["ports"]);
         }
         assert!(open(port).await, "{round}");
         if round == "start" {

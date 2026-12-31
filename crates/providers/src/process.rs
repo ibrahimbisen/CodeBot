@@ -79,7 +79,7 @@ pub async fn run_command(target: &SpawnTarget, env: &[(String, String)], timeout
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    let mut child = codebot_bridge::process::start_installed(|| command.spawn()).map_err(|error| error.to_string())?;
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     let ran = tokio::time::timeout(timeout, async {
         let (out, err) = tokio::join!(read_limited(stdout), read_limited(stderr));
@@ -266,7 +266,7 @@ pub fn spawn_provider(spec: &SpawnSpec) -> std::io::Result<Spawned> {
     if let Some(cwd) = &spec.cwd {
         command.current_dir(cwd);
     }
-    let mut child = command.spawn()?;
+    let mut child = codebot_bridge::process::start_installed(|| command.spawn())?;
     let pid = child.id();
     let stdin = child.stdin.take().expect("piped stdin");
     let stdout = child.stdout.take().expect("piped stdout");

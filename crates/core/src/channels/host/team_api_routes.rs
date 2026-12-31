@@ -146,6 +146,7 @@ pub fn install(
     tools.set_dev_servers(dev_servers.clone());
     routes.set_remote_tools(tools);
     routes.set_dev_servers(dev_servers);
+    routes.set_machine_usage(crate::computer_usage::shared(context));
     routes.set_library_folders(crate::channels::storage::team_library_folders(context));
     routes.set_folders(Arc::new(Folders {
         agents: crate::channels::agent_folders::agent_folders(context),
