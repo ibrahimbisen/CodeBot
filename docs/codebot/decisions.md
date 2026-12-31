@@ -180,12 +180,19 @@ a place in the list above.
 
 - **D24. A checked copy before each database change.** Before an update changes `codebot.db`, the app copies it to
   `codebot.db.before-update-<version>`, opens the copy, merges its `-wal` file, runs `quick_check` and only then gives
-  it its name. Without a good copy the update does not start. The two newest copies stay; an older one goes only after
-  the new database opened. The `codebot.db.pre-rust-*` copies of earlier versions have no check, so the app does not
-  touch them: their removal is the owner's choice. A file that did not read is copied to `<name>.corrupt-<time>` before
-  the app writes it again.
+  it its name. Without a good copy the update does not start. A copy with the same event count and the same schema
+  versions is used again. The two newest copies stay, also when updates fail; an older one goes only after the new copy
+  passed its check. The `codebot.db.pre-rust-*` copies of earlier versions have no check, so the app does not touch
+  them: their removal is the owner's choice. The message for a full disk names all copies with their size. A file that
+  did not read is copied to `<name>.corrupt-<time>` before the app writes it again, one time for the same content.
+  A `-wal` file at the start means that the last run did not quit, so the app checks the full database. The start looks
+  for that file before it opens anything, because a read-only connection leaves an empty one. The copy and the check
+  run behind the "Updating your data" window when they take more than one second.
 
 - **D25. Unsaved live page changes stay on the computer.** A live page that closes with changes that did not reach the
   server writes them to `live-page-unsaved/` in the data folder, one file for each closed page, with the account and
-  path in the name as a hash. The next open merges them: a document through its Yjs state, a page app through the
-  three-way merge of its storage. The file goes after the server has the changes. A read-only page keeps its file.
+  path in the name as a hash and the file id of the server in the file. The next open of the same document merges them:
+  a document through its Yjs state, a page app through the three-way merge of its storage. In a conflict the text on
+  the server wins. When an edit lost, when the page would be too large, or when another document is at the path, the
+  file stays with `.kept` at the end of its name, the app does not merge it again, and the page says so. In all other
+  cases the file goes after the server has the changes. A read-only page keeps its file.
