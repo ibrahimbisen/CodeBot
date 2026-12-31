@@ -437,6 +437,10 @@ fn request_error(error: &ClientError) -> Option<RequestError> {
 }
 
 impl AcpFacade {
+    pub fn is_running(&self) -> bool {
+        self.inner.client.is_running()
+    }
+
     pub fn pid(&self) -> Option<u32> {
         self.inner.client.pid()
     }

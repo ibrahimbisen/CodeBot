@@ -26,3 +26,4 @@
 - When a phone sends `/clear` or `/compact` again because it got no answer, the command runs only once.
 - The late end of the program of a closed chat no longer stops the other chats of that provider. When a chat cannot open
   because an agent program ended, the error says how it ended and shows its last output.
+- A message right after an agent program crashed starts the program again, and does not show an error.

@@ -1263,6 +1263,10 @@ impl AcpFacadeRuntimeClient {
         !turns.active.is_empty() || !turns.opening.is_empty()
     }
 
+    fn connected(&self) -> bool {
+        self.running() && self.facade().is_some_and(|facade| facade.is_running())
+    }
+
     fn signed_in(&self) -> bool {
         self.facade().is_some_and(|facade| facade.is_signed_in())
     }
