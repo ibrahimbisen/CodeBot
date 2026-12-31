@@ -40,7 +40,7 @@ use futures_util::future::{BoxFuture, Shared};
 use futures_util::{FutureExt, SinkExt, StreamExt, TryStreamExt};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Value, json};
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{Notify, mpsc};
 use tokio::task::AbortHandle;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -57,7 +57,6 @@ use crate::messages::{Binding, BridgeEvent, Channel, IncomingConnection, PathKin
 use crate::page::Payload;
 use crate::{js, texts};
 
-type Preparation = Shared<BoxFuture<'static, RtcResult<()>>>;
 type RequestBody = UnsyncBoxBody<Bytes, std::io::Error>;
 
 const MAXIMUM_BUFFERED_EVENTS: usize = 2_000;
@@ -95,6 +94,26 @@ struct Completion {
     claims: VerifiedTicket,
     client_nonce: String,
     host_nonce: String,
+}
+
+#[derive(Default)]
+struct SignIn {
+    connection: u64,
+    binding: Option<Binding>,
+    early: Option<AuthFrame>,
+    completion: Option<Completion>,
+    signed_in: bool,
+}
+
+impl SignIn {
+    fn start_again(&mut self, connection: u64, binding: Option<Binding>) {
+        *self = Self { connection, binding, ..Self::default() };
+    }
+
+    fn end(&mut self) {
+        self.completion = None;
+        self.signed_in = false;
+    }
 }
 
 struct EventsSocket {
@@ -139,13 +158,8 @@ struct State {
     event_sender: Option<String>,
     desktop_sockets: IndexMap<String, DesktopSocket>,
     session_expiration_timer: Option<AbortHandle>,
-    /// `#sessionPreparation`: the session that `auth-complete` opens; RPC, events and desktop data wait for it.
-    session_preparation: Option<Preparation>,
     pending_connection: Option<(u64, IncomingConnection)>,
-    peer_binding: Option<(u64, Binding)>,
-    early_sign_in: Option<AuthFrame>,
-    session_binding: Option<Binding>,
-    authentication_completion: Option<Completion>,
+    rtc: SignIn,
     disposing: bool,
     path: Option<(String, PathKind)>,
 }
@@ -509,7 +523,7 @@ impl HostPeer {
                 let weak = accept_check.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
                 weak.and_then(|weak| weak.upgrade()).is_some_and(|inner| {
                     let state = inner.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                    state.peer_id.as_deref() == Some(candidate) && state.local_session_token.is_some()
+                    state.peer_id.as_deref() == Some(candidate) && state.rtc.signed_in
                 })
             }),
             Some(Arc::new(move || hooks.activity())),
@@ -542,6 +556,7 @@ impl HostPeer {
                     peer.continue_early_sign_in(peer_id);
                 }
                 BridgeEvent::Data { peer_id, channel, data } => peer.on_data(peer_id, *channel, data.clone()),
+                BridgeEvent::EgressData { peer_id, .. } => peer.on_egress_data(peer_id),
                 BridgeEvent::Disconnected { peer_id } => peer.on_disconnected(peer_id),
                 BridgeEvent::PathLost { peer_id } => peer.on_path(peer_id, true),
                 BridgeEvent::PathRestored { peer_id } => peer.on_path(peer_id, false),
@@ -665,8 +680,7 @@ impl HostPeer {
             state.response_characters = 0;
             state.peer_id = None;
             state.pending_connection = None;
-            state.peer_binding = None;
-            state.early_sign_in = None;
+            state.rtc = SignIn::default();
             state.disposing = true;
         }
         let peer = self.clone();
@@ -709,38 +723,48 @@ impl HostPeer {
 
     /// `#onConnected(peerId, binding)`.
     fn on_connected(&self, peer_id: &str, binding: Option<Binding>) {
-        let reused = {
+        let kept = {
             let mut state = self.state();
             if state.peer_id.as_deref() != Some(peer_id) {
                 return;
             }
-            let id = self.next_id();
-            state.peer_binding = binding.clone().map(|binding| (id, binding));
-            let same_session = state.pending_connection.as_ref().is_some_and(|(_, pending)| {
-                Some(&pending.session_id) == state.local_session_id.as_ref()
-            });
-            if !same_session || state.local_session_token.is_none() {
+            let kept = state.rtc.signed_in && state.rtc.binding == binding;
+            if state.rtc.binding.is_none() {
+                state.rtc.binding = binding;
+            } else if state.rtc.binding != binding {
+                let connection = self.next_id();
+                state.rtc.start_again(connection, binding);
+            }
+            if kept {
+                let same_session = state
+                    .pending_connection
+                    .as_ref()
+                    .is_some_and(|(_, pending)| Some(&pending.session_id) == state.local_session_id.as_ref());
+                if !same_session {
+                    return;
+                }
+                state.pending_connection = None;
+            } else if state.local_session_token.is_none() {
                 return;
             }
-            let same_binding = matches!((&state.session_binding, &binding), (Some(kept), Some(binding)) if kept == binding);
-            if same_binding {
-                state.pending_connection = None;
-            }
-            same_binding
+            kept
         };
-        if reused {
+        if kept {
             self.set_peer_authenticated(peer_id, true);
-            return;
+        } else {
+            self.close_local_session(false);
         }
-        let peer = self.clone();
-        self.dispatch(async move { peer.close_local_session(false) });
     }
 
     /// `#onData(peerId, channel, data)`.
     fn on_data(&self, peer_id: &str, channel: Channel, data: Payload) {
-        if self.state().peer_id.as_deref() != Some(peer_id) {
-            return;
-        }
+        let (connection, signed_in) = {
+            let state = self.state();
+            if state.peer_id.as_deref() != Some(peer_id) {
+                return;
+            }
+            (state.rtc.connection, state.rtc.signed_in)
+        };
         let auth = match (&channel, &data) {
             (Channel::Rpc, Payload::Text(text)) => decode_auth_frame(text.as_str()).ok(),
             _ => None,
@@ -751,27 +775,27 @@ impl HostPeer {
             Some(frame @ AuthFrame::Init { .. }) => {
                 {
                     let mut state = self.state();
-                    if state.pending_connection.is_some() && state.peer_binding.is_none() {
-                        state.early_sign_in = Some(frame);
+                    if state.pending_connection.is_some() && state.rtc.binding.is_none() {
+                        state.rtc.early = Some(frame);
                         tracing::debug!(target: LOG, "A sign-in message came before all channels were open. It waits for them.");
                         return;
                     }
                 }
-                self.start_authentication(&peer_id, frame);
+                self.start_authentication(&peer_id, connection, frame);
                 return;
             }
             Some(frame @ AuthFrame::Complete { .. }) => {
                 self.dispatch(async move {
-                    if let Err(error) = peer.complete_authentication(&peer_id, frame).await {
-                        peer.reject_authentication(&peer_id, "auth-complete", &error).await;
+                    if let Err(error) = peer.complete_authentication(&peer_id, connection, frame).await {
+                        peer.reject_authentication(&peer_id, connection, "auth-complete", &error).await;
                     }
                 });
                 return;
             }
             _ => {}
         }
-        if self.state().local_session_token.is_none() {
-            self.dispatch(async move { peer.fail_protocol(&peer_id).await });
+        if !signed_in {
+            self.dispatch(async move { peer.fail_protocol(&peer_id, connection).await });
             return;
         }
         if matches!(channel, Channel::Desktop | Channel::Input) {
@@ -780,44 +804,56 @@ impl HostPeer {
         }
         let Payload::Text(text) = data else {
             if matches!(channel, Channel::Rpc | Channel::Events) {
-                self.dispatch(async move { peer.fail_protocol(&peer_id).await });
+                self.dispatch(async move { peer.fail_protocol(&peer_id, connection).await });
             }
             return;
         };
         match channel {
             Channel::Rpc => self.dispatch(async move {
                 if peer.handle_rpc(&text).await.is_err() {
-                    peer.fail_protocol(&peer_id).await;
+                    peer.fail_protocol(&peer_id, connection).await;
                 }
             }),
             Channel::Events => self.dispatch(async move {
                 if peer.handle_event_control(&text).await.is_err() {
-                    peer.fail_protocol(&peer_id).await;
+                    peer.fail_protocol(&peer_id, connection).await;
                 }
             }),
             _ => {}
         }
     }
 
-    fn start_authentication(&self, peer_id: &str, frame: AuthFrame) {
+    fn on_egress_data(&self, peer_id: &str) {
+        let connection = {
+            let state = self.state();
+            if state.peer_id.as_deref() != Some(peer_id) || state.rtc.signed_in {
+                return;
+            }
+            state.rtc.connection
+        };
+        let (peer, peer_id) = (self.clone(), peer_id.to_string());
+        self.dispatch(async move { peer.fail_protocol(&peer_id, connection).await });
+    }
+
+    fn start_authentication(&self, peer_id: &str, connection: u64, frame: AuthFrame) {
         let (peer, peer_id) = (self.clone(), peer_id.to_string());
         self.dispatch(async move {
-            if let Err(error) = peer.handle_authentication(&peer_id, frame).await {
-                peer.reject_authentication(&peer_id, "auth-init", &error).await;
+            if let Err(error) = peer.handle_authentication(&peer_id, connection, frame).await {
+                peer.reject_authentication(&peer_id, connection, "auth-init", &error).await;
             }
         });
     }
 
     fn continue_early_sign_in(&self, peer_id: &str) {
-        let frame = {
+        let (connection, frame) = {
             let mut state = self.state();
             if state.peer_id.as_deref() != Some(peer_id) {
                 return;
             }
-            state.early_sign_in.take()
+            (state.rtc.connection, state.rtc.early.take())
         };
         if let Some(frame) = frame {
-            self.start_authentication(peer_id, frame);
+            self.start_authentication(peer_id, connection, frame);
         }
     }
 
@@ -829,15 +865,12 @@ impl HostPeer {
         self.set_peer_authenticated(peer_id, false);
         {
             let mut state = self.state();
-            state.session_preparation = None;
             state.pending_connection = None;
-            state.peer_binding = None;
-            state.early_sign_in = None;
+            let connection = self.next_id();
+            state.rtc.start_again(connection, None);
             state.peer_capabilities.clear();
-            state.authentication_completion = None;
         }
-        let peer = self.clone();
-        self.dispatch(async move { peer.close_local_session(false) });
+        self.close_local_session(false);
     }
 
     /// `#onPathLost` / `#onPathRestored`.
@@ -854,44 +887,29 @@ impl HostPeer {
         }
     }
 
-    /// `if (this.#sessionPreparation) yield* Deferred.await(this.#sessionPreparation)`.
-    async fn await_preparation(&self) -> RtcResult<()> {
-        let preparation = self.state().session_preparation.clone();
-        match preparation {
-            Some(preparation) => preparation.await,
-            None => Ok(()),
-        }
-    }
-
     /// `#handleAuthentication(peerId, frame)`.
-    async fn handle_authentication(&self, peer_id: &str, frame_in: AuthFrame) -> RtcResult<()> {
+    async fn handle_authentication(&self, peer_id: &str, connection: u64, frame_in: AuthFrame) -> RtcResult<()> {
         let AuthFrame::Init { ticket, client_public_key, client_nonce, signature } = frame_in else {
             return Ok(());
         };
-        let (pending, binding) = {
+        let ready = {
             let state = self.state();
-            let ready = state.pending_connection.is_some()
-                && state.peer_binding.is_some()
-                && self.hooks().has_verify_client_ticket()
-                && state.authentication_completion.is_none()
-                && state.session_preparation.is_none();
-            if !ready {
-                return Err(RtcError::plain("Remote authentication is not ready."));
-            }
-            (state.pending_connection.clone(), state.peer_binding.clone())
+            let ready = self.hooks().has_verify_client_ticket()
+                && state.rtc.connection == connection
+                && state.rtc.completion.is_none();
+            state.pending_connection.clone().zip(state.rtc.binding.clone()).filter(|_| ready)
         };
-        let (Some((pending_id, pending)), Some((binding_id, binding))) = (pending, binding) else {
+        let Some(((pending_id, pending), binding)) = ready else {
             return Err(RtcError::plain("Remote authentication is not ready."));
         };
         let claims = self.hooks().verify_client_ticket(ticket.clone()).await?;
-        {
-            let state = self.state();
-            let unchanged = state.peer_id.as_deref() == Some(peer_id)
+        let unchanged = |state: &State| {
+            state.peer_id.as_deref() == Some(peer_id)
                 && state.pending_connection.as_ref().map(|(id, _)| *id) == Some(pending_id)
-                && state.peer_binding.as_ref().map(|(id, _)| *id) == Some(binding_id);
-            if !unchanged {
-                return Err(RtcError::plain("Remote authentication was cancelled."));
-            }
+                && state.rtc.connection == connection
+        };
+        if !unchanged(&self.state()) {
+            return Err(RtcError::plain("Remote authentication was cancelled."));
         }
         if claims.host_id != self.0.host_id
             || claims.session_id != pending.session_id
@@ -927,8 +945,14 @@ impl HostPeer {
             client_fingerprint: &binding.remote_fingerprint,
             host_fingerprint: &binding.local_fingerprint,
         });
-        self.state().authentication_completion =
-            Some(Completion { claims, client_nonce: client_nonce.clone(), host_nonce: nonce.clone() });
+        {
+            let mut state = self.state();
+            if !unchanged(&state) {
+                return Err(RtcError::plain("Remote authentication was cancelled."));
+            }
+            state.rtc.completion =
+                Some(Completion { claims, client_nonce: client_nonce.clone(), host_nonce: nonce.clone() });
+        }
         let signature = self
             .0
             .config
@@ -941,43 +965,32 @@ impl HostPeer {
     }
 
     /// `#completeAuthentication(peerId, frame)`.
-    async fn complete_authentication(&self, peer_id: &str, frame_in: AuthFrame) -> RtcResult<()> {
+    async fn complete_authentication(&self, peer_id: &str, connection: u64, frame_in: AuthFrame) -> RtcResult<()> {
         let AuthFrame::Complete { client_nonce, host_nonce } = frame_in else { return Ok(()) };
-        let (claims, done) = {
+        let claims = {
             let mut state = self.state();
-            let valid = state.authentication_completion.as_ref().is_some_and(|completion| {
-                completion.client_nonce == client_nonce && completion.host_nonce == host_nonce
-            }) && state.session_preparation.is_none();
-            if !valid {
-                return Err(RtcError::plain("The authentication completion is invalid."));
+            if state.rtc.connection != connection {
+                return Err(RtcError::plain("Remote authentication was cancelled."));
             }
-            let Some(completion) = state.authentication_completion.take() else {
-                return Err(RtcError::plain("The authentication completion is invalid."));
-            };
-            let (done, preparation) = oneshot::channel::<RtcResult<()>>();
-            let preparation = preparation
-                .map(|result| result.unwrap_or_else(|_| Err(RtcError::plain("The remote session did not open."))))
-                .boxed()
-                .shared();
-            state.session_preparation = Some(preparation);
-            (completion.claims, done)
+            let completion = state.rtc.completion.take_if(|completion| {
+                completion.client_nonce == client_nonce && completion.host_nonce == host_nonce
+            });
+            match completion {
+                Some(completion) => completion.claims,
+                None => return Err(RtcError::plain("The authentication completion is invalid.")),
+            }
         };
-        let opened = self.open_incoming_session(peer_id, &claims);
-        let _ = done.send(opened.clone());
-        // A failed preparation stays until the failure closes the session (TS leaves the failed deferred too).
-        opened?;
-        self.state().session_preparation = None;
-        let binding = {
-            let state = self.state();
+        self.open_incoming_session(peer_id, &claims)?;
+        {
+            let mut state = self.state();
             if state.local_session_token.is_none() {
                 return Err(RtcError::plain("The remote session did not open."));
             }
-            match &state.peer_binding {
-                Some((_, binding)) => binding.clone(),
-                None => return Err(RtcError::plain("The WebRTC fingerprint binding is unavailable.")),
+            if state.rtc.connection != connection || state.rtc.binding.is_none() {
+                return Err(RtcError::plain("The WebRTC fingerprint binding is unavailable."));
             }
-        };
-        self.state().session_binding = Some(binding);
+            state.rtc.signed_in = true;
+        }
         self.set_peer_authenticated(peer_id, true);
         let confirmed = AuthFrame::Confirmed { client_nonce, host_nonce };
         self.bridge().send(peer_id, Channel::Rpc, Payload::Text(frame(confirmed.to_value()))).await?;
@@ -1060,7 +1073,6 @@ impl HostPeer {
 
     /// `#handleRpc(data)`.
     async fn handle_rpc(&self, data: &str) -> RtcResult<()> {
-        self.await_preparation().await?;
         let Some(peer_id) = self.current_peer() else { return Ok(()) };
         let request = match decode_rpc_frame(data) {
             Ok(request @ RpcFrame::Request { .. }) => request,
@@ -1579,7 +1591,6 @@ impl HostPeer {
 
     /// `#handleEventControl(data)`.
     async fn handle_event_control(&self, data: &str) -> RtcResult<()> {
-        self.await_preparation().await?;
         let frame = decode_event_frame(data).map_err(|error| RtcError::plain(error.to_string()))?;
         let token = {
             let state = self.state();
@@ -1663,9 +1674,14 @@ impl HostPeer {
         }
     }
 
+    fn is_connection(&self, peer_id: &str, connection: u64) -> bool {
+        let state = self.state();
+        state.peer_id.as_deref() == Some(peer_id) && state.rtc.connection == connection
+    }
+
     /// `#rejectAuthentication(peerId, step, cause)`.
-    async fn reject_authentication(&self, peer_id: &str, step: &str, error: &RtcError) {
-        if self.current_peer().as_deref() != Some(peer_id) {
+    async fn reject_authentication(&self, peer_id: &str, connection: u64, step: &str, error: &RtcError) {
+        if !self.is_connection(peer_id, connection) {
             return;
         }
         tracing::warn!(
@@ -1673,12 +1689,12 @@ impl HostPeer {
             "A remote client did not pass the {step} sign-in step ({}). The server closed the connection.",
             authentication_failure_reason(error)
         );
-        self.fail_protocol(peer_id).await;
+        self.fail_protocol(peer_id, connection).await;
     }
 
     /// `#failProtocol(peerId)`.
-    async fn fail_protocol(&self, peer_id: &str) {
-        if self.current_peer().as_deref() != Some(peer_id) {
+    async fn fail_protocol(&self, peer_id: &str, connection: u64) {
+        if !self.is_connection(peer_id, connection) {
             return;
         }
         self.set_peer_authenticated(peer_id, false);
@@ -1688,7 +1704,6 @@ impl HostPeer {
 
     /// `#handleDesktopSignal(data)`.
     async fn handle_desktop_signal(&self, data: Payload) -> RtcResult<()> {
-        self.await_preparation().await?;
         let (peer_id, port) = {
             let state = self.state();
             match (&state.peer_id, state.local_api_port, &state.local_session_id) {
@@ -1935,9 +1950,7 @@ impl HostPeer {
             let closing = state.local_session_id.take();
             state.local_session_token = None;
             state.session_membership_id = None;
-            state.session_binding = None;
-            state.session_preparation = None;
-            state.authentication_completion = None;
+            state.rtc.end();
             closing
         };
         if let Some(session_id) = &closing {
