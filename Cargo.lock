@@ -1679,6 +1679,7 @@ dependencies = [
  "tracing",
  "user-idle",
  "windows 0.61.3",
+ "x11rb",
  "zbus 5.19.0",
 ]
 
