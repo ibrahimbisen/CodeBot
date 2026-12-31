@@ -64,6 +64,7 @@ impl VirtualDisplay {
         std::fs::create_dir_all(folder).map_err(|error| format!("The folder for the virtual desktop was not made: {error}"))?;
         let authority = folder.join("virtual-desktop.xauthority");
         write_authority(&authority).map_err(|error| format!("The cookie file was not written: {error}"))?;
+        // No console flag: Xvfb exists on Linux only.
         let mut server = Command::new(SERVER)
             .args(["-displayfd", "1", "-screen", "0", SIZE, "-nolisten", "tcp", "-auth"])
             .arg(&authority)
@@ -86,6 +87,7 @@ impl VirtualDisplay {
     pub fn start_desktop(&mut self) -> Result<&'static str, String> {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let name = DESKTOPS.into_iter().find(|name| find(name, &path).is_some()).ok_or("No desktop is installed.")?;
+        // No console flag: these desktops exist on Linux only.
         let child = Command::new(name)
             .env("DISPLAY", &self.display)
             .env("XAUTHORITY", &self.authority)
@@ -110,6 +112,7 @@ impl Drop for VirtualDisplay {
 
 /// The user has a session with a screen on this computer now (logind). A second desktop would then only be in the way.
 pub fn graphical_session() -> bool {
+    // No console flag: logind exists on Linux only.
     let ask = |words: &[&str]| Command::new("loginctl").args(words).output().ok().map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
     let Ok(user) = std::env::var("USER") else { return false };
     let Some(sessions) = ask(&["show-user", &user, "--property=Sessions", "--value"]) else { return false };
