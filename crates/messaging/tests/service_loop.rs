@@ -1254,6 +1254,7 @@ impl Harness {
             drivers,
             vault,
             downloads_root: root.path().to_path_buf(),
+            inbox: None,
             status_path: None,
             import_path: None,
             on_live: Box::new(|_| {}),
@@ -2069,6 +2070,7 @@ async fn live_changes_reach_the_reader_in_order() {
         drivers,
         vault: None,
         downloads_root: std::env::temp_dir(),
+        inbox: None,
         status_path: None,
         import_path: None,
         on_live: Box::new(move |update| seen.lock().unwrap().push(update)),
@@ -2184,6 +2186,7 @@ async fn an_adapter_is_current_while_the_service_runs_its_connection_with_it() {
         drivers,
         vault: None,
         downloads_root: std::env::temp_dir(),
+        inbox: None,
         status_path: None,
         import_path: None,
         on_live: Box::new(|_| {}),
@@ -2210,11 +2213,12 @@ async fn an_adapter_is_current_while_the_service_runs_its_connection_with_it() {
 
 // ---- the bridge ---------------------------------------------------------------------------------------------------
 
-#[tokio::test]
-async fn a_port_error_on_the_app_side_ends_only_that_message() {
+#[tokio::test(start_paused = true)]
+async fn a_port_error_on_the_app_side_is_tried_again() {
     let harness = Harness::over_host(&timer_scenario(json!({
         "threads": { "receive": [
             { "error": "The agent's thread is gone." },
+            { "status": "queued", "linkId": "L1", "waiting": false },
             { "status": "queued", "linkId": "L1", "waiting": false }
         ] }
     })))
@@ -2236,16 +2240,17 @@ async fn a_port_error_on_the_app_side_ends_only_that_message() {
     let log = harness.log.entries();
     assert_eq!(
         log.iter().filter(|entry| entry[0] == "receive").count(),
-        2,
+        3,
         "{log:?}"
     );
     let reactions: Vec<&Value> = log.iter().filter(|entry| entry[0] == "react").collect();
     assert_eq!(
         reactions.len(),
-        1,
-        "only the second message got its reaction: {log:?}"
+        2,
+        "both messages got their reaction: {log:?}"
     );
-    assert_eq!(reactions[0][2], json!("p2"));
+    assert_eq!(reactions[0][2], json!("p1"));
+    assert_eq!(reactions[1][2], json!("p2"));
     // A reply nobody waits for is refused.
     assert_eq!(
         harness
@@ -2257,6 +2262,112 @@ async fn a_port_error_on_the_app_side_ends_only_that_message() {
         json!(false)
     );
     harness.call("messaging:service.stop", json!({})).await;
+}
+
+fn chat_message(n: u32) -> Value {
+    json!({ "do": "message", "message": {
+        "dedupKey": format!("d{n}"), "platformChannelId": "C1", "threadKey": "T1",
+        "target": { "platformChannelId": "C1", "replyThreadId": "T1" }, "platformMessageId": format!("p{n}"),
+        "isDirect": false, "requiresLink": false, "authorId": "U1", "text": format!("hello {n}"),
+        "mentionedUserIds": [], "files": []
+    }})
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_that_the_agent_never_takes_is_answered_once_and_can_come_again() {
+    let failure = json!({ "error": "The agent service is not ready." });
+    let mut results = vec![failure; 10];
+    results.push(json!({ "status": "queued", "linkId": "L1", "waiting": false }));
+    let harness = Harness::new(&timer_scenario(json!({ "threads": { "receive": results } }))).await;
+    harness.step(json!({ "do": "start" })).await;
+    harness.step(chat_message(1)).await;
+    harness.step(chat_message(2)).await;
+    let log = harness.log.entries();
+    let of = |kind: &str| log.iter().filter(|entry| entry[0] == kind).count();
+    assert_eq!(of("receive"), 10, "{log:?}");
+    assert_eq!(of("react"), 2, "{log:?}");
+    assert_eq!(of("post"), 1, "{log:?}");
+    assert!(
+        log.iter()
+            .any(|entry| entry[0] == "post" && entry.to_string().contains(texts::NOT_TAKEN)),
+        "{log:?}"
+    );
+    harness.step(chat_message(1)).await;
+    let log = harness.log.entries();
+    assert_eq!(
+        log.iter().filter(|entry| entry[0] == "receive").count(),
+        11,
+        "{log:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_that_was_not_handed_over_before_a_restart_is_handed_over_after_it() {
+    let inbox = tempfile::tempdir().unwrap();
+    let harness = Harness::new(&timer_scenario(json!({ "threads": { "receive": [
+        { "error": "The agent service is not ready." },
+        { "status": "queued", "linkId": "L1", "waiting": false }
+    ] } })))
+    .await;
+    let service = || {
+        let drivers = Arc::new(DriverRegistry::new());
+        drivers.register(
+            Arc::new(ScriptDriver {
+                platform: Platform::Slack,
+                adapter: harness.adapter.clone(),
+                transport: harness.transport.clone(),
+                rate_limited: harness.rate_limited.clone(),
+                credentials: harness.adapter_credentials.clone(),
+            }),
+            None,
+        );
+        MessagingService::new(ServiceOptions {
+            store: harness.store.clone(),
+            ports: harness.ports.clone(),
+            drivers,
+            vault: None,
+            downloads_root: inbox.path().join("downloads"),
+            inbox: Some(inbox.path().join("inbox")),
+            status_path: None,
+            import_path: None,
+            on_live: Box::new(|_| {}),
+        })
+    };
+    let files = || {
+        std::fs::read_dir(inbox.path().join("inbox"))
+            .map(|files| files.count())
+            .unwrap_or_default()
+    };
+    let received = || {
+        harness
+            .log
+            .entries()
+            .iter()
+            .filter(|entry| entry[0] == "receive")
+            .count()
+    };
+    let record = harness.store.connection("c1").unwrap();
+    let first = service();
+    first.start(&["c1".to_string()]).await;
+    first.start_connection(record.clone()).await.unwrap();
+    let taken = harness
+        .transport
+        .sink()
+        .take(from(&chat_message(1)["message"]))
+        .await;
+    assert!(taken, "the message is kept, so the platform may forget it");
+    while received() == 0 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    first.stop().await;
+    assert_eq!((received(), files()), (1, 1));
+
+    let second = service();
+    second.start(&["c1".to_string()]).await;
+    second.start_connection(record).await.unwrap();
+    second.idle().await;
+    assert_eq!((received(), files()), (2, 0));
+    second.stop().await;
 }
 
 #[tokio::test]

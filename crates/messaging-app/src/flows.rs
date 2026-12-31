@@ -424,16 +424,24 @@ impl MessagingApp {
     pub async fn deliver(&self, workspace_id: &str, delivery: IngressDelivery, queued: bool) -> IngressAnswer {
         let platform = match &delivery {
             IngressDelivery::Telegram { .. } => {
-                if let Err(error) = self.deliver_telegram(workspace_id, delivery, queued).await {
-                    warn(&error);
-                }
-                return IngressAnswer::status(200);
+                return match self.deliver_telegram(workspace_id, delivery, queued).await {
+                    Ok(taken) => IngressAnswer::status(if taken { 200 } else { 503 }),
+                    Err(error) => {
+                        warn(&error);
+                        IngressAnswer::status(503)
+                    }
+                };
             }
             IngressDelivery::Slack { .. } => Platform::Slack,
             IngressDelivery::Discord(_) => Platform::Discord,
         };
-        let Some(record) = self.store.connection_for_workspace(platform, workspace_id) else {
-            return IngressAnswer::status(404);
+        let record = match self.store.try_connection_for_workspace(platform, workspace_id) {
+            Ok(Some(record)) => record,
+            Ok(None) => return IngressAnswer::status(404),
+            Err(error) => {
+                warn(&store_error(error));
+                return IngressAnswer::status(503);
+            }
         };
         self.engine.deliver(&record.connection_id, delivery, queued).await
     }

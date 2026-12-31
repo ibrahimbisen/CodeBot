@@ -257,6 +257,40 @@ async fn rate_limits_retry_and_auth_errors_end_the_connection() {
     );
 }
 
+fn long_thread_server(request: &Request) -> Reply {
+    if request.path != "/api/conversations.replies" {
+        return slack_server(request);
+    }
+    let first = form(request)
+        .get("cursor")
+        .and_then(|cursor| cursor.parse::<usize>().ok())
+        .unwrap_or(0);
+    let last = (first + 100).min(250);
+    let messages: Vec<Value> = (first..last)
+        .map(|i| json!({"ts": format!("{}.5", 1000 + i), "user": "U1", "text": format!("reply {i}")}))
+        .collect();
+    let next = if last < 250 {
+        last.to_string()
+    } else {
+        String::new()
+    };
+    ok(json!({"messages": messages, "response_metadata": {"next_cursor": next}}))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_history_of_a_long_thread_has_its_newest_messages() {
+    let mock = Mock::start(long_thread_server).await;
+    let adapter = adapter(&mock);
+    adapter.identify().await.unwrap();
+    let entries = adapter
+        .history("C1", "1000.5", None, "2000.5")
+        .await
+        .unwrap();
+    assert_eq!(entries.len(), 100);
+    assert_eq!(entries[0].text, "reply 150");
+    assert_eq!(entries[99].text, "reply 249");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn history_names_places_and_uploads() {
     let mock = Mock::start(slack_server).await;
