@@ -35,6 +35,7 @@ const ATTACHMENTS_LIMIT: usize = 10;
 const MESSAGE_TEXT_LIMIT: usize = 100_000;
 /// `USER_SEND_RETRY_WINDOW_MS`: how long a client message id gives the receipt of its first send.
 const USER_SEND_RETRY_WINDOW_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
+const COMMAND_KEY_PREFIX: &str = "user-command:";
 /// `FROM_CHROME_LIMIT`.
 const FROM_CHROME_LIMIT: usize = 200;
 const OTHER_DEVICE_LIMIT: usize = 200;
@@ -549,10 +550,12 @@ pub async fn send_message(
 ) -> AgentResult<Value> {
     let has_files = !input.attachment_draft_ids.is_empty() || input.voice_recording_draft_id.is_some();
     if clear_command(&input.text, has_files) {
-        return run_clear_command(host, &input).await;
+        return run_command_once(host, &input, sender.as_ref(), ChatCommand::Clear).await;
     }
-    if compact_command(&input.text, has_files) && host_compacts(host, &input.agent_id) {
-        return run_compact_command(host, &input).await;
+    if compact_command(&input.text, has_files)
+        && (host_compacts(host, &input.agent_id) || command_was_run(host, &input, sender.as_ref()))
+    {
+        return run_command_once(host, &input, sender.as_ref(), ChatCommand::Compact).await;
     }
     let receipt = send_message_once(host, input, sender, timezone).await?;
     if from_chrome {
@@ -589,6 +592,64 @@ pub(crate) fn host_compacts(host: &Arc<AgentHost>, agent_id: &str) -> bool {
         let guard = client.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         !matches!(guard.capabilities().context_compaction, None | Some(ContextCompaction::Unsupported))
     })
+}
+
+#[derive(Clone, Copy)]
+enum ChatCommand {
+    Clear,
+    Compact,
+}
+
+fn command_key(input: &SendMessageInput, sender: Option<&Value>) -> Option<String> {
+    let send = user_send_key(sender, &input.agent_id, input.client_message_id.as_deref()?);
+    let text = json!([send, input.task_id]).to_string();
+    Some(format!("{COMMAND_KEY_PREFIX}{}", codebot_runtime::thread_lifecycle::ctx::sha256_hex(&text)))
+}
+
+fn command_was_run(host: &Arc<AgentHost>, input: &SendMessageInput, sender: Option<&Value>) -> bool {
+    command_key(input, sender).is_some_and(|key| {
+        host.mailbox().with(|mailbox| mailbox.command_message_id(&key, now_ms() - USER_SEND_RETRY_WINDOW_MS)).is_some()
+    })
+}
+
+async fn run_command_once(
+    host: &Arc<AgentHost>,
+    input: &SendMessageInput,
+    sender: Option<&Value>,
+    command: ChatCommand,
+) -> AgentResult<Value> {
+    let Some(key) = command_key(input, sender) else { return run_command(host, input, command).await };
+    let waiting = join_or_start(&mut host.delivery().state().pending_user_sends, &key);
+    if let Some(receiver) = waiting {
+        return receiver.await.unwrap_or_else(|_| Err(AgentError::text("error.app.notReady")));
+    }
+    let mut in_flight = SendInFlight { host: Arc::clone(host), key: key.clone(), result: None };
+    let earlier = host.mailbox().with(|mailbox| mailbox.command_message_id(&key, now_ms() - USER_SEND_RETRY_WINDOW_MS));
+    let known = earlier.is_some();
+    let result = match earlier {
+        Some(message_id) => Ok(json!({ "messageId": message_id, "deliveries": [] })),
+        None => run_command(host, input, command).await,
+    };
+    if let Ok(receipt) = &result
+        && !known
+    {
+        let message_id = receipt["messageId"].as_str().unwrap_or_default();
+        let saved = host.mailbox().with(|mailbox| {
+            mailbox.note_command(COMMAND_KEY_PREFIX, &key, message_id, now_ms(), now_ms() - USER_SEND_RETRY_WINDOW_MS)
+        });
+        if let Err(error) = saved {
+            tracing::warn!(error = %error.message, "The receipt of a chat command was not saved.");
+        }
+    }
+    in_flight.result = Some(result.clone());
+    result
+}
+
+async fn run_command(host: &Arc<AgentHost>, input: &SendMessageInput, command: ChatCommand) -> AgentResult<Value> {
+    match command {
+        ChatCommand::Clear => run_clear_command(host, input).await,
+        ChatCommand::Compact => run_compact_command(host, input).await,
+    }
 }
 
 async fn run_compact_command(host: &Arc<AgentHost>, input: &SendMessageInput) -> AgentResult<Value> {

@@ -23,3 +23,4 @@
 - Pi can use its own sign-in in a Strict project, and it can renew this sign-in in a Normal project too.
 - Older turns of a Claude chat show again when a later message has a cut emoji.
 - A question of a Muse agent stays open for a late answer.
+- When a phone sends `/clear` or `/compact` again because it got no answer, the command runs only once.

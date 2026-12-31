@@ -624,6 +624,20 @@ impl MailboxStore {
         self.idempotency_changed();
     }
 
+    pub fn command_message_id(&self, key: &str, run_after_ms: f64) -> Option<String> {
+        let (at, message_id) = self.state.idempotency_get(key)?.split_once(':')?;
+        (at.parse::<f64>().ok()? >= run_after_ms).then(|| message_id.to_string())
+    }
+
+    pub fn note_command(&mut self, prefix: &str, key: &str, message_id: &str, now_ms: f64, run_after_ms: f64) -> AgentResult<()> {
+        self.replace_idempotency(|key, value| {
+            let at = value.split_once(':').and_then(|(at, _)| at.parse::<f64>().ok());
+            !key.starts_with(prefix) || at.is_some_and(|at| at >= run_after_ms)
+        });
+        self.remember_idempotency_key(key, &format!("{now_ms}:{message_id}"));
+        self.persist_event("mailbox.updated")
+    }
+
     /// `taskIdForKey(key)`.
     pub fn task_id_for_key(&self, key: &str) -> Option<String> {
         let message_id = self.state.idempotency_get(key).filter(|id| !id.is_empty())?;
