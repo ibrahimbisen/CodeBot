@@ -216,13 +216,16 @@ fn skip_gone<T>(child: bool, r: Res<T>, fallback: T) -> Res<T> {
 impl Tab {
     /// TS `#resolveTargetEffect`.
     pub async fn resolve_target(&self, target: &Target, o: &ResolveOpts) -> Res<Resolved> {
-        let _ = self.note_secrets().await;
+        let checked = CHECKED_TARGET.try_with(|()| ()).is_ok();
+        if !checked {
+            let _ = self.note_secrets().await;
+        }
         {
             let scrub = self.scrub();
             let names = match target {
                 Target::Role { name: Some(n), .. } => scrub.reveals(n),
                 Target::Text { text, .. } => scrub.reveals(text),
-                Target::Css { selector, .. } => scrub.reveals(selector) || (CHECKED_TARGET.try_with(|()| ()).is_err() && scrub.refuses_selector(selector)),
+                Target::Css { selector, .. } => scrub.reveals(selector) || (!checked && scrub.refuses_selector(selector)),
                 _ => false,
             };
             if names {

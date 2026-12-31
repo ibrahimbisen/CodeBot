@@ -13,27 +13,116 @@ const MIN_PAGE_VALUE: usize = 3;
 const MIN_PLAIN_PAGE_VALUE: usize = 8;
 const MAX_PAGE_VALUES: usize = 200;
 
+fn after_string(text: &[char], start: usize, quote: char) -> usize {
+    let mut at = start;
+    while at < text.len() {
+        match text[at] {
+            '\\' => at += 2,
+            '\n' => return at + 1,
+            c if c == quote => return at + 1,
+            _ => at += 1,
+        }
+    }
+    text.len()
+}
+
+fn after_comment(text: &[char], start: usize) -> usize {
+    (start + 2..text.len()).find(|at| text[*at] == '*' && text.get(at + 1) == Some(&'/')).map_or(text.len(), |at| at + 2)
+}
+
+fn after_gap(text: &[char], start: usize) -> usize {
+    let mut at = start;
+    loop {
+        match text.get(at) {
+            Some(c) if c.is_whitespace() => at += 1,
+            Some('/') if text.get(at + 1) == Some(&'*') => at = after_comment(text, at),
+            _ => return at,
+        }
+    }
+}
+
+fn css_name(text: &[char], start: usize) -> (String, usize) {
+    let (mut name, mut at) = (String::new(), start);
+    while let Some(c) = text.get(at) {
+        if *c == '\\' {
+            let code: String = text[at + 1..].iter().take(6).take_while(|c| c.is_ascii_hexdigit()).collect();
+            if code.is_empty() {
+                name.extend(text.get(at + 1));
+                at += 2;
+                continue;
+            }
+            name.push(u32::from_str_radix(&code, 16).ok().and_then(char::from_u32).unwrap_or('\u{fffd}'));
+            at += 1 + code.len();
+            if text.get(at).is_some_and(|c| c.is_whitespace()) {
+                at += 1;
+            }
+        } else if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '*') || !c.is_ascii() {
+            if *c == '*' && text.get(at + 1) == Some(&'=') {
+                break;
+            }
+            name.push(*c);
+            at += 1;
+        } else {
+            break;
+        }
+    }
+    (name, at)
+}
+
+fn compares_value(text: &[char], start: usize) -> bool {
+    let (mut name, end) = css_name(text, after_gap(text, start));
+    let mut at = after_gap(text, end);
+    if text.get(at) == Some(&'|') && text.get(at + 1) != Some(&'=') {
+        (name, at) = css_name(text, after_gap(text, at + 1));
+        at = after_gap(text, at);
+    }
+    if matches!(text.get(at), Some('~' | '|' | '^' | '$' | '*')) {
+        at += 1;
+    }
+    text.get(at) == Some(&'=') && name.to_ascii_lowercase().contains("value")
+}
+
 fn reads_value_attribute(selector: &str) -> bool {
-    static COMMENT: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?s)/\*.*?\*/").unwrap_or_else(|_| unreachable!("a fixed pattern")));
-    static ESCAPE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"(?s)\\(?:([0-9a-fA-F]{1,6})\s?|(.))").unwrap_or_else(|_| unreachable!("a fixed pattern")));
-    static VALUE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"(?i)\[\s*(?:[\w*-]*\|)?[\w-]*value[\w-]*\s*[~|^$*]?=").unwrap_or_else(|_| unreachable!("a fixed pattern")));
     static LABEL: LazyLock<regex::Regex> = LazyLock::new(|| {
         let kind = r#"\[type=["']?(?:submit|button|reset|radio|checkbox)["']?\]"#;
         let value = r#"\[value=(?:"[^"]*"|'[^']*'|[\w-]+)\]"#;
-        regex::Regex::new(&format!(r"^(?:(?:input)?(?:{kind}{value}|{value}{kind})|(?:button|option|li){value})$")).unwrap_or_else(|_| unreachable!("a fixed pattern"))
+        let named = r#"\[name=["']?[\w-]+["']?\]"#;
+        let word = r#"\[value=(?:"[A-Za-z][A-Za-z _-]*"|'[A-Za-z][A-Za-z _-]*'|[A-Za-z][A-Za-z_-]*)\]"#;
+        regex::Regex::new(&format!(r"^(?:(?:input)?(?:{kind}{value}|{value}{kind}|{named}{word}|{word}{named})|(?:button|option|li){value})$"))
+            .unwrap_or_else(|_| unreachable!("a fixed pattern"))
     });
     if LABEL.is_match(selector.trim()) {
         return false;
     }
-    let plain = COMMENT.replace_all(selector, "");
-    let plain = ESCAPE.replace_all(&plain, |found: &regex::Captures| match (found.get(1), found.get(2)) {
-        (Some(code), _) => u32::from_str_radix(code.as_str(), 16).ok().and_then(char::from_u32).unwrap_or('\u{fffd}').to_string(),
-        (None, Some(literal)) => literal.as_str().to_string(),
-        (None, None) => String::new(),
-    });
-    VALUE.is_match(&plain)
+    let text: Vec<char> = selector.replace("\r\n", "\n").chars().collect();
+    let mut at = 0;
+    while at < text.len() {
+        match text[at] {
+            '\\' => at += 2,
+            quote @ ('"' | '\'') => at = after_string(&text, at + 1, quote),
+            '/' if text.get(at + 1) == Some(&'*') => at = after_comment(&text, at),
+            '[' if compares_value(&text, at + 1) => return true,
+            _ => at += 1,
+        }
+    }
+    false
+}
+
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct PageSecrets {
+    pub values: Vec<String>,
+    pub codes: Vec<String>,
+    pub filled: bool,
+    pub shown: bool,
+}
+
+impl PageSecrets {
+    pub fn merge(&mut self, more: PageSecrets) {
+        self.values.extend(more.values);
+        self.codes.extend(more.codes);
+        self.filled |= more.filled;
+        self.shown |= more.shown;
+    }
 }
 
 fn card_digits(value: &str) -> Option<Vec<char>> {
@@ -176,8 +265,10 @@ pub struct CardValueScrub {
     document_values: Vec<(String, Matcher)>,
     document_secret_shown: bool,
     page_values: Vec<(String, Matcher)>,
+    page_codes: Vec<String>,
     page_filled: bool,
     page_shown: bool,
+    shown_since: bool,
 }
 
 impl CardValueScrub {
@@ -238,14 +329,21 @@ impl CardValueScrub {
         self.document_values.clear();
         self.document_secret_shown = false;
         self.page_values.clear();
+        self.page_codes.clear();
         self.page_filled = false;
         self.page_shown = false;
     }
 
-    pub fn note_page_values(&mut self, values: &[String], shown: bool) {
-        self.page_filled = !values.is_empty();
-        self.page_shown = shown;
-        for value in values {
+    pub fn note_page_values(&mut self, found: &PageSecrets) {
+        self.page_filled = found.filled;
+        self.page_shown = found.shown;
+        self.shown_since |= found.shown;
+        for code in &found.codes {
+            if utf16_len(code) >= MIN_PAGE_VALUE && !self.page_codes.contains(code) && self.page_codes.len() < MAX_PAGE_VALUES {
+                self.page_codes.push(code.clone());
+            }
+        }
+        for value in found.codes.iter().chain(&found.values) {
             let value = value.trim();
             let length = utf16_len(value);
             if length < MIN_PAGE_VALUE {
@@ -258,6 +356,8 @@ impl CardValueScrub {
                 let chars: Vec<char> = form.chars().collect();
                 let matcher = if let Some(digits) = card_digits(&form) {
                     Matcher::Number(digits)
+                } else if found.codes.contains(&form) && chars.iter().all(char::is_ascii_digit) {
+                    Matcher::Number(chars)
                 } else if chars.iter().all(char::is_ascii_digit) {
                     Matcher::Digits(chars)
                 } else if length < MIN_PLAIN_PAGE_VALUE {
@@ -273,6 +373,31 @@ impl CardValueScrub {
 
     pub fn page_shown(&self) -> bool {
         self.page_shown
+    }
+
+    pub fn page_filled(&self) -> bool {
+        self.page_filled
+    }
+
+    pub fn watch_shown(&mut self) {
+        self.shown_since = self.page_shown;
+    }
+
+    pub fn shown_since(&self) -> bool {
+        self.shown_since
+    }
+
+    fn is_page_code(&self, parts: &[Value]) -> bool {
+        let mut joined = String::new();
+        for part in parts {
+            match part {
+                Value::String(text) => joined.push_str(text.trim()),
+                Value::Number(number) => joined.push_str(&number.to_string()),
+                Value::Null => {}
+                _ => return false,
+            }
+        }
+        self.page_codes.contains(&joined)
     }
 
     pub fn known_values(&self) -> Vec<&str> {
@@ -320,6 +445,7 @@ impl CardValueScrub {
     pub fn value(&self, v: &mut Value) {
         match v {
             Value::String(s) => *s = self.text(s),
+            Value::Array(a) if self.is_page_code(a) => a.iter_mut().for_each(|x| *x = Value::from(HIDDEN_VALUE)),
             Value::Array(a) => a.iter_mut().for_each(|x| self.value(x)),
             Value::Object(o) => o.values_mut().for_each(|x| self.value(x)),
             _ => {}
@@ -352,6 +478,10 @@ mod tests {
     use serde_json::json;
 
     const NUMBER: &str = "4242424242424242";
+
+    fn page(values: &[&str], shown: bool) -> PageSecrets {
+        PageSecrets { values: values.iter().map(|value| value.to_string()).collect(), codes: vec![], filled: !values.is_empty(), shown }
+    }
 
     fn filled() -> CardValueScrub {
         let mut s = CardValueScrub::new();
@@ -448,12 +578,12 @@ mod tests {
     #[test]
     fn values_of_secret_fields_are_hidden_until_the_document_ends() {
         let mut s = CardValueScrub::new();
-        s.note_page_values(&["5555 5555 5555 4444".into(), "sun-flower 9".into(), "314".into(), "x".into(), "tiger".into()], true);
+        s.note_page_values(&page(&["5555 5555 5555 4444", "sun-flower 9", "314", "x", "tiger"], true));
         assert_eq!(s.text("Card 5555-5555-5555-4444, code 314, box x"), "Card •••, code •••, box x");
         assert_eq!(s.text("Order 3140 for tigers and a tiger"), "Order 3140 for tigers and a •••");
         assert_eq!(s.text("You typed sun-flower 9 /a?p=sun-flower%209 /b?p=sun-flower+9"), "You typed ••• /a?p=••• /b?p=•••");
         assert!(s.page_shown() && s.reveals("314"));
-        s.note_page_values(&[], false);
+        s.note_page_values(&PageSecrets::default());
         assert_eq!(s.text("code 314"), "code •••");
         assert!(!s.page_shown());
         s.end_document();
@@ -461,9 +591,36 @@ mod tests {
     }
 
     #[test]
+    fn a_code_in_single_boxes_is_hidden_as_one_value() {
+        let mut s = CardValueScrub::new();
+        s.note_page_values(&PageSecrets { values: vec!["4".into(), "8".into()], codes: vec!["482913".into()], filled: true, shown: true });
+        assert_eq!(s.text("Code 482913 or 482 913, order 1482913"), "Code ••• or •••, order 1482913");
+        let mut read = json!({ "boxes": ["4", "8", "2", "9", "1", "3"], "numbers": [4, 8, 2, 9, 1, 3], "other": ["4", "8"] });
+        s.value(&mut read);
+        assert_eq!(read, json!({ "boxes": vec![HIDDEN_VALUE; 6], "numbers": vec![HIDDEN_VALUE; 6], "other": ["4", "8"] }));
+        s.end_document();
+        let mut read = json!(["4", "8", "2", "9", "1", "3"]);
+        s.value(&mut read);
+        assert_eq!(read[0], "4");
+    }
+
+    #[test]
+    fn a_value_that_showed_stays_known_until_the_next_watch() {
+        let mut s = CardValueScrub::new();
+        s.watch_shown();
+        assert!(!s.shown_since() && !s.page_filled());
+        s.note_page_values(&page(&["sun-flower 9"], true));
+        s.note_page_values(&PageSecrets::default());
+        s.end_document();
+        assert!(s.shown_since());
+        s.watch_shown();
+        assert!(!s.shown_since());
+    }
+
+    #[test]
     fn a_cut_text_does_not_end_with_the_start_of_a_value() {
         let mut s = filled();
-        s.note_page_values(&["sun-flower 9".into()], false);
+        s.note_page_values(&page(&["sun-flower 9"], false));
         assert_eq!(s.cut_text("Card 4242 4242 42"), "Card •••");
         assert_eq!(s.cut_text("Card 4242 4242 4242 4242 of sun-fl"), "Card •••• 4242 of •••");
         assert_eq!(s.cut_text("Nothing here"), "Nothing here");
@@ -474,11 +631,22 @@ mod tests {
     fn selectors_that_read_a_value_are_refused_while_a_secret_field_is_filled() {
         let mut s = CardValueScrub::new();
         assert!(!s.refuses_selector("input[value^='4']"));
-        s.note_page_values(&["7".into()], false);
-        for selector in ["input[value^='4']", "#card[ value = '4' ]", "input[data-value*=\"4\"]", r"input[\76 alue^='4']", "input[va/**/lue^='4']"] {
+        s.note_page_values(&page(&["7"], false));
+        for selector in [
+            "input[value^='4']",
+            "#card[ value = '4' ]",
+            "input[data-value*=\"4\"]",
+            r"input[\76 alue^='4']",
+            "input[v\\61\r\nlue^='4']",
+            "input[/* a */value/* b */^='4']",
+            "input[*|value^='4']",
+            "input[|value|='4']",
+            "input[name=plan][value='4']",
+            "input:not([title=\"/*\"])[value^='4']:not([title=\"*/\"])",
+        ] {
             assert!(s.refuses_selector(selector), "{selector}");
         }
-        for selector in ["#value", "input[name=value]", "input[type=submit][value='Pay now']", "option[value='3']", "[value=\"yes\"][type=radio]"] {
+        for selector in ["#value", "input[name=value]", "input[type=submit][value='Pay now']", "option[value='3']", "[value=\"yes\"][type=radio]", "input[name=plan][value=pro]", "input[type=submit][value=\"Sign in\"]", "[title='[value=4]']"] {
             assert!(!s.refuses_selector(selector), "{selector}");
         }
         s.end_document();

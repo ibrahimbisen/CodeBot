@@ -7,6 +7,9 @@
   const CODE =
     /\b(t?otp|one ?time ?(pass ?code|password|code|pin)|(verification|authentication|authenticator|auth|sms|2fa|mfa|two factor|login) ?code|2fa|mfa|dogrulama kodu)\b/;
   const CARD_WORD = /\b(card|kart)\b/;
+  const STORE_CARD = /\b(gift|library|loyalty) card( (number|num|no))?\b/g;
+  const CARD_PART = /\b(exp|expiry|expires|expiration|month|year|mm|yy|yyyy|son kullanma|name|holder)\b/;
+  const VALUE_TOKENS = ["current-password", "new-password", "one-time-code", "cc-number", "cc-csc"];
   const CARD = /^(?:4\d{12}(?:\d{3}){0,2}|5[1-5]\d{14}|2[2-7]\d{14}|3[47]\d{13}|35\d{14}|6(?:011|5\d\d)\d{12}|9792\d{12})$/;
   const PLAIN_TYPES = ["text", "tel", "number", "search"];
   const FIELDS = "input, textarea, select, [contenteditable=''], [contenteditable=true]";
@@ -40,34 +43,36 @@
     }
     return sum % 10 === 0;
   };
-  const isCodeBox = (field) => {
+  const codeBoxes = (field) => {
     const box = (other) =>
       other.maxLength === 1 && (other.type === "tel" || other.type === "number" || other.inputMode === "numeric");
-    if (!box(field)) return false;
+    if (field.localName !== "input" || !box(field)) return [];
     const group = field.form ?? field.parentElement?.parentElement ?? field.parentElement;
-    return group ? [...group.querySelectorAll("input")].filter(box).length >= 4 : false;
+    const boxes = group ? [...group.querySelectorAll("input")].filter(box) : [];
+    return boxes.length >= 4 ? boxes : [];
   };
-  const isSecret = (element) => {
-    if (!element?.matches?.(FIELDS)) return false;
+  const kindOf = (element) => {
+    if (!element?.matches?.(FIELDS)) return "";
     const input = element.localName === "input";
     if (input && element.type === "password") passwords.add(element);
-    if (passwords.has(element)) return true;
+    if (passwords.has(element)) return "value";
     const tokens = (element.getAttribute("autocomplete") ?? "").toLowerCase().split(/\s+/);
-    if (tokens.some((token) => token.startsWith("cc-") || /^(current-password|new-password|one-time-code)$/.test(token))) return true;
-    if (isCard(rawValue(element))) return true;
-    if (input ? !PLAIN_TYPES.includes(element.type) : isField(element)) return false;
+    if (tokens.some((token) => VALUE_TOKENS.includes(token)) || isCard(rawValue(element))) return "value";
+    if (tokens.some((token) => token.startsWith("cc-"))) return "part";
+    if (input ? !PLAIN_TYPES.includes(element.type) : isField(element)) return "";
+    if (codeBoxes(element).length) return "value";
     const labels = [...(element.labels ?? [])].map((label) => label.innerText);
-    const hints = ["name", "id", "aria-label", "placeholder"].map((key) => element.getAttribute(key)).concat(labels);
-    return (
-      (input && isCodeBox(element)) ||
-      hints
-        .map((hint) => plain(hint ?? ""))
-        .some(
-          (hint) =>
-            (CODE.test(hint) && !CARD_WORD.test(hint)) || PAYMENT.test(hint) || (PASSWORD.test(hint) && !NOT_PASSWORD.test(hint)),
-        )
-    );
+    const hints = ["name", "id", "aria-label", "placeholder"]
+      .map((key) => element.getAttribute(key))
+      .concat(labels)
+      .map((hint) => plain(hint ?? ""));
+    if (hints.some((hint) => (CODE.test(hint) && !CARD_WORD.test(hint)) || (PASSWORD.test(hint) && !NOT_PASSWORD.test(hint))))
+      return "value";
+    if (!hints.some((hint) => PAYMENT.test(hint.replace(STORE_CARD, " ")))) return "";
+    const value = rawValue(element).replace(/[\s.-]/g, "");
+    return /\d{12}/.test(value) || (/^\d{3,}$/.test(value) && !hints.some((hint) => CARD_PART.test(hint))) ? "value" : "part";
   };
+  const isSecret = (element) => kindOf(element) !== "";
 
   const everyRoot = () => {
     const found = [];
@@ -145,9 +150,17 @@
   };
 
   globalThis.__codebotSecrets = { isSecret, filled: (element) => rawValue(element) !== "", cover, uncover };
-  const secrets = filled();
+  const secrets = filled().filter((element) => element.localName !== "select");
+  const joined = secrets.map((element) =>
+    codeBoxes(element)
+      .map(rawValue)
+      .join(""),
+  );
+  const values = secrets.filter((element) => kindOf(element) === "value").map((element) => rawValue(element).slice(0, 500));
   return {
-    values: [...new Set(secrets.map((element) => rawValue(element).slice(0, 500)))].slice(0, MAX_VALUES),
+    values: [...new Set(values)].slice(0, MAX_VALUES),
+    codes: [...new Set(joined)].filter(Boolean),
+    filled: secrets.length > 0,
     shown: secrets.some((element) => readable(element) && element.checkVisibility({ visibilityProperty: true })),
   };
 })()

@@ -177,7 +177,7 @@ impl BrowserApp {
         if !active.is_ok_and(|answer| answer["recording"] == json!(true)) {
             return;
         }
-        let stopped = self.host_call("recordingStop", json!({ "tabId": host_id })).await;
+        let stopped = self.host_call("recordingStop", json!({ "tabId": host_id, "discard": true })).await;
         if let Some(path) = stopped.ok().and_then(|artifact| artifact["path"].as_str().map(str::to_string)) {
             let _ = tokio::fs::remove_file(path).await;
         }

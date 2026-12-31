@@ -1010,7 +1010,19 @@ impl Host {
             // TS `evaluate`: options `awaitPromise`, `timeoutMs`, `undefinedAsNull`, `maxBytes`, `overflowNote`; TS failure texts.
             "evaluate" => arm(move || async move { {
                 let options = crate::evaluate::EvalOptions::from_params(&p);
-                Ok(json!({"value": self.tab(&p).await?.evaluate(need(&p, "expression")?, &options).await?}))
+                let t = self.tab(&p).await?;
+                if p["masked"] != json!(true) {
+                    return Ok(json!({"value": t.evaluate(need(&p, "expression")?, &options).await?}));
+                }
+                t.read_all_secrets().await?;
+                let known = t.scrub().clone();
+                match t.evaluate(need(&p, "expression")?, &options).await {
+                    Ok(mut value) => {
+                        known.value(&mut value);
+                        Ok(json!({"value": value}))
+                    }
+                    Err(e) => err(known.text(&e.to_string())),
+                }
             } }).await,
             "snapshot" => arm(move || async move { {
                 let t = self.tab(&p).await?;
@@ -1094,13 +1106,17 @@ impl Host {
             } }).await,
             "scrubText" => arm(move || async move { {
                 let t = self.tab(&p).await?;
-                let _ = t.note_secrets().await;
+                if p["known"] != json!(true) {
+                    t.note_secrets().await?;
+                }
                 Ok(json!({"text": t.scrub().text(p["text"].as_str().unwrap_or(""))}))
             } }).await,
             "scrubTexts" => arm(move || async move { {
                 let mut texts = p["texts"].clone();
                 let t = self.tab(&p).await?;
-                let _ = t.note_secrets().await;
+                if p["known"] != json!(true) {
+                    t.read_all_secrets().await?;
+                }
                 t.scrub().value(&mut texts);
                 Ok(json!({"texts": texts}))
             } }).await,
@@ -1277,10 +1293,11 @@ impl Host {
                 if rec.is_recording(&id) {
                     return err("This browser tab already has a recording.");
                 }
-                t.note_secrets().await?;
-                if t.scrub().page_shown() {
-                    return err("Recording is not available while the page shows a password, a card number or a code.");
+                t.read_all_secrets().await?;
+                if t.scrub().page_filled() {
+                    return err("Recording is not available while a password, a card or a code is in a field of the page.");
                 }
+                t.scrub().watch_shown();
                 let frame_size = recorder::recording_frame_size(p["viewportMode"].as_str().unwrap_or("fill"), p["width"].as_f64().unwrap_or(0.0), p["height"].as_f64().unwrap_or(0.0), p["scale"].as_f64().unwrap_or(1.0));
                 let shared = self.feeds.lock().await.contains_key(&id);
                 self.ensure_feed(&t, &p, false).await?;
@@ -1298,9 +1315,18 @@ impl Host {
             "recordingStop" => arm(move || async move { {
                 let id = need(&p, "tabId")?.to_string();
                 let reason = p["reason"].as_str().and_then(StopReason::parse).unwrap_or(StopReason::Requested);
+                let tab = if p["discard"] == json!(true) { None } else { Some(self.tab(&p).await?) };
+                if let Some(t) = tab.as_ref().filter(|t| t.is_alive()) {
+                    t.read_all_secrets().await?;
+                }
                 let r = self.recorder().await?.stop(&id, reason).await;
                 self.release_feed(&id, true).await;
-                Ok(r?.to_json())
+                let artifact = r?;
+                if tab.as_ref().is_some_and(|t| t.scrub().shown_since()) {
+                    let _ = tokio::fs::remove_file(&artifact.path).await;
+                    return err("The recording was deleted, because the page showed a password, a card number or a code.");
+                }
+                Ok(artifact.to_json())
             } }).await,
             "recordingActive" => arm(move || async move { Ok(json!({"recording": self.recorder().await?.is_recording(need(&p, "tabId")?)})) }).await,
             "downloads" => arm(move || async move { match self.running_browser().await {

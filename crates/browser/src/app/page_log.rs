@@ -55,6 +55,16 @@ impl PageLog {
     pub(super) fn clear(&mut self) {
         self.entries.clear();
     }
+
+    fn take(&mut self) -> Vec<Value> {
+        self.entries.drain(..).collect()
+    }
+
+    fn put_back(&mut self, entries: Vec<Value>) {
+        for entry in entries.into_iter().rev().take(KEPT_ENTRIES.saturating_sub(self.entries.len())) {
+            self.entries.push_front(entry);
+        }
+    }
 }
 
 fn last(mut entries: Vec<Value>, count: usize) -> Vec<Value> {
@@ -183,14 +193,30 @@ impl BrowserApp {
         }
     }
 
-    pub(super) async fn scrub_entries(&self, host_id: &str, mut entries: Vec<Value>) -> Vec<Value> {
+    pub(super) async fn mask_log(&self, tab_id: &str, host_id: &str) {
+        let entries = lock(&self.state).tab_mut(tab_id).map(|tab| tab.log.take()).unwrap_or_default();
+        let entries = self.mask_entries(host_id, entries, true).await;
+        if let Some(tab) = lock(&self.state).tab_mut(tab_id) {
+            tab.log.put_back(entries);
+        }
+    }
+
+    pub(super) async fn scrub_entries(&self, host_id: &str, entries: Vec<Value>) -> Vec<Value> {
+        let mut entries = self.mask_entries(host_id, entries, false).await;
+        for entry in &mut entries {
+            entry["message"] = json!(shown_text(entry["message"].as_str().unwrap_or_default()));
+        }
+        entries
+    }
+
+    async fn mask_entries(&self, host_id: &str, mut entries: Vec<Value>, known: bool) -> Vec<Value> {
         if entries.is_empty() {
             return entries;
         }
         let texts: Vec<Value> = entries.iter().flat_map(|entry| [entry["message"].clone(), entry["url"].clone()]).collect();
-        let Ok(scrubbed) = self.host_call("scrubTexts", json!({ "tabId": host_id, "texts": texts })).await else { return vec![] };
+        let Ok(scrubbed) = self.host_call("scrubTexts", json!({ "tabId": host_id, "texts": texts, "known": known })).await else { return vec![] };
         for (index, entry) in entries.iter_mut().enumerate() {
-            entry["message"] = json!(shown_text(scrubbed["texts"][index * 2].as_str().unwrap_or_default()));
+            entry["message"] = scrubbed["texts"][index * 2].clone();
             if entry.get("url").is_some() {
                 entry["url"] = scrubbed["texts"][index * 2 + 1].clone();
             }
@@ -226,7 +252,7 @@ mod tests {
     #[test]
     fn a_long_message_is_masked_before_it_is_cut() {
         let mut scrub = crate::scrub::CardValueScrub::new();
-        scrub.note_page_values(&["5555 5555 5555 4444".to_string()], false);
+        scrub.note_page_values(&crate::scrub::PageSecrets { values: vec!["5555 5555 5555 4444".to_string()], filled: true, ..Default::default() });
         let text = format!("{} 5555 5555 5555 4444 end", "x".repeat(ENTRY_TEXT - 10));
         let shown = shown_text(&scrub.text(&text));
         assert!(!shown.contains("5555") && shown.contains("•••"), "{shown}");
@@ -245,6 +271,17 @@ mod tests {
         assert_eq!(log.status_errors().len(), STATUS_ERRORS);
         log.clear();
         assert!(log.for_snapshot().0.is_empty());
+    }
+
+    #[test]
+    fn entries_that_come_back_stay_before_the_newer_ones() {
+        let mut log = PageLog::default();
+        log.add(entry("error", "one"));
+        log.add(entry("error", "two"));
+        let taken = log.take();
+        log.add(entry("error", "three"));
+        log.put_back(taken);
+        assert_eq!(log.for_snapshot().0, vec![entry("error", "one"), entry("error", "two"), entry("error", "three")]);
     }
 
     #[test]

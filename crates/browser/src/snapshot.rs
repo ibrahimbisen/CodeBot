@@ -12,7 +12,7 @@ use crate::{
     Res,
     cdp::Cdp,
     err,
-    scrub::HIDDEN_VALUE,
+    scrub::{HIDDEN_VALUE, PageSecrets},
     text::{collapse, slice16, utf16_len},
 };
 use futures_util::future::join_all;
@@ -482,14 +482,17 @@ pub(crate) async fn secret_contexts(cdp: &Cdp, sess: Option<&str>) -> Res<Vec<i6
     Ok(contexts)
 }
 
-pub(crate) async fn secret_values(cdp: &Cdp, sess: Option<&str>, ctx: i64) -> Res<(Vec<String>, bool)> {
+pub(crate) async fn secret_values(cdp: &Cdp, sess: Option<&str>, ctx: i64) -> Res<PageSecrets> {
     let read = cdp.send("Runtime.evaluate", json!({"expression": SECRET_FIELDS_SCRIPT, "contextId": ctx, "returnByValue": true}), sess).await?;
     if let Some(ex) = read.get("exceptionDetails") {
         return err(exception_text(ex));
     }
     let found = &read["result"]["value"];
-    let values = found["values"].as_array().ok_or("The secret fields of the page could not be read.")?;
-    Ok((values.iter().filter_map(|value| value.as_str().map(String::from)).collect(), found["shown"] == json!(true)))
+    let texts = |key: &str| -> Res<Vec<String>> {
+        let list = found[key].as_array().ok_or("The secret fields of the page could not be read.")?;
+        Ok(list.iter().filter_map(|value| value.as_str().map(String::from)).collect())
+    };
+    Ok(PageSecrets { values: texts("values")?, codes: texts("codes")?, filled: found["filled"] == json!(true), shown: found["shown"] == json!(true) })
 }
 
 struct Summary {

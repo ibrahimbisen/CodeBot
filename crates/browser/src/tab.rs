@@ -9,6 +9,7 @@ use crate::{
     err,
     input::{self, Button, Jitter, Point, Sess},
     launch::{self, LaunchOpts, Launched},
+    scrub::PageSecrets,
     settle, signin,
     snapshot::{self, Capture, Snapshot, TargetRecord},
     typing,
@@ -441,6 +442,7 @@ const MAX_TITLE_CHARS: usize = 4 * 1024;
 const MAX_SNAPSHOT_FRAMES: usize = 12;
 const MAX_COVERED_FRAMES: usize = 64;
 const SECRET_READ_LIMIT: Duration = Duration::from_secs(3);
+const SECRET_READ_RETRY: Duration = Duration::from_millis(50);
 
 /// Cursor shape under a point (a page cannot be asked for the browser's cursor, so the CSS `cursor` of the element there
 /// is read; `auto` follows the browser rule for text and editable fields).
@@ -2187,27 +2189,39 @@ impl Tab {
         if self.pending_dialog().is_some() {
             return Ok(());
         }
-        let Ok(read) = tokio::time::timeout(SECRET_READ_LIMIT, self.read_secrets()).await else {
+        let settled = async {
+            loop {
+                match self.read_secrets().await {
+                    Err(e) if is_transient_page_swap(&e.to_string()) => tokio::time::sleep(SECRET_READ_RETRY).await,
+                    read => return read,
+                }
+            }
+        };
+        let Ok(read) = tokio::time::timeout(SECRET_READ_LIMIT, settled).await else {
             return err("The secret fields of the page could not be read in time.");
         };
-        let (values, shown) = read?;
-        self.scrub().note_page_values(&values, shown);
+        let read = read?;
+        self.scrub().note_page_values(&read);
         Ok(())
     }
 
-    async fn read_secrets(&self) -> Res<(Vec<String>, bool)> {
-        let (mut values, mut shown) = (vec![], false);
+    pub async fn read_all_secrets(&self) -> Res<()> {
+        if self.pending_dialog().is_some() {
+            return err("A dialog is open in this tab. Answer it first.");
+        }
+        self.note_secrets().await
+    }
+
+    async fn read_secrets(&self) -> Res<PageSecrets> {
+        let mut read = PageSecrets::default();
         for (index, (session, ctx)) in self.secret_contexts().await?.into_iter().enumerate() {
             match snapshot::secret_values(self.cdp(), session.as_deref(), ctx).await {
-                Ok((found, visible)) => {
-                    values.extend(found);
-                    shown |= visible;
-                }
+                Ok(found) => read.merge(found),
                 Err(e) if index == 0 => return Err(e),
                 Err(_) => {}
             }
         }
-        Ok((values, shown))
+        Ok(read)
     }
 
     async fn call_secrets(&self, call: &str, args: Value) -> Res<()> {

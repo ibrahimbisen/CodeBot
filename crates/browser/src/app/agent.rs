@@ -397,6 +397,7 @@ impl BrowserApp {
             "timeoutMs": timeout,
             "undefinedAsNull": true,
             "overflowNote": script::BROWSER_VALUE_TOO_LARGE,
+            "masked": true,
         });
         if let Some(max) = max_bytes {
             params["maxBytes"] = json!(max);
@@ -408,7 +409,7 @@ impl BrowserApp {
             self.note_agent_code(tab_id, None);
             params["tabId"] = json!(host_id);
             let answer = self.in_time(&host_id, limit, "Browser evaluate timed out.", self.host_call("evaluate", params)).await;
-            let masked = self.host_call("scrubTexts", json!({ "tabId": host_id, "texts": match &answer {
+            let masked = self.host_call("scrubTexts", json!({ "tabId": host_id, "known": answer.is_err(), "texts": match &answer {
                 Ok(answer) => answer["value"].clone(),
                 Err(error) => json!(error.message),
             } })).await;
