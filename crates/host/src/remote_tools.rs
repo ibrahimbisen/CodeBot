@@ -674,6 +674,10 @@ impl RemoteTools {
         self.open_terminals().terminals.values().cloned().collect()
     }
 
+    pub fn command_running(&self) -> bool {
+        cfg!(not(windows)) && self.all().iter().any(|terminal| terminal.works())
+    }
+
     pub fn policy(&self) -> Result<Value, HostError> {
         self.policy.get().map(Value::Object)
     }

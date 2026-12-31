@@ -74,6 +74,9 @@ A terminal without a reader ends after 30 minutes when its shell waits at the pr
 in the front, it ends 24 hours after the last read. macOS and Linux tell which program is in the front.
 Windows does not, so each terminal gets the longer time there. A job in the background does not count.
 
+A restart when idle (also for an update) waits while a program runs in the front of one of these terminals,
+as for a terminal of the app itself. A host on Windows does not wait, because it cannot tell this.
+
 `openRemoteTerminal` in `@codebot/team-client/remote-terminal` does the positions, the sequences and the
 new tries. Use it in each client. `onLost(true)` comes when a request fails or gets no answer for 4 seconds
 (for `output`, 4 seconds more than `waitMs`). Show "Reconnecting" until `onLost(false)`. During this time

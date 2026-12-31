@@ -270,7 +270,7 @@ pub fn check_restart_readiness(input: ReadinessInput) -> Readiness {
     if input.voice_in_use {
         reasons.push("voice".into());
     }
-    if input.terminal_command {
+    if input.terminal_command && !reasons.iter().any(|reason| reason == "terminal") {
         reasons.push("terminal".into());
     }
     if input.updater_busy {

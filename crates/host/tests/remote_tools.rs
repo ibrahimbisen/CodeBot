@@ -151,6 +151,16 @@ impl Setup {
         self.tools.list(person, session).expect("the list")["terminals"].as_array().expect("terminals").len()
     }
 
+    async fn commands_end(&self) -> bool {
+        for _ in 0..100 {
+            if !self.tools.command_running() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        false
+    }
+
     async fn ends_by_itself(&self, id: &str) -> bool {
         for _ in 0..100 {
             self.tools.sweep();
@@ -381,6 +391,23 @@ async fn a_program_that_runs_keeps_the_terminal_for_a_longer_time() {
     assert!(runs(pid));
     assert!(setup.ends_by_itself(&id).await);
     assert!(gone(pid).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_can_see_a_command_in_a_terminal_of_another_device() {
+    let setup = setup(quick()).await;
+    assert!(!setup.tools.command_running());
+    let quiet = setup.open(&setup.owner, "one").unwrap();
+    setup.ready(&quiet).await;
+    assert!(setup.commands_end().await, "a shell at its prompt is no command");
+    let busy = setup.open(&setup.owner, "two").unwrap();
+    let pid = setup.program(&busy, "echo \"<pid:$$>\"; exec sleep 300").await;
+    assert!(setup.tools.command_running());
+    kill(Pid::from_raw(pid), Signal::SIGTERM).unwrap();
+    assert!(setup.commands_end().await);
+    assert_eq!(setup.count(&setup.owner, SESSION), 2);
+    setup.tools.end_all();
+    assert!(setup.commands_end().await);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

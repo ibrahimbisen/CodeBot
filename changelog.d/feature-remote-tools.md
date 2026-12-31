@@ -8,3 +8,5 @@
 - Choose on the server who can use its terminal and dev servers, in the Remote desktop settings. The
   default is only the owner, and you can also let the admins use them. The activity log shows when a
   person opens or closes a terminal, starts a dev server, or changes the scripts of a project.
+- A restart that waits until CodeBot is idle also waits for a command in a terminal that another device
+  opened (Mac and Linux).
