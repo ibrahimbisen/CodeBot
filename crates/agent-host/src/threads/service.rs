@@ -172,23 +172,25 @@ pub async fn start_task(
         deps::forget_idempotency_key(host, &key)?;
     }
     pending_starts(host).insert(key.clone(), Vec::new());
-    let _in_flight = StartInFlight { host: Arc::clone(host), key: key.clone() };
+    let mut in_flight = StartInFlight { host: Arc::clone(host), key, result: None };
     let result = start_new_task(host, &input, sender, timezone, from_chrome).await;
-    let waiters = pending_starts(host).remove(&key).unwrap_or_default();
-    for waiter in waiters {
-        let _ = waiter.send(result.clone());
-    }
+    in_flight.result = Some(result.clone());
     result
 }
 
 struct StartInFlight {
     host: Arc<AgentHost>,
     key: String,
+    result: Option<AgentResult<Value>>,
 }
 
 impl Drop for StartInFlight {
     fn drop(&mut self) {
-        pending_starts(&self.host).remove(&self.key);
+        let waiters = pending_starts(&self.host).remove(&self.key).unwrap_or_default();
+        let Some(result) = &self.result else { return };
+        for waiter in waiters {
+            let _ = waiter.send(result.clone());
+        }
     }
 }
 

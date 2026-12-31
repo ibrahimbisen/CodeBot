@@ -639,11 +639,16 @@ fn join_or_start(sends: &mut SendWaiters, key: &str) -> Option<oneshot::Receiver
 struct SendInFlight {
     host: Arc<AgentHost>,
     key: String,
+    result: Option<AgentResult<Value>>,
 }
 
 impl Drop for SendInFlight {
     fn drop(&mut self) {
-        self.host.delivery().state().pending_user_sends.remove(&self.key);
+        let waiters = self.host.delivery().state().pending_user_sends.remove(&self.key).unwrap_or_default();
+        let Some(result) = &self.result else { return };
+        for waiter in waiters {
+            let _ = waiter.send(result.clone());
+        }
     }
 }
 
@@ -663,7 +668,7 @@ async fn send_message_once(
     if let Some(receiver) = waiting {
         return receiver.await.unwrap_or_else(|_| Err(AgentError::text("error.app.notReady")));
     }
-    let _in_flight = SendInFlight { host: Arc::clone(host), key: key.clone() };
+    let mut in_flight = SendInFlight { host: Arc::clone(host), key: key.clone(), result: None };
     let stored = host.mailbox().with(|mailbox| {
         mailbox.forget_idempotency_keys("user-send:", now_ms() - USER_SEND_RETRY_WINDOW_MS);
         mailbox.receipt_for_key(&key)
@@ -673,10 +678,7 @@ async fn send_message_once(
         Ok(None) => send_user_message(host, &input, sender.as_ref(), timezone.as_deref(), Some(&key)).await,
         Err(error) => Err(error),
     };
-    let waiters = host.delivery().state().pending_user_sends.remove(&key).unwrap_or_default();
-    for waiter in waiters {
-        let _ = waiter.send(result.clone());
-    }
+    in_flight.result = Some(result.clone());
     result
 }
 
