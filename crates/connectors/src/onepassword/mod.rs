@@ -9,7 +9,7 @@ use crate::text::{text, text_with};
 use client::{OpClient, OpError};
 use codebot_catalog::password::{
     OP_APP_UNREACHABLE_FIRST_WAIT, OP_APP_UNREACHABLE_RETRIES, OP_CLI_TIMEOUT, OP_SETUP_CHECK_TIMEOUT, OpAccount, OpFailure, VaultAutofill,
-    VaultWebsite, op_account_label, op_cli_version_supported, parse_op_accounts, parse_op_vaults, website_matches_origin,
+    VaultWebsite, op_account_label, op_cli_version_supported, parse_op_accounts, parse_op_vaults, website_matches_origin, www_twin,
 };
 use codebot_services::Cipher;
 use codebot_services::connectors::{ConnectorStore, OnePasswordRecord};
@@ -164,8 +164,13 @@ pub fn vault_websites(websites: &[(String, String)]) -> Vec<VaultWebsite> {
     websites.iter().map(|(url, behavior)| VaultWebsite { url: url.clone(), autofill: autofill(behavior) }).collect()
 }
 
+fn sites_match(sites: &[VaultWebsite], origin: &str) -> bool {
+    let twin = www_twin(origin);
+    std::iter::once(origin).chain(twin.as_deref()).any(|origin| sites.iter().any(|site| website_matches_origin(site, origin)))
+}
+
 fn saved_for(websites: &[(String, String)], origin: &str) -> bool {
-    vault_websites(websites).iter().any(|site| website_matches_origin(site, origin))
+    sites_match(&vault_websites(websites), origin)
 }
 
 fn passing_failure_text(error: &OpError) -> Option<String> {
@@ -769,7 +774,7 @@ impl OnePassword {
             let index = self.read_index(INDEX_MAX_AGE_MS).await?;
             let client = self.client_for_token().await?;
             let matches: Vec<&IndexedLogin> =
-                index.logins.iter().filter(|login| login.websites.iter().any(|site| website_matches_origin(site, origin))).take(MAX_LISTED_LOGINS).collect();
+                index.logins.iter().filter(|login| sites_match(&login.websites, origin)).take(MAX_LISTED_LOGINS).collect();
             let mut items = Vec::new();
             for login in matches {
                 items.push((login.clone(), client.item(&login.vault_id, &login.id).await?));

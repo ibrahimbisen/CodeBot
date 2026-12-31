@@ -168,10 +168,9 @@ impl OpClient {
 #[cfg(test)]
 mod tests {
     use super::websites;
-    use codebot_catalog::password::website_matches_origin;
 
     fn fills(url: serde_json::Value, origin: &str) -> bool {
-        super::super::vault_websites(&websites(&serde_json::json!({ "urls": [url] }))).iter().any(|site| website_matches_origin(site, origin))
+        super::super::saved_for(&websites(&serde_json::json!({ "urls": [url] })), origin)
     }
 
     #[test]
@@ -180,6 +179,18 @@ mod tests {
         assert!(fills(saved.clone(), "https://login.example.com"));
         assert!(!fills(saved.clone(), "https://pages.example.com"));
         assert!(!fills(saved, "https://example.com"));
+    }
+
+    #[test]
+    fn the_www_address_of_a_saved_host_is_the_same_website() {
+        let bare = serde_json::json!({ "href": "https://example.com", "primary": true });
+        let www = serde_json::json!({ "href": "https://www.example.com/start", "primary": true });
+        assert!(fills(bare.clone(), "https://www.example.com"));
+        assert!(fills(www.clone(), "https://example.com"));
+        for origin in ["https://login.example.com", "https://www.login.example.com", "http://www.example.com", "https://www.example.com:8443"] {
+            assert!(!fills(bare.clone(), origin) && !fills(www.clone(), origin), "{origin}");
+        }
+        assert!(!fills(serde_json::json!({ "href": "https://github.io" }), "https://www.github.io"));
     }
 
     #[test]
