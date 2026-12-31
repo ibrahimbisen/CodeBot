@@ -40,6 +40,7 @@ export const messages = defineMessages("mobile.server", {
   "mobile.server.remoteDesktop.clipboard": "Clipboard",
   "mobile.server.remoteDesktop.pasteFromPhone": "Paste from phone",
   "mobile.server.remoteDesktop.pasted": "Pasted",
+  "mobile.server.remoteDesktop.pasteCut": "The text is too long. Only the first {count} characters were pasted.",
   "mobile.server.remoteDesktop.pasteFailed": "Could not read the phone's clipboard",
   "mobile.server.remoteDesktop.clipboardEmpty": "The phone's clipboard is empty",
   "mobile.server.remoteDesktop.help": "Help",
