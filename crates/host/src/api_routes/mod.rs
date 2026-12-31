@@ -37,6 +37,7 @@ pub mod files;
 pub mod folders;
 pub mod hidden_view;
 pub mod host_borrow;
+pub mod machine_usage;
 pub mod markers;
 pub mod host_identity;
 pub mod host_more;
@@ -256,6 +257,7 @@ pub struct RouteServices {
     live_pages: OnceLock<Arc<dyn live_pages::TeamLivePages>>,
     velm: OnceLock<Arc<dyn velm::TeamVelm>>,
     voice_server: OnceLock<Arc<dyn voice_server::TeamVoiceServer>>,
+    machine_usage: OnceLock<Arc<dyn machine_usage::TeamMachineUsage>>,
     screen: OnceLock<Arc<crate::remote_screen::RemoteScreenGateway>>,
     mcp_sign_ins: Arc<host_sign_in::HostSignInPages>,
     host_sign_ins: OnceLock<Arc<dyn host_sign_in::TeamHostSignIns>>,
@@ -499,6 +501,10 @@ impl RouteServices {
         let _ = self.velm.set(velm);
     }
 
+    pub fn set_machine_usage(&self, usage: Arc<dyn machine_usage::TeamMachineUsage>) {
+        let _ = self.machine_usage.set(usage);
+    }
+
     pub fn set_voice_server(&self, voice: Arc<dyn voice_server::TeamVoiceServer>) {
         let _ = self.voice_server.set(voice);
     }
@@ -704,6 +710,9 @@ impl RouteServices {
         if self.voice_server.get().is_some() {
             served.insert(voice_server::CAPABILITY.to_string());
         }
+        if self.machine_usage.get().is_some() {
+            served.insert(machine_usage::CAPABILITY.to_string());
+        }
         if self.member_prefs.get().is_some() {
             served.insert(member_prefs::LEVELS_CAPABILITY.to_string());
             served.insert(member_prefs::PINS_CAPABILITY.to_string());
@@ -906,6 +915,9 @@ impl RouteServices {
             return Ok(Some(answer));
         }
         if let Some(answer) = voice_server::route_voice_server(request, self.voice_server.get()).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = machine_usage::route_machine_usage(request, self.machine_usage.get(), view).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = slash_commands::route_slash_commands(request, app, view).await? {

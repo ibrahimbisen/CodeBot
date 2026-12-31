@@ -78,6 +78,7 @@ export function serverSupportsCapability(
       capability === "storage-disk-v1" ||
       capability === "machine-resources-v1" ||
       capability === "machine-load-v1" ||
+      capability === "machine-usage-v1" ||
       capability === "hosted-sites-v1" ||
       capability === "agent-admin-v1" ||
       capability === "agent-host-settings-v1" ||

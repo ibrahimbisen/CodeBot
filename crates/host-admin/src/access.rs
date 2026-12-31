@@ -289,7 +289,7 @@ pub fn snapshot(levels: &Levels, member_id: &str, member_role: &str, shown: &[St
 fn merge_shown(stored: &Map<String, Value>, sent: &Map<String, Value>, shown: &[String], existing: &[String]) -> Map<String, Value> {
     let mut merged: Map<String, Value> = stored
         .iter()
-        .filter(|(agent, _)| !shown.contains(agent) && existing.contains(agent))
+        .filter(|(agent, _)| !shown.contains(agent) && (existing.is_empty() || existing.contains(agent)))
         .map(|(agent, level)| (agent.clone(), level.clone()))
         .collect();
     for (agent, level) in sent {
@@ -900,9 +900,9 @@ impl HostAdmin {
         self.services().host().team_server_id().await.filter(|id| !id.is_empty()).ok_or_else(|| Failure::text(texts::AGENT_ACCESS_UNSUPPORTED))
     }
 
-    async fn local_agent_ids(&self) -> Vec<String> {
-        let agents = self.services().agents().list_agents().await.unwrap_or_default();
-        agents.iter().filter_map(|agent| agent.get("id").and_then(Value::as_str).map(str::to_owned)).collect()
+    async fn local_agent_ids(&self) -> Outcome<Vec<String>> {
+        let agents = self.services().agents().list_agents().await?;
+        Ok(agents.iter().filter_map(|agent| agent.get("id").and_then(Value::as_str).map(str::to_owned)).collect())
     }
 
     /// `localOwner()`: the owner of the team, else none.
@@ -959,7 +959,7 @@ impl HostAdmin {
                         .await;
                 }
                 let local_id = self.local_access_server_id().await?;
-                let shown = self.local_agent_ids().await;
+                let shown = self.local_agent_ids().await?;
                 let access = Arc::clone(&self.access);
                 let levels = blocking(move || Ok(access.levels(&local_id))).await?;
                 Ok(snapshot(&levels, owner_id, owner_role, &shown))
@@ -971,7 +971,7 @@ impl HostAdmin {
                         .await;
                 }
                 let local_id = self.local_access_server_id().await?;
-                let shown = self.local_agent_ids().await;
+                let shown = self.local_agent_ids().await?;
                 let actor = self.local_owner().await;
                 match self.set_agent_access(&local_id, change, shown.clone(), shown.clone(), actor).await {
                     Ok(_) => {}
@@ -1039,6 +1039,20 @@ mod tests {
         assert_eq!(text, "{\"version\":1,\"servers\":{\"s\":{\"revision\":1,\"everyone\":{\"a\":\"chat\"},\"roles\":[]}}}\n");
         std::fs::write(folder.path().join(AGENT_ACCESS_FILE), "{").unwrap();
         assert_eq!(AgentAccessStore::new(folder.path()).levels("s"), Levels::Closed);
+    }
+
+    #[test]
+    fn a_save_without_a_list_of_agents_keeps_the_levels() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = AgentAccessStore::new(folder.path());
+        let shown = vec!["a".to_owned()];
+        let first = parse_change(&json!({ "revision": 0, "everyone": { "a": "chat" }, "roles": [role("r", "Old", json!({ "a": "manage" }), &[])] })).unwrap();
+        store.set("s", &first, &shown, &shown).unwrap();
+        let renamed = parse_change(&json!({ "revision": 1, "everyone": {}, "roles": [role("r", "New", json!({}), &[])] })).unwrap();
+        let (_, saved) = store.set("s", &renamed, &[], &[]).unwrap();
+        assert_eq!(Value::Object(saved.everyone.clone()).to_string(), r#"{"a":"chat"}"#);
+        assert_eq!(saved.roles[0].name, "New");
+        assert_eq!(Value::Object(saved.roles[0].agents.clone()).to_string(), r#"{"a":"manage"}"#);
     }
 
     #[test]

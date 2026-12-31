@@ -97,6 +97,7 @@ import { isReaderAuthor } from "../team/reader-identity";
 import { usePresence } from "../team/team-context";
 import { holdHiddenReload } from "../window/hidden-reload";
 import { startsAfterRestart } from "../window/restarted-start";
+import { keptDockDrafts } from "./agent-dock-drafts";
 import { createAgentDockFiles } from "./agent-dock-files";
 import { dockMessage, withStepAnswers } from "./agent-dock-messages";
 import { agentDockPort } from "./agent-dock-port";
@@ -786,7 +787,11 @@ function createServerDock(serverId: string, options: { readWhenHidden: boolean }
         return started ? { messageId: crypto.randomUUID() } : { error: t("conversation.threads.error.start") };
       }
       const thread = openThread(agentId);
-      if (!thread) return sendMessage(text, attachmentDraftIds, null, { agentId, serverId });
+      if (!thread) {
+        const sent = await sendMessage(text, attachmentDraftIds, null, { agentId, serverId });
+        if ("error" in sent) return sent;
+        return sent.messageId === null ? { done: true } : { messageId: sent.messageId };
+      }
       const message = threadSendIds([agentId, thread.id, text]);
       void agentTasks.loadLatest(agentId, thread.id);
       try {
@@ -903,12 +908,12 @@ function createServerDock(serverId: string, options: { readWhenHidden: boolean }
           replyToMessageId: null,
           attachmentDraftIds,
         });
+        failedSend = null;
+        if (!after) return { done: true };
         if (!disposed && openChannelId() === channelId && channels.state.page?.channel.id !== channelId)
           setReadPage(after);
         const messageId = sentChannelMessageId(after, sequenceBefore, text, isOwnSender);
-        if (!messageId) return { error: t("channel.error.action") };
-        failedSend = null;
-        return { messageId };
+        return messageId ? { messageId } : { done: true };
       } catch (error) {
         return { error: errorMessage(error, t("channel.error.action")) };
       }
@@ -922,6 +927,7 @@ function WindowAgentDock(props: { serverId: string }) {
   const { openAppSettings } = useSettings();
   const dock = createServerDock(props.serverId, { readWhenHidden: false });
   const voice = createAgentDockVoice(() => props.serverId);
+  const drafts = keptDockDrafts(useConversationController().dockDrafts, props.serverId);
   const openTakeoverPage = useTakeoverPageOpener((agentId) => dock.mainTabOf(agentId));
   const files = createAgentDockFiles(() => props.serverId, agentDockPort().agent);
   const answers: AgentDockChatAnswers = {
@@ -952,6 +958,7 @@ function WindowAgentDock(props: { serverId: string }) {
           : dock.sendToAgent(seat.id, text, attachmentDraftIds)
       }
       files={files}
+      drafts={drafts}
       onOpenInMain={(seat) =>
         seat.kind === "channel" ? void channels.open(seat.id) : selectAgent(seat.id, dock.mainTabOf(seat.id))
       }

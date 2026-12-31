@@ -68,6 +68,7 @@ tauri-winrt-notification = "=0.8.1"
 windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dxgi", "Win32_System_Performance"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 keyring = { version = "3", features = ["linux-native"] }
 secret-service = { version = "5", features = ["rt-tokio-crypto-rust"] }
 zbus = { version = "5", default-features = false }

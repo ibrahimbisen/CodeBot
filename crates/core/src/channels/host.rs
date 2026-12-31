@@ -61,6 +61,17 @@ pub(crate) mod capability_guard;
 #[cfg(test)]
 mod route_guard;
 
+#[cfg(test)]
+pub(crate) async fn account_applied(context: &Context) {
+    let app = app_host(context);
+    let applied = async {
+        while !app.service.account_applied() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(60), applied).await.expect("the start applies the account to the host");
+}
+
 /// The team store of the app's host, from the moment the host is made.
 #[derive(Default)]
 struct HostStore(std::sync::OnceLock<codebot_team::store::SharedTeamStore>);

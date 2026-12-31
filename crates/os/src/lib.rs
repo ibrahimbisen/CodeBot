@@ -15,6 +15,7 @@ pub mod memory;
 pub mod node_spawn;
 pub mod notify;
 pub mod notify_click;
+pub mod process_use;
 pub mod resource;
 pub mod safe_storage;
 #[cfg(any(target_os = "linux", feature = "linux-secrets"))]

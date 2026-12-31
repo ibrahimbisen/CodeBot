@@ -1,7 +1,8 @@
 //! REVIEW-PORT checks of the secrets that the app catalog keeps. The bugs are in
 //! `69bec9a41:docs/rust-migration/status/review-port.md`.
 #![cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
+#[path = "../../bridge/tests/support/executable.rs"]
+mod executable;
 use std::sync::Arc;
 
 use codebot_app_catalog::custom_agents::{self, CustomAgents, CustomAgentsOptions, check, command};
@@ -19,8 +20,7 @@ async fn rp017_custom_agent_environment_values_are_redacted() {
     let temp = tempfile::tempdir().unwrap();
     let folder = temp.path().canonicalize().unwrap();
     let program = folder.join("agent-ok");
-    std::fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&program, "#!/bin/sh\nexit 0\n");
     let search = vec![folder.display().to_string()];
     let agents = CustomAgents::new(CustomAgentsOptions {
         path: folder.join("custom-agents.json"),

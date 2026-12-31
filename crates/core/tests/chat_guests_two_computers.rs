@@ -1051,12 +1051,16 @@ async fn a_removed_guest_loses_everything_at_once() {
     let bob = w.session("trip", &bob);
     assert_eq!(w.page(&bob, "trip").await.0, 200);
     assert_eq!(w.call(&bob, "POST", "/v1/team/leave", json!({})).await.0, 204);
-    tokio::time::sleep(SETTLE * 4).await;
     assert!(!w.people_of("trip").await.contains(&bob.id), "the guest left");
+    let folders = || w.data.join("guest-chats").read_dir().is_ok_and(|mut entries| entries.next().is_some());
+    let limit = tokio::time::Instant::now() + Duration::from_secs(20);
+    while folders() && tokio::time::Instant::now() < limit {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert!(w.account.removed.lock().unwrap().contains(&door), "the address of a chat without guests is gone");
     assert!(w.chats.door_store("trip").is_none());
     assert!(TcpStream::connect(("127.0.0.1", bob.port)).await.is_err(), "nothing listens for guests any more");
-    assert!(!w.data.join("guest-chats").read_dir().is_ok_and(|mut entries| entries.next().is_some()));
+    assert!(!folders());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1726,6 +1730,27 @@ async fn a_bad_host_cannot_raise_the_limit_or_get_more_than_the_owner_wrote() {
     assert!(file.contains("\"dailyLimit\": 2") || file.contains("\"dailyLimit\":2"), "{file}");
     home.act(json!({ "channelId": "trip", "action": "remove", "agentId": nova })).await.expect("the owner takes it back");
     assert_eq!(w.visiting(json!({ "channelId": "trip", "action": "list" })).await.unwrap()["agents"], json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_owner_takes_an_agent_back_also_when_it_left_the_chat_a_moment_before() {
+    let w = world().await;
+    w.chat("trip", "Trip", json!([]), json!([])).await;
+    let ann = w.join("trip", ANN, "Ann", true).await;
+    w.trust(&ann, true).await;
+    let home = Home::new(&ann).await;
+    let nova = home.bring(2).await.unwrap()["agents"][0]["agentId"].as_str().unwrap().to_string();
+    let remove = json!({ "channelId": "trip", "action": "remove", "agentId": nova });
+
+    home.line.1.store(true, Ordering::SeqCst);
+    assert!(home.act(remove.clone()).await.is_err(), "the computer of the chat does not answer");
+    home.line.1.store(false, Ordering::SeqCst);
+    w.at(&ann, remove.clone()).await;
+    let listed = w.visiting(json!({ "channelId": "trip", "action": "list" })).await.unwrap();
+    assert_eq!(listed["agents"], json!([]), "the agent is out before the owner asks again");
+    let left = home.act(remove).await.expect("the owner takes it back");
+    assert_eq!(left["agents"], json!([]));
+    assert!(!std::fs::read_to_string(home.data.join("codebot-visiting-home-v1.json")).unwrap().contains("visiting:"), "the home forgets it");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

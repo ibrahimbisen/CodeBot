@@ -58,6 +58,7 @@ export function ServerGuestsSection(props: { host: ServerSettingsSectionHost }) 
       if (current !== generation) return;
       setState((draft) => {
         draft.guests = answer.guests;
+        draft.error = null;
       });
     } catch (cause) {
       if (current !== generation) return;
@@ -73,6 +74,12 @@ export function ServerGuestsSection(props: { host: ServerSettingsSectionHost }) 
         Object.assign(draft, { guests: [], links: {}, asking: null, error: null });
       });
       untrack(() => void load());
+    },
+  );
+  createEffect(
+    () => JSON.stringify(host.props.members.map((member) => member.id)),
+    (members, previous) => {
+      if (previous !== undefined && previous !== members) untrack(() => void load());
     },
   );
   async function confirm(): Promise<void> {

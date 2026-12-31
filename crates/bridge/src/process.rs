@@ -22,6 +22,19 @@ pub fn hide_console(command: &mut Command) -> &mut Command {
     command
 }
 
+pub fn start_installed<T>(mut start: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    for _ in 0..BUSY_TRIES {
+        match start() {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => std::thread::sleep(BUSY_WAIT),
+            started => return started,
+        }
+    }
+    start()
+}
+
+const BUSY_TRIES: u32 = 10;
+const BUSY_WAIT: std::time::Duration = std::time::Duration::from_millis(10);
+
 /// The variables that CodeBot sets in its own process: the data folder, the switches of a release and the mark of a
 /// restart.
 pub const OWN_VARIABLES: [&str; 8] = [
@@ -58,6 +71,22 @@ mod tests {
         }
         let status = hide_console(&mut command).status().expect("start");
         assert!(status.success());
+    }
+
+    #[test]
+    fn only_a_busy_program_is_started_again() {
+        use std::io::ErrorKind::{ExecutableFileBusy, NotFound};
+        let fails = |kind: std::io::ErrorKind, times: u32| {
+            let mut starts = 0;
+            let started = start_installed(|| {
+                starts += 1;
+                if starts > times { Ok(()) } else { Err(kind.into()) }
+            });
+            (started.map_err(|error| error.kind()), starts)
+        };
+        assert_eq!(fails(ExecutableFileBusy, 2), (Ok(()), 3));
+        assert_eq!(fails(ExecutableFileBusy, u32::MAX), (Err(ExecutableFileBusy), BUSY_TRIES + 1));
+        assert_eq!(fails(NotFound, 2), (Err(NotFound), 1));
     }
 
     #[test]

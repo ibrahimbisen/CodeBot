@@ -221,6 +221,7 @@ impl Update<'_> {
 }
 
 fn run(program: &str, arguments: &[&std::ffi::OsStr]) -> Result<(), String> {
+    // No console flag: this crate is empty except on macOS.
     let status = std::process::Command::new(program)
         .args(arguments)
         .env_clear()

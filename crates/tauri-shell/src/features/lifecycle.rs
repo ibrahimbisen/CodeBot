@@ -917,8 +917,15 @@ mod tests {
         assert!(!gate.hold(true, Some(0)));
     }
 
+    static QUIT_STEP_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn own_quit_step() -> std::sync::MutexGuard<'static, ()> {
+        QUIT_STEP_TESTS.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     #[test]
     fn an_installer_waits_for_the_end_of_the_quit_and_runs_once() {
+        let _own = own_quit_step();
         let life = Life::default();
         assert!(!run_installer(&life));
         let runs = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -958,6 +965,7 @@ mod tests {
     /// A quit step that hangs does not hold the quit; the deadline can name the step that did not end.
     #[test]
     fn a_hanging_quit_step_is_left_after_its_limit() {
+        let _own = own_quit_step();
         let limit = std::time::Duration::from_millis(200);
         assert!(run_quit_step("quick", limit, || {}));
         let started = std::time::Instant::now();

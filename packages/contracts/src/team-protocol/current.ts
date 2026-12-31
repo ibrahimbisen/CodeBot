@@ -159,6 +159,7 @@ import { LOCAL_SERVERS_CAPABILITY } from "./local-servers-v1";
 import { MAC_APPS_LIMIT_CAPABILITY } from "./mac-apps-limit-v1";
 import { MACHINE_LOAD_CAPABILITY } from "./machine-load-v1";
 import { MACHINE_RESOURCES_CAPABILITY } from "./machine-resources-v1";
+import { MACHINE_USAGE_CAPABILITY } from "./machine-usage-v1";
 import { MCP_ACCESS_CAPABILITY } from "./mcp-access-v1";
 import { MCP_MANY_SERVERS_CAPABILITY } from "./mcp-many-servers-v1";
 import { MCP_SIGN_IN_APP_CAPABILITY } from "./mcp-sign-in-app-v1";
@@ -470,6 +471,7 @@ export {
   LOCAL_SERVERS_CAPABILITY,
   MAC_APPS_LIMIT_CAPABILITY,
   MACHINE_RESOURCES_CAPABILITY,
+  MACHINE_USAGE_CAPABILITY,
   MCP_ACCESS_CAPABILITY,
   MCP_MANY_SERVERS_CAPABILITY,
   MCP_SERVERS_CAPABILITY,
@@ -981,6 +983,7 @@ const TEAM_CAPABILITY_REGISTRY = [
   [AGENT_BACKGROUND_STOP_CAPABILITY, V10],
   [VOICE_SERVER_CAPABILITY, V10],
   [AGENT_THREAD_OPENING_CAPABILITY, V10],
+  [MACHINE_USAGE_CAPABILITY, V10],
 ] as const satisfies readonly (readonly [string, TeamCapabilityPlacement])[];
 
 export const TEAM_CURRENT_CAPABILITIES = TEAM_CAPABILITY_REGISTRY.map(([capability]) => capability);

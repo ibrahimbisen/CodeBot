@@ -17,6 +17,7 @@ import {
   AgentDock,
   type AgentDockChatAnswers,
   type AgentDockChatModel,
+  type AgentDockDrafts,
   type AgentDockNotice,
   type AgentDockSeat,
   type AgentDockSeatRef,
@@ -37,6 +38,7 @@ import {
   AGENT_DOCK_STRIP_WIDTH,
   AgentDockEdgeStrip,
 } from "./AgentDockEdgeStrip";
+import { keptDockDrafts } from "./agent-dock-drafts";
 import { createAgentDockFiles } from "./agent-dock-files";
 import { createAgentDockOpenChat, dockMessages } from "./agent-dock-open-chat";
 import { agentDockPort } from "./agent-dock-port";
@@ -493,6 +495,7 @@ export function AgentDockSurface() {
 
   const serverId = createMemo(() => presentation()?.serverId ?? null);
   const voice = createAgentDockVoice(() => serverId() ?? "local");
+  const keptDrafts = new Map<string, AgentDockDrafts>();
   const files = createAgentDockFiles(() => serverId() ?? LOCAL_SERVER_ID, agentDockPort().agent);
   createEffect(serverId, () => {
     chatOpen = false;
@@ -517,6 +520,7 @@ export function AgentDockSurface() {
             closeRequest={closeRequest()}
             blurRequest={blurRequest()}
             voice={voice}
+            drafts={keptDockDrafts(keptDrafts, server)}
             side={presentation()?.edge ?? "right"}
             tucked={tucked()}
             onShapeChange={

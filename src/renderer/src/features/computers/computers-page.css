@@ -39,6 +39,10 @@
   gap: var(--codebot-space-3);
 }
 
+.computers-page-metric {
+  margin-inline-start: auto;
+}
+
 .computers-page-notice {
   display: flex;
   align-items: center;

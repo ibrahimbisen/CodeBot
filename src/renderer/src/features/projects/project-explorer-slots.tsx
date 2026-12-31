@@ -6,6 +6,7 @@ import { z } from "zod";
 import { appPort } from "../../app-port";
 import type { ExplorerDiffTarget } from "../explorer/explorer-types";
 import { useServers } from "../servers/servers-context";
+import { filePanelDraftKey } from "./project-dock-drafts";
 import { type SlotPanelProps, slotPanelContents } from "./project-dock-panels";
 import { projectSlots } from "./project-slots";
 import { useProjects } from "./projects-context";
@@ -133,6 +134,7 @@ function FileSlotContent(props: SlotPanelProps) {
               path={props.params.data.path ?? ""}
               name={props.params.data.name ?? props.params.title}
               canReveal
+              draftKey={filePanelDraftKey(props.panelId)}
               onOpenLink={(url) => void appPort().openUrl(url)}
             />
           </Loading>

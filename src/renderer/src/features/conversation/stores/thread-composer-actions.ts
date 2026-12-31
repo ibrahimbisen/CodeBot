@@ -21,18 +21,21 @@ const { t, errorMessage } = currentText();
 
 type Drafts = Record<string, ComposerDraft>;
 
+export type ThreadImports = Map<string, { key: string; ended: Promise<void>; end: () => void }>;
+
 export interface ThreadComposerActionsDeps {
   props: ConversationProps;
   threadDrafts: () => Drafts;
   setThreadDrafts: (update: (current: Drafts) => Drafts) => void;
   pastePreviews: () => readonly PastePreview[];
   setPastePreviews: (update: (current: readonly PastePreview[]) => readonly PastePreview[]) => void;
+  imports?: ThreadImports | undefined;
   draftLocked?: ((key: string) => boolean) | undefined;
   keepsAttachment?: ((id: string) => boolean) | undefined;
 }
 
 export function createThreadComposerActions(deps: ThreadComposerActionsDeps) {
-  const imports = new Map<string, { key: string; ended: Promise<void>; end: () => void }>();
+  const imports: ThreadImports = deps.imports ?? new Map();
 
   function trackImport(requestId: string, key: string): void {
     let end = () => {};
