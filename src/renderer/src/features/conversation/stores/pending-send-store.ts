@@ -4,7 +4,7 @@ import { currentText } from "@codebot/ui/text";
 import { createStore } from "solid-js";
 import { formatMessageTime } from "../../../app-message-projection";
 import { composerDraftKey } from "../conversation-keys";
-import type { ComposerDraft, ConversationTarget, SendMessageResult } from "../conversation-types";
+import type { ComposerDraft, ConversationProps, ConversationTarget, SendMessageResult } from "../conversation-types";
 
 export const PENDING_SEND_ID_PREFIX = "pending:";
 
@@ -27,6 +27,7 @@ export interface PendingSend {
   starting: boolean;
   interrupted: boolean;
   resent: boolean;
+  blocked: boolean;
   previewUrls: Readonly<Record<string, string>>;
 }
 
@@ -34,7 +35,9 @@ function revokePreviews(send: PendingSend): void {
   for (const url of Object.values(send.previewUrls)) URL.revokeObjectURL(url);
 }
 
-export type DeliverPendingSend = (send: PendingSend) => Promise<SendMessageResult>;
+type SendMessage = ConversationProps["onSendMessage"];
+
+export type DeliverPendingSend = (send: PendingSend, sender?: SendMessage) => Promise<SendMessageResult>;
 
 const RETRY_WINDOW_MS = 12 * 60 * 60 * 1000;
 
@@ -52,11 +55,23 @@ export function createPendingSendStore() {
   const queues = new Map<string, PendingSend[]>();
   const [sends, setSends] = createStore<Record<string, PendingSend[]>>({});
   const deliverers = new Map<string, DeliverPendingSend>();
+  const senders = new Map<string, SendMessage>();
   const connections = new Map<string, number>();
   const routes = new Map<string, { serverId: string; connection: number | undefined }>();
 
+  function forget(clientMessageId: string): void {
+    deliverers.delete(clientMessageId);
+    senders.delete(clientMessageId);
+    routes.delete(clientMessageId);
+  }
+
   function publish(key: string): void {
-    const queue = (queues.get(key) ?? []).map((send) => ({ ...send }));
+    const current = queues.get(key) ?? [];
+    const failedAt = current.findIndex((send) => send.state === "failed");
+    current.forEach((send, index) => {
+      send.blocked = send.state === "waiting" && failedAt >= 0 && index > failedAt;
+    });
+    const queue = current.map((send) => ({ ...send }));
     setSends((current) => {
       current[key] = queue;
     });
@@ -77,7 +92,7 @@ export function createPendingSendStore() {
     next.error = null;
     next.errorReference = null;
     publish(key);
-    void deliver({ ...next })
+    void deliver({ ...next }, senders.get(next.clientMessageId))
       .catch((error: unknown) => {
         const { t, errorDetails } = currentText();
         const fallback = t("chat.send.failed");
@@ -87,8 +102,7 @@ export function createPendingSendStore() {
       .then((result) => {
         if (find(key, next.clientMessageId) !== next) return;
         if ("messageId" in result) {
-          deliverers.delete(next.clientMessageId);
-          routes.delete(next.clientMessageId);
+          forget(next.clientMessageId);
           next.state = "sent";
           next.messageId = result.messageId;
           next.starting = !next.queued;
@@ -168,6 +182,7 @@ export function createPendingSendStore() {
       late: false,
       interrupted: false,
       resent: false,
+      blocked: false,
       previewUrls: {},
       clientMessageId: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
@@ -189,7 +204,7 @@ export function createPendingSendStore() {
     pump(key);
   }
 
-  function retry(target: ConversationTarget, clientMessageId: string): void {
+  function retry(target: ConversationTarget, clientMessageId: string, sender?: SendMessage): void {
     const key = composerDraftKey(target);
     const send = find(key, clientMessageId);
     if (send?.state !== "failed" || !send.retrySafe) return;
@@ -198,6 +213,7 @@ export function createPendingSendStore() {
       publish(key);
       return;
     }
+    if (sender) senders.set(clientMessageId, sender);
     send.state = "waiting";
     send.error = null;
     send.errorReference = null;
@@ -208,9 +224,8 @@ export function createPendingSendStore() {
   function remove(target: ConversationTarget, clientMessageId: string): PendingSend | undefined {
     const key = composerDraftKey(target);
     const send = find(key, clientMessageId);
-    if (send?.state !== "failed") return undefined;
-    deliverers.delete(clientMessageId);
-    routes.delete(clientMessageId);
+    if (!send || (send.state !== "failed" && !send.blocked)) return undefined;
+    forget(clientMessageId);
     revokePreviews(send);
     queues.set(
       key,
@@ -221,11 +236,10 @@ export function createPendingSendStore() {
     return send;
   }
 
-  function settle(target: ConversationTarget, drawnIds: ReadonlySet<string>): void {
+  function settle(target: ConversationTarget, clientMessageIds: ReadonlySet<string>): void {
     const key = composerDraftKey(target);
     const queue = queues.get(key) ?? [];
-    const drawn = (send: PendingSend) =>
-      send.state === "sent" && send.messageId !== null && drawnIds.has(send.messageId);
+    const drawn = (send: PendingSend) => send.state === "sent" && clientMessageIds.has(send.clientMessageId);
     if (!queue.some(drawn)) return;
     for (const send of queue) if (drawn(send)) revokePreviews(send);
     queues.set(

@@ -49,12 +49,11 @@ struct Host<'a> {
 }
 
 impl Host<'_> {
-    /// `streamingWrite(conversation.ensureSnapshot(agentId, publicThreadId), pending)`.
     fn streaming_write(&self, write: &Write) -> Result<Value, Failure> {
         let snapshot = self
             .host
             .conversation()
-            .with(self.host, |runtime| runtime.ensure_snapshot(&write.agent_id, Some(&write.thread_id)))
+            .with(self.host, |runtime| runtime.snapshot_of_message(&write.agent_id, &write.thread_id, &write.message_id))
             .and_then(|snapshot| snapshot)
             .map_err(|error| {
                 tracing::warn!(%error, "The snapshot of streamed text could not be read.");

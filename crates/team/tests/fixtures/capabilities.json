@@ -1774,6 +1774,21 @@
    "name": "remote-dev-servers-v1",
    "since": 10,
    "bootstrap": false
+  },
+  {
+   "name": "conversation-changes-v1",
+   "since": 10,
+   "bootstrap": false
+  },
+  {
+   "name": "agent-thread-opening-v1",
+   "since": 10,
+   "bootstrap": false
+  },
+  {
+   "name": "machine-usage-v1",
+   "since": 10,
+   "bootstrap": false
   }
  ],
  "limits": {
@@ -3495,7 +3510,10 @@
     "agent-background-stop-v1",
     "voice-server-v1",
     "remote-terminals-v1",
-    "remote-dev-servers-v1"
+    "remote-dev-servers-v1",
+    "conversation-changes-v1",
+    "agent-thread-opening-v1",
+    "machine-usage-v1"
    ]
   },
   {
@@ -3856,7 +3874,10 @@
     "agent-background-stop-v1",
     "voice-server-v1",
     "remote-terminals-v1",
-    "remote-dev-servers-v1"
+    "remote-dev-servers-v1",
+    "conversation-changes-v1",
+    "agent-thread-opening-v1",
+    "machine-usage-v1"
    ]
   },
   {
@@ -4217,7 +4238,10 @@
     "agent-background-stop-v1",
     "voice-server-v1",
     "remote-terminals-v1",
-    "remote-dev-servers-v1"
+    "remote-dev-servers-v1",
+    "conversation-changes-v1",
+    "agent-thread-opening-v1",
+    "machine-usage-v1"
    ]
   },
   {
@@ -4578,7 +4602,10 @@
     "agent-background-stop-v1",
     "voice-server-v1",
     "remote-terminals-v1",
-    "remote-dev-servers-v1"
+    "remote-dev-servers-v1",
+    "conversation-changes-v1",
+    "agent-thread-opening-v1",
+    "machine-usage-v1"
    ]
   }
  ],
@@ -4705,6 +4732,7 @@
     "chat-rewind-v1",
     "agent-background-stop-v1",
     "remote-dev-servers-v1",
+    "machine-usage-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -4879,6 +4907,7 @@
     "chat-rewind-v1",
     "agent-background-stop-v1",
     "remote-dev-servers-v1",
+    "machine-usage-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -5053,6 +5082,7 @@
     "chat-rewind-v1",
     "agent-background-stop-v1",
     "remote-dev-servers-v1",
+    "machine-usage-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -5269,6 +5299,7 @@
     "chat-rewind-v1",
     "agent-background-stop-v1",
     "remote-dev-servers-v1",
+    "machine-usage-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -5392,6 +5423,7 @@
     "chat-rewind-v1",
     "agent-background-stop-v1",
     "remote-dev-servers-v1",
+    "machine-usage-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ]
@@ -5518,6 +5550,7 @@
     "chat-rewind-v1",
     "agent-background-stop-v1",
     "remote-dev-servers-v1",
+    "machine-usage-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ],
@@ -5641,6 +5674,7 @@
     "chat-rewind-v1",
     "agent-background-stop-v1",
     "remote-dev-servers-v1",
+    "machine-usage-v1",
     "unknown-future-cap",
     "agent-runtime-snapshots"
    ]

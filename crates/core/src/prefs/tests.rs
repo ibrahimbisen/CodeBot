@@ -272,7 +272,7 @@ fn the_groups_route_other_servers_for_their_remote_branches() {
             assert!(routes_remote(channel), "{channel}");
         }
     }
-    assert_eq!(AGENT_ADMIN.len() + AGENT_INSTRUCTIONS.len() + REPLIES.len(), 48);
+    assert_eq!(AGENT_ADMIN.len() + AGENT_INSTRUCTIONS.len() + REPLIES.len(), 50);
     // `reveal` opens a folder on this computer (`payloadHandler`): no remote branch.
     assert!(!routes_remote("agent:instructions:reveal"));
     let folder = tempfile::tempdir().unwrap();
@@ -289,6 +289,39 @@ fn the_groups_route_other_servers_for_their_remote_branches() {
     assert_eq!(refused.message, super::texts::AGENT_PUBLISH_UNSUPPORTED);
     let unsupported = call("agent:admin:get-plan-card", json!({ "serverId": "team", "payload": "a1" })).unwrap_err();
     assert_eq!(unsupported.message, super::texts::AGENT_SETTINGS_UNSUPPORTED);
+}
+
+#[test]
+fn agents_open_threads_only_when_the_user_asks_until_the_user_changes_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let open = || {
+        Prefs::with_desktop(
+            folder.path(),
+            Arc::new(AppPreferences::new(folder.path().to_path_buf())),
+            AppServices::not_ready(),
+            Arc::new(RecordingDesktop::default()),
+        )
+    };
+    let call = |prefs: &Prefs, channel: &str, params: Value| prefs.answer(channel, &params, &|_, _| {}).unwrap();
+    let get = |prefs: &Prefs| call(prefs, "replies:get-thread-opening", json!({ "serverId": "local" })).unwrap();
+    let set = |prefs: &Prefs, payload: Value| {
+        call(prefs, "replies:set-thread-opening", json!({ "serverId": "local", "payload": payload }))
+    };
+    let prefs = open();
+    assert_eq!(get(&prefs), json!({ "opening": "when-asked" }));
+    assert!(prefs.threads_on_request());
+    assert_eq!(set(&prefs, json!({ "opening": "when-helpful" })).unwrap(), json!({ "opening": "when-helpful" }));
+    assert!(!prefs.threads_on_request());
+    for wrong in [json!({ "opening": "always" }), json!({}), json!(null)] {
+        assert_eq!(set(&prefs, wrong).unwrap_err().message, super::texts::THREAD_OPENING_INVALID);
+    }
+    let restarted = open();
+    assert_eq!(get(&restarted), json!({ "opening": "when-helpful" }));
+    assert!(!restarted.threads_on_request());
+    write(&folder.path().join("codebot-agent-thread-opening-v1.json"), r#"{"version":1,"opening":"always"}"#);
+    let damaged = open();
+    assert_eq!(get(&damaged), json!({ "opening": "when-asked" }));
+    assert!(damaged.threads_on_request());
 }
 
 #[test]

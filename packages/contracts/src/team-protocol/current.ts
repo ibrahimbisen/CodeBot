@@ -41,6 +41,7 @@ import { AGENT_TASK_UI_BLOCKS_CAPABILITY } from "./agent-task-ui-blocks-v1";
 import { AGENT_TASKS_CAPABILITY } from "./agent-tasks-v1";
 import { AGENT_THREAD_BRANCHES_CAPABILITY } from "./agent-thread-branches-v1";
 import { AGENT_THREAD_FILES_CAPABILITY } from "./agent-thread-files-v1";
+import { AGENT_THREAD_OPENING_CAPABILITY } from "./agent-thread-opening-v1";
 import { AGENT_THREAD_PAGES_CAPABILITY } from "./agent-thread-pages-v1";
 import { AGENT_THREAD_QUEUE_CAPABILITY } from "./agent-thread-queue-v1";
 import { AGENT_THREAD_READS_CAPABILITY } from "./agent-thread-reads-v1";
@@ -113,6 +114,7 @@ import { CONNECTORS_CAPABILITY } from "./connectors-v1";
 import { CONTEXT_COMPACT_CAPABILITY } from "./context-compact-v1";
 import { CONTEXT_RESET_CAPABILITY } from "./context-reset-v1";
 import { TEAM_CONTEXT_USAGE_CAPABILITY } from "./context-usage-v1";
+import { CONVERSATION_CHANGES_CAPABILITY } from "./conversation-changes-v1";
 import { CONVERSATION_FILE_SEARCH_CAPABILITY } from "./conversation-file-search-v1";
 import { CONVERSATION_UNREAD_FROM_CAPABILITY } from "./conversation-unread-from-v1";
 import { CRM_CAPABILITY } from "./crm-v1";
@@ -158,6 +160,7 @@ import { LOCAL_SERVERS_CAPABILITY } from "./local-servers-v1";
 import { MAC_APPS_LIMIT_CAPABILITY } from "./mac-apps-limit-v1";
 import { MACHINE_LOAD_CAPABILITY } from "./machine-load-v1";
 import { MACHINE_RESOURCES_CAPABILITY } from "./machine-resources-v1";
+import { MACHINE_USAGE_CAPABILITY } from "./machine-usage-v1";
 import { MCP_ACCESS_CAPABILITY } from "./mcp-access-v1";
 import { MCP_MANY_SERVERS_CAPABILITY } from "./mcp-many-servers-v1";
 import { MCP_SIGN_IN_APP_CAPABILITY } from "./mcp-sign-in-app-v1";
@@ -389,6 +392,7 @@ export {
   AGENT_TASKS_CAPABILITY,
   AGENT_THREAD_BRANCHES_CAPABILITY,
   AGENT_THREAD_FILES_CAPABILITY,
+  AGENT_THREAD_OPENING_CAPABILITY,
   AGENT_THREAD_PAGES_CAPABILITY,
   AGENT_THREAD_READS_CAPABILITY,
   AGENT_THREAD_REPLIES_CAPABILITY,
@@ -437,6 +441,7 @@ export {
   CONNECTORS_CAPABILITY,
   CONTEXT_COMPACT_CAPABILITY,
   CONTEXT_RESET_CAPABILITY,
+  CONVERSATION_CHANGES_CAPABILITY,
   CONVERSATION_FILE_SEARCH_CAPABILITY,
   CONVERSATION_UNREAD_FROM_CAPABILITY,
   CRM_CAPABILITY,
@@ -470,6 +475,7 @@ export {
   LOCAL_SERVERS_CAPABILITY,
   MAC_APPS_LIMIT_CAPABILITY,
   MACHINE_RESOURCES_CAPABILITY,
+  MACHINE_USAGE_CAPABILITY,
   MCP_ACCESS_CAPABILITY,
   MCP_MANY_SERVERS_CAPABILITY,
   MCP_SERVERS_CAPABILITY,
@@ -984,6 +990,9 @@ const TEAM_CAPABILITY_REGISTRY = [
   [VOICE_SERVER_CAPABILITY, V10],
   [REMOTE_TERMINALS_CAPABILITY, V10],
   [REMOTE_DEV_SERVERS_CAPABILITY, V10],
+  [CONVERSATION_CHANGES_CAPABILITY, V10],
+  [AGENT_THREAD_OPENING_CAPABILITY, V10],
+  [MACHINE_USAGE_CAPABILITY, V10],
 ] as const satisfies readonly (readonly [string, TeamCapabilityPlacement])[];
 
 export const TEAM_CURRENT_CAPABILITIES = TEAM_CAPABILITY_REGISTRY.map(([capability]) => capability);

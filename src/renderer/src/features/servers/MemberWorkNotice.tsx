@@ -5,6 +5,7 @@ import { ComposerNotice } from "@codebot/ui/features/conversation/ComposerNotice
 import { ComposerStackCard } from "@codebot/ui/features/conversation/ComposerStackCard";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createMemo, createSignal, onSettled, Show, untrack } from "solid-js";
+import { pollWhileVisible } from "../../poll-while-visible";
 import { type MemberWorkNoticeState, memberOfHost, memberWorkNotice } from "./member-work-notice";
 import { useServerSettings } from "./server-settings";
 
@@ -37,10 +38,7 @@ export function MemberWorkNotice(props: { server: ServerSummary | null | undefin
 
   createEffect(serverId, (id) => load(id));
 
-  onSettled(() => {
-    const timer = window.setInterval(() => load(untrack(serverId)), POLL_MS);
-    return () => window.clearInterval(timer);
-  });
+  onSettled(() => pollWhileVisible(() => load(untrack(serverId)), POLL_MS));
 
   const notice = createMemo<MemberWorkNoticeState>(() => (serverId() === null ? null : memberWorkNotice(status())));
   const open = (button: HTMLElement) => {

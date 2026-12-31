@@ -1,5 +1,7 @@
 import { Effect, Schema } from "effect";
 import { deriveSecret } from "../../server/crypto";
+import { endAccessStatements } from "./end-access";
+import { OWN_ACCOUNT_ISSUER } from "./identity-store";
 
 const STATE_NAME = "secret_key_check";
 const CHECK_LABEL = "codebot/account-service/key-check/v1";
@@ -39,18 +41,16 @@ export const checkSecretKey = Effect.fn("AccountKeyCheck.check")(function* (
   yield* storeCall(() =>
     database.batch([
       save,
-      database
-        .prepare(
-          `UPDATE auth_sessions SET revoked_at = ?
-           WHERE revoked_at IS NULL AND user_id IN (SELECT user_id FROM account_identities)`,
-        )
-        .bind(options.now),
+      ...endAccessStatements(database, { sql: "SELECT user_id FROM account_identities", binds: [] }, options.now),
+      // The key protects the refresh token of an identity provider. An own account has none, and its password still
+      // works, so it stays active: only a sign-in through a provider can open a blocked identity again.
       database
         .prepare(
           `UPDATE account_identities
-           SET status = 'blocked', blocked_reason = 'key_replaced', refresh_token_ciphertext = NULL, updated_at = ?`,
+           SET status = 'blocked', blocked_reason = 'key_replaced', refresh_token_ciphertext = NULL, updated_at = ?
+           WHERE issuer <> ?`,
         )
-        .bind(options.now),
+        .bind(options.now, OWN_ACCOUNT_ISSUER),
     ]),
   );
   return "replaced" as const;

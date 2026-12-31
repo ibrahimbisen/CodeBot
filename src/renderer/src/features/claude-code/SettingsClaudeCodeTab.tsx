@@ -28,7 +28,7 @@ import {
 } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
-import { createSignal, For, onSettled, Show } from "solid-js";
+import { createSignal, For, onCleanup, onSettled, Show } from "solid-js";
 import { useProjects } from "../projects/projects-context";
 import { useServers } from "../servers/servers-context";
 import {
@@ -36,6 +36,8 @@ import {
   type ClaudeCodeSection,
   type ClaudeCodeStore,
   createClaudeCodeStore,
+  type FileDraft,
+  type HookDraft,
   outputStyleTemplate,
 } from "./claude-code-store";
 
@@ -56,8 +58,11 @@ const BUILT_IN_STYLES = ["Explanatory", "Learning"];
 
 interface PendingConfirm {
   title: string;
-  run: () => Promise<void>;
+  confirmLabel?: string;
+  run: () => Promise<void> | void;
 }
+
+type ReplaceDraft = (dirty: boolean, run: () => void) => void;
 
 function scopeKey(scope: string): AppTextKey | null {
   return scope === "user" || scope === "project" || scope === "local" ? SCOPE_KEY[scope] : null;
@@ -108,6 +113,11 @@ export function SettingsClaudeCodeTab(): JSX.Element {
   onSettled(() => {
     void store.reload();
   });
+  onCleanup(store.keepDrafts);
+  const replaceDraft: ReplaceDraft = (dirty, run) => {
+    if (!dirty) run();
+    else setConfirm({ title: t("common.discardTitle"), confirmLabel: t("common.discardConfirm"), run });
+  };
   const settingsScopes = (): ClaudeSettingsScope[] => (store.state.project ? ["user", "project", "local"] : ["user"]);
   const fileScopes = (): ClaudeSettingsScope[] => (store.state.project ? ["user", "project"] : ["user"]);
 
@@ -129,7 +139,11 @@ export function SettingsClaudeCodeTab(): JSX.Element {
           <NativeSelect
             size="sm"
             value={store.state.project ?? ""}
-            onChange={(event) => store.setProject(event.currentTarget.value || null)}
+            onChange={(event) => {
+              const next = event.currentTarget.value || null;
+              event.currentTarget.value = store.state.project ?? "";
+              replaceDraft(store.hookDirty() || store.fileDirty(), () => store.setProject(next));
+            }}
           >
             <option value="">{t("claudeCode.project.none")}</option>
             <For each={projectFolders()}>{(project) => <option value={project.mainFolder}>{project.name}</option>}</For>
@@ -179,17 +193,29 @@ export function SettingsClaudeCodeTab(): JSX.Element {
         </SlidingTabs.List>
       </SlidingTabs.Root>
       <Show when={store.state.section === "hooks"}>
-        <HooksSection store={store} scopes={settingsScopes()} onConfirm={setConfirm} />
+        <HooksSection store={store} scopes={settingsScopes()} onConfirm={setConfirm} onReplaceDraft={replaceDraft} />
       </Show>
       <Show when={store.state.section === "plugins"}>
         <PluginsSection store={store} scopes={settingsScopes()} onConfirm={setConfirm} />
       </Show>
       <Show when={store.state.section === "agents"}>
-        <FilesSection store={store} kind="agent" scopes={fileScopes()} onConfirm={setConfirm} />
+        <FilesSection
+          store={store}
+          kind="agent"
+          scopes={fileScopes()}
+          onConfirm={setConfirm}
+          onReplaceDraft={replaceDraft}
+        />
       </Show>
       <Show when={store.state.section === "outputStyles"}>
         <OutputStyleChoice store={store} />
-        <FilesSection store={store} kind="outputStyle" scopes={fileScopes()} onConfirm={setConfirm} />
+        <FilesSection
+          store={store}
+          kind="outputStyle"
+          scopes={fileScopes()}
+          onConfirm={setConfirm}
+          onReplaceDraft={replaceDraft}
+        />
       </Show>
       <Text variant="caption" tone="muted">
         {t("claudeCode.backupNote")}
@@ -198,7 +224,7 @@ export function SettingsClaudeCodeTab(): JSX.Element {
         open={confirm() !== null}
         tone="destructive"
         title={confirm()?.title ?? ""}
-        confirmLabel={t("claudeCode.delete")}
+        confirmLabel={confirm()?.confirmLabel ?? t("claudeCode.delete")}
         pending={confirmPending()}
         onCancel={() => setConfirm(null)}
         onConfirm={async () => {
@@ -221,13 +247,16 @@ function HooksSection(props: {
   store: ClaudeCodeStore;
   scopes: ClaudeSettingsScope[];
   onConfirm: (confirm: PendingConfirm) => void;
+  onReplaceDraft: ReplaceDraft;
 }): JSX.Element {
   const { t } = useText();
   const state = props.store.state;
   const hooks = () => state.overview?.hooks ?? [];
   const events = () => state.overview?.hookEvents ?? [];
+  const openDraft = (draft: HookDraft) =>
+    props.onReplaceDraft(props.store.hookDirty(), () => props.store.setHookDraft(draft));
   const startNew = () =>
-    props.store.setHookDraft({
+    openDraft({
       original: null,
       scope: props.scopes.includes("project") ? "project" : "user",
       event: "PreToolUse",
@@ -236,7 +265,7 @@ function HooksSection(props: {
       timeout: "",
     });
   const startEdit = (hook: ClaudeHook) =>
-    props.store.setHookDraft({
+    openDraft({
       original: hook,
       scope: hook.scope,
       event: hook.event,
@@ -664,6 +693,7 @@ function FilesSection(props: {
   kind: ClaudeFileKind;
   scopes: ClaudeSettingsScope[];
   onConfirm: (confirm: PendingConfirm) => void;
+  onReplaceDraft: ReplaceDraft;
 }): JSX.Element {
   const { t } = useText();
   const state = props.store.state;
@@ -671,9 +701,11 @@ function FilesSection(props: {
     (props.kind === "agent" ? state.overview?.agents : state.overview?.outputStyles) ?? [];
   const title = () => t(props.kind === "agent" ? "claudeCode.section.agents" : "claudeCode.section.outputStyles");
   const draft = () => (state.fileDraft?.kind === props.kind ? state.fileDraft : null);
+  const openDraft = (next: FileDraft) =>
+    props.onReplaceDraft(props.store.fileDirty(), () => props.store.setFileDraft(next));
   const startNew = () => {
     const name = props.kind === "agent" ? "my-agent" : "my-style";
-    props.store.setFileDraft({
+    openDraft({
       kind: props.kind,
       original: null,
       scope: props.scopes.includes("project") ? "project" : "user",
@@ -771,7 +803,7 @@ function FilesSection(props: {
                     variant="ghost"
                     disabled={state.busy}
                     onClick={() =>
-                      props.store.setFileDraft({
+                      openDraft({
                         kind: props.kind,
                         original: file,
                         scope: file.scope,

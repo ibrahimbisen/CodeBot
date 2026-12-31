@@ -13,6 +13,7 @@ use codebot_host::api_routes::agents::{AttachmentOwners, Caller, TeamAgentApi};
 use codebot_host::api_routes::app_calls::TeamAppCalls;
 use codebot_host::api_routes::browser::{ControlEnded, StartedView, TabAction, TabHolder, TeamBrowser, ViewEvent, ViewOptions};
 use codebot_host::api_routes::live_voice::TeamLiveVoice;
+use codebot_host::api_routes::machine_usage::{ComputerUse, Division, TeamMachineUsage, UsedBy};
 use codebot_host::api_routes::remote_tools::{DEV_SERVERS_CAPABILITY, StartedServer, TERMINALS_CAPABILITY, TeamDevServers};
 use codebot_host::api_routes::voice_server::TeamVoiceServer;
 use codebot_host::api_server::LoopbackTeamApi;
@@ -1291,6 +1292,26 @@ impl Setup {
         assert_eq!(opened.0, 200, "{}", opened.1);
     }
 
+    fn own_people(&self, link: Arc<Link>) -> Arc<HostService> {
+        let service = HostService::new(HostConfig {
+            store: self.api.store(),
+            services: codebot_app_services::AppServices::not_ready(),
+            policy: None,
+            ports: HostPorts {
+                screen: Arc::new(IdleRemoteScreen::new("darwin", false, false, None)),
+                api: self.api.clone(),
+                webrtc: Some(link),
+                browser: Arc::new(NoBrowser),
+                locked: None,
+                members: Arc::new(NoMemberStores),
+            },
+            options: HostOptions { local_development_host: true, ..HostOptions::default() },
+            on_status: None,
+        });
+        self.api.attach(&service);
+        service
+    }
+
     fn records_of(&self, who: &str) -> Vec<&'static str> {
         let records = self.records.lock().unwrap();
         records.iter().filter(|record| record.member_id == self.ids[who]).map(|record| record.action.kind()).collect()
@@ -1302,6 +1323,7 @@ impl Setup {
 async fn a_person_without_the_right_loses_the_terminal_and_the_dev_servers_at_once() {
     for (method, body) in [("DELETE", None), ("PATCH", Some(json!({ "role": "member" }))), ("PATCH", Some(json!({ "disabled": true })))] {
         let setup = setup().await;
+        let _service = setup.own_people(Arc::default());
         setup.let_admins_use_the_tools();
         setup.open_terminal("admin").await;
         let start = json!({ "cwd": "/w", "command": "bun run dev" });
@@ -1370,21 +1392,7 @@ async fn a_change_on_a_host_with_its_own_people_closes_the_connection_of_the_per
         setup.let_admins_use_the_tools();
         let store = setup.api.store();
         let link = Arc::new(Link::default());
-        let service = HostService::new(HostConfig {
-            store: store.clone(),
-            services: codebot_app_services::AppServices::not_ready(),
-            policy: None,
-            ports: HostPorts {
-                screen: Arc::new(IdleRemoteScreen::new("darwin", false, false, None)),
-                api: setup.api.clone(),
-                webrtc: Some(link.clone()),
-                browser: Arc::new(NoBrowser),
-                locked: None,
-                members: Arc::new(NoMemberStores),
-            },
-            options: HostOptions { local_development_host: true, ..HostOptions::default() },
-            on_status: None,
-        });
+        let service = setup.own_people(link.clone());
         let connected = store
             .lock()
             .open_remote_session(RemoteSessionInput {
@@ -1447,4 +1455,42 @@ async fn only_an_owner_or_an_admin_uses_the_voice_server_of_this_computer() {
     assert_eq!(setup.send("owner", "POST", "/v1/voice-server/speak", Some(speak)).await, (200, "RIFF".to_string()));
     assert_eq!(setup.send("owner", "POST", "/v1/voice-server/speak", Some(json!({ "text": " " }))).await.0, 400);
     assert_eq!(*voice.0.lock().unwrap(), ["transcribe 2 tr", "speak Good morning"]);
+}
+
+struct OwnMachineUsage;
+
+impl TeamMachineUsage for OwnMachineUsage {
+    fn usage(&self) -> BoxFuture<'_, Option<Arc<ComputerUse>>> {
+        let parts = [
+            (UsedBy::Agent(OPEN.into()), 0.2),
+            (UsedBy::Agent(CLOSED.into()), 0.3),
+            (UsedBy::Shared([OPEN.to_string(), CLOSED.to_string()].into()), 0.1),
+            (UsedBy::App, 0.05),
+            (UsedBy::Rest, 0.15),
+            (UsedBy::Free, 0.2),
+        ];
+        let programs = [("Xcode".to_string(), 0.1)].into();
+        let cpu = Some(Division { parts: parts.into(), programs });
+        Box::pin(async { Some(Arc::new(ComputerUse { cpu, memory: None, memory_total_bytes: Some(16) })) })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_reads_the_use_of_the_computer_without_closed_agents_and_programs() {
+    let setup = setup().await;
+    let route = "/v1/host/machine/usage";
+    assert_eq!(setup.send("owner", "POST", route, Some(json!({}))).await.0, 400, "the use is not served");
+    setup.api.routes().set_machine_usage(Arc::new(OwnMachineUsage));
+    for who in ["owner", "chatter", "viewer", "outsider"] {
+        let (code, body) = setup.send(who, "POST", route, Some(json!({}))).await;
+        assert_eq!(code, 200, "{who}: {body}");
+        let answer: Value = serde_json::from_str(&body).unwrap();
+        let parts = answer["cpu"]["parts"].as_array().unwrap();
+        assert_eq!(parts.iter().filter_map(|part| part["share"].as_u64()).sum::<u64>(), 10_000, "{who}");
+        let share = |kind: &str| parts.iter().find(|part| part["kind"] == kind).and_then(|part| part["share"].as_u64());
+        assert_eq!(body.contains(CLOSED), who != "outsider", "{who}: {body}");
+        assert_eq!(body.contains("Xcode"), who == "owner", "{who}: {body}");
+        let (shared, others) = if who == "outsider" { (None, Some(4_000)) } else { (Some(1_000), None) };
+        assert_eq!((share("shared"), share("other-agents")), (shared, others), "{who}");
+    }
 }

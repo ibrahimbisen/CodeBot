@@ -33,6 +33,7 @@ the Team API). Server mode uses this path and adds no second one.
 | Terminals of the server | `remote-terminals-v1` | `crates/host/src/api_routes/remote_tools.rs` | `crates/core/src/channels/remote_tools.rs` |
 | Dev servers of the server, and their pages in the browser panel | `remote-dev-servers-v1` | `crates/host/src/api_routes/remote_tools.rs` | `crates/core/src/channels/remote_tools.rs` |
 | Working style | `working-style-v1` | `route-working-style.ts` | `reply-handlers.ts` |
+| Agents may open threads | `agent-thread-opening-v1` | `crates/host/src/api_routes/agent_settings.rs` | `crates/core/src/prefs/remote.rs` |
 | Folder lock level | `projects-v1` (access level of the project) | enforced by the engine on the server | none needed |
 | Status of the engine and usage | existing `/v1/agents/status` and usage routes | existing | existing |
 
@@ -302,6 +303,8 @@ answers or live events.
   of the member's own accounts, signs in an own account and removes it; an owner or admin reads the overview, changes
   the rule and stops the members' turns. The machine load (`machine-load-v1`) answers an owner or admin, and a member
   while the rule lends this computer to the member (`crates/host/src/api_routes/host_borrow.rs`).
+- The use of this computer by agent (`machine-usage-v1`) answers each member. A member gets no program names, and only
+  the names of agents that this member can see (`crates/host/src/api_routes/machine_usage.rs`).
 - The sign-in relay of the provider accounts (`provider-account-relay-v2`, and `-v1` for Codex and Claude): the
   sign-in runs on the Mac in the account's own CLI home, but its page opens on the device of the person (computer or
   phone). The client catches the answer of the page on its own loopback address and sends it back; the Mac gives it

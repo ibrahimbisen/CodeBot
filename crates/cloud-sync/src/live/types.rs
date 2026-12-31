@@ -2,6 +2,9 @@ use crate::dav::{Failure, Head, List, LiveFile};
 use crate::live::file::Storage;
 use async_trait::async_trait;
 use std::sync::Arc;
+use std::time::Duration;
+
+pub const HIDDEN_POLL: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Status {
@@ -41,6 +44,9 @@ pub trait AppPage: Send + Sync {
     async fn editing(&self) -> bool;
     async fn try_live(&self, next: &Storage, previous: &Storage) -> TryLive;
     async fn ui_state(&self) -> Option<String>;
+    async fn hidden(&self) -> bool {
+        false
+    }
 }
 
 #[async_trait]
@@ -48,6 +54,9 @@ pub trait DocPage: Send + Sync {
     async fn load(&self, text: &str, editable: bool, title: &str) -> Result<(), Failure>;
     async fn remote(&self, text: &str) -> Result<(), Failure>;
     async fn serialize(&self) -> Result<Option<String>, Failure>;
+    async fn hidden(&self) -> bool {
+        false
+    }
 }
 
 #[async_trait]

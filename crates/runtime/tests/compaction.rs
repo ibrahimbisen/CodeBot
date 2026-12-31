@@ -374,6 +374,7 @@ async fn traces_match_ts_under_fake_clock() {
         let options = CompactionOptions {
             timeout_ms: trace["options"]["timeoutMs"].as_f64(),
             cache_expiry_delay_ms: trace["options"]["cacheExpiryDelayMs"].as_f64(),
+            usage_change_delay_ms: None,
         };
         let runner = CompactionRunner::new(host, directory, clock.clone(), options);
         let mut shape = trace["first"]["queries"].clone();
@@ -666,6 +667,38 @@ async fn aborted_request_releases_the_reservation() {
     flush().await;
     assert_eq!(codes(&world.take_log()), vec!["changed", "drain"]);
     assert!(!runner.requested("t1"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn many_token_counts_make_one_status_change() {
+    use tokio_util::sync::CancellationToken;
+    let world = simple_world();
+    let directory = Arc::new(Directory { clients: HashMap::new(), world: world.clone() });
+    let runner = CompactionRunner::new(
+        Arc::new(Host { world: world.clone() }),
+        directory,
+        Arc::new(codebot_runtime::service_clock::TokioClock::new()),
+        CompactionOptions { usage_change_delay_ms: Some(5_000.0), ..CompactionOptions::default() },
+    );
+    let cancel = CancellationToken::new();
+    let pump = tokio::spawn({
+        let runner = runner.clone();
+        let cancel = cancel.clone();
+        async move { runner.run(cancel).await }
+    });
+    let changes = |log: Vec<Value>| codes(&log).iter().filter(|code| *code == "changed").count();
+    for count in 0..20 {
+        let usage = json!({ "tokenUsage": { "last": { "totalTokens": 10_000 + count }, "modelContextWindow": 200_000 } });
+        runner.update_budget("t1", &usage, Some("a1"));
+        tokio::time::advance(Duration::from_millis(100)).await;
+        flush().await;
+    }
+    assert_eq!(changes(world.take_log()), 0);
+    tokio::time::advance(Duration::from_millis(3_100)).await;
+    flush().await;
+    assert_eq!(changes(world.take_log()), 1);
+    cancel.cancel();
+    pump.await.unwrap();
 }
 
 /// Claude manages its own compaction (`native`): `/compact` of a person reaches it, the automatic path does not.

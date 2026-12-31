@@ -29,7 +29,14 @@ const SHUTDOWN_GRACE: Duration = Duration::from_millis(1_500);
 const FAST_PORT_CHECKS: u32 = 30;
 const FAST_PORT_INTERVAL: Duration = Duration::from_secs(1);
 const SLOW_PORT_INTERVAL: Duration = Duration::from_secs(5);
+const SETTLED_PORT_CHECKS: u32 = 6;
+const PORTLESS_CHECKS: u32 = 120;
+const OUTPUT_PORT_INTERVAL: Duration = Duration::from_secs(15);
+const QUIET_PORT_INTERVAL: Duration = Duration::from_secs(60);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+#[cfg(not(any(windows, target_os = "linux")))]
+const PORT_PROBE_TIMEOUT: Duration = Duration::from_secs(12);
+const PORT_ANSWER_TIMEOUT: Duration = Duration::from_millis(500);
 const ADOPTED_POLL: Duration = Duration::from_millis(500);
 const ADOPT_EARLY_MS: u64 = 5_000;
 const ADOPT_LATE_MS: u64 = 120_000;
@@ -56,7 +63,9 @@ struct Server {
     status: &'static str,
     pid: Option<u32>,
     ports: Vec<u16>,
+    known_ports: BTreeSet<u16>,
     log_ports: BTreeSet<u16>,
+    news: PortNews,
     lsof_works: bool,
     started_at: u64,
     exit_code: Option<i32>,
@@ -69,6 +78,45 @@ struct Server {
     path_source: PathSource,
     /// The root page of the first port was checked for a folder list.
     probed: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+struct PortNews {
+    output: bool,
+    new_port: bool,
+}
+
+#[derive(Default)]
+struct PortWatch {
+    checks: u32,
+    equal: u32,
+    waited: Duration,
+    has_ports: bool,
+}
+
+impl PortWatch {
+    fn tick(&self) -> Duration {
+        if self.checks < FAST_PORT_CHECKS { FAST_PORT_INTERVAL } else { SLOW_PORT_INTERVAL }
+    }
+
+    fn due(&mut self, news: PortNews) -> bool {
+        self.waited += self.tick();
+        let settled = if self.has_ports { SETTLED_PORT_CHECKS } else { PORTLESS_CHECKS };
+        let quiet = if news.output { OUTPUT_PORT_INTERVAL } else { QUIET_PORT_INTERVAL };
+        self.checks < FAST_PORT_CHECKS || news.new_port || self.equal < settled || self.waited >= quiet
+    }
+
+    fn checked(&mut self, changed: bool, has_ports: bool) {
+        self.checks = self.checks.saturating_add(1);
+        self.equal = if changed { 0 } else { self.equal.saturating_add(1) };
+        self.waited = Duration::ZERO;
+        self.has_ports = has_ports;
+    }
+
+    fn failed(&mut self) {
+        self.checks = self.checks.saturating_add(1);
+        self.equal = 0;
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -599,8 +647,10 @@ impl DevServers {
                     started_by: entry.started_by,
                     status: "running",
                     pid: Some(entry.pid),
+                    known_ports: entry.ports.iter().copied().collect(),
                     ports: entry.ports,
                     log_ports: BTreeSet::new(),
+                    news: PortNews::default(),
                     lsof_works: true,
                     started_at: entry.started_at,
                     exit_code: None,
@@ -759,7 +809,9 @@ impl DevServers {
                 status: "starting",
                 pid: None,
                 ports: Vec::new(),
+                known_ports: BTreeSet::new(),
                 log_ports: BTreeSet::new(),
+                news: PortNews::default(),
                 lsof_works: true,
                 started_at: now_ms(),
                 exit_code: None,
@@ -895,8 +947,9 @@ impl DevServers {
             let mut servers = self.lock();
             let Some(server) = servers.get_mut(id).filter(|server| server.generation == generation) else { return };
             server.append(text);
+            server.news.output = true;
             for port in ports_in_text(text) {
-                server.log_ports.insert(port);
+                server.news.new_port |= server.log_ports.insert(port);
                 if !server.lsof_works && !server.ports.contains(&port) {
                     server.ports.push(port);
                     server.ports.sort_unstable();
@@ -911,19 +964,23 @@ impl DevServers {
     }
 
     async fn watch_ports(&'static self, id: &str, generation: u64, pid: u32) {
-        let mut checks = 0_u32;
+        let mut watch = PortWatch::default();
         loop {
-            let interval = if checks < FAST_PORT_CHECKS { FAST_PORT_INTERVAL } else { SLOW_PORT_INTERVAL };
-            tokio::time::sleep(interval).await;
-            checks = checks.saturating_add(1);
-            let alive = self
-                .lock()
-                .get(id)
-                .is_some_and(|server| server.generation == generation && server.running() && !server.stopping);
-            if !alive {
-                return;
+            tokio::time::sleep(watch.tick()).await;
+            {
+                let mut servers = self.lock();
+                let alive = servers
+                    .get_mut(id)
+                    .filter(|server| server.generation == generation && server.running() && !server.stopping);
+                let Some(server) = alive else { return };
+                if !watch.due(server.news) {
+                    continue;
+                }
+                server.news = PortNews::default();
             }
             let found = listening_ports(pid).await;
+            let guessed = if found.is_none() { self.guessed_ports(id, generation).await } else { Vec::new() };
+            let readable = found.is_some();
             let mut changed = false;
             if let Some(server) = self.lock().get_mut(id).filter(|server| server.generation == generation) {
                 if !server.running() {
@@ -932,16 +989,27 @@ impl DevServers {
                 let ports = match found {
                     Some(ports) => {
                         server.lsof_works = true;
+                        if !ports.is_empty() {
+                            server.known_ports = ports.iter().copied().collect();
+                        }
                         ports
                     }
                     None => {
+                        if server.lsof_works {
+                            tracing::warn!(id, "The ports of a dev server could not be read.");
+                        }
                         server.lsof_works = false;
-                        server.log_ports.iter().copied().collect()
+                        server.log_ports.iter().copied().chain(guessed).collect::<BTreeSet<u16>>().into_iter().collect()
                     }
                 };
                 if ports != server.ports {
                     server.ports = ports;
                     changed = true;
+                }
+                if readable {
+                    watch.checked(changed, !server.ports.is_empty());
+                } else {
+                    watch.failed();
                 }
             }
             if changed {
@@ -958,6 +1026,11 @@ impl DevServers {
                 tokio::spawn(async move { self.probe(&id, generation).await });
             }
         }
+    }
+
+    async fn guessed_ports(&self, id: &str, generation: u64) -> Vec<u16> {
+        let known = self.lock().get(id).filter(|server| server.generation == generation).map(|server| server.known_ports.clone());
+        answering_ports(known.unwrap_or_default()).await
     }
 
     fn signal_tree(pid: u32, tree: &[u32], hard: bool) {
@@ -1131,6 +1204,7 @@ impl DevServers {
     }
 
     pub async fn restart_for(&'static self, id: &str, person: Option<String>) -> Result<Value, String> {
+        let known: Option<BTreeSet<u16>> = self.lock().get(id).filter(|server| !server.ports.is_empty()).map(|server| server.ports.iter().copied().collect());
         self.stop(id).await?;
         let generation = {
             let mut servers = self.lock();
@@ -1140,7 +1214,11 @@ impl DevServers {
             server.status = "starting";
             server.pid = None;
             server.ports.clear();
+            if let Some(known) = known {
+                server.known_ports = known;
+            }
             server.log_ports.clear();
+            server.news = PortNews::default();
             server.exit_code = None;
             server.stopping = false;
             server.probed = false;
@@ -1212,6 +1290,20 @@ impl DevServers {
     }
 }
 
+async fn answering_ports(known: BTreeSet<u16>) -> Vec<u16> {
+    let mut found = Vec::new();
+    for port in known {
+        for host in ["127.0.0.1", "::1"] {
+            let answer = tokio::time::timeout(PORT_ANSWER_TIMEOUT, tokio::net::TcpStream::connect((host, port))).await;
+            if matches!(answer, Ok(Ok(_))) {
+                found.push(port);
+                break;
+            }
+        }
+    }
+    found
+}
+
 fn process_alive(pid: u32) -> bool {
     #[cfg(unix)]
     {
@@ -1254,10 +1346,14 @@ async fn process_started_near(pid: u32, started_at: u64) -> bool {
 }
 
 async fn run_probe(program: &str, args: &[&str]) -> Option<(Option<i32>, String)> {
+    run_probe_within(PROBE_TIMEOUT, program, args).await
+}
+
+async fn run_probe_within(limit: Duration, program: &str, args: &[&str]) -> Option<(Option<i32>, String)> {
     let mut command = tokio::process::Command::new(program);
     codebot_bridge::process::hide_console(command.as_std_mut());
     let output = tokio::time::timeout(
-        PROBE_TIMEOUT,
+        limit,
         command
             .args(args)
             .env("LC_ALL", "C")
@@ -1279,15 +1375,22 @@ async fn process_tree(root: u32) -> Vec<u32> {
 
 #[cfg(not(windows))]
 async fn process_tree(root: u32) -> Vec<u32> {
-    let Some((_, table)) = run_probe("ps", &["-A", "-o", "pid=,ppid=,pgid="]).await else { return vec![root] };
-    let rows: Vec<(u32, u32, u32)> = table
+    let Some((_, table)) = run_probe("ps", &PROCESS_TABLE).await else { return vec![root] };
+    descendants(root, &process_rows(&table))
+}
+
+#[cfg(not(windows))]
+const PROCESS_TABLE: [&str; 3] = ["-A", "-o", "pid=,ppid=,pgid="];
+
+#[cfg(not(windows))]
+fn process_rows(table: &str) -> Vec<(u32, u32, u32)> {
+    table
         .lines()
         .filter_map(|line| {
             let mut parts = line.split_whitespace().map(|part| part.parse::<u32>().ok());
             Some((parts.next()??, parts.next()??, parts.next()??))
         })
-        .collect();
-    descendants(root, &rows)
+        .collect()
 }
 
 /// The listening TCP ports of `tree` in the text of `netstat -ano`. A listening row has no peer (`0.0.0.0:0` or
@@ -1331,9 +1434,10 @@ async fn listening_ports(root: u32) -> Option<Vec<u16>> {
 
 #[cfg(not(any(windows, target_os = "linux")))]
 async fn listening_ports(root: u32) -> Option<Vec<u16>> {
-    let tree = process_tree(root).await;
+    let (Some(0), table) = run_probe_within(PORT_PROBE_TIMEOUT, "ps", &PROCESS_TABLE).await? else { return None };
+    let tree = descendants(root, &process_rows(&table));
     let pids = tree.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-    let (code, text) = run_probe("lsof", &["-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-p", &pids, "-Fn"]).await?;
+    let (code, text) = run_probe_within(PORT_PROBE_TIMEOUT, "lsof", &["-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-p", &pids, "-Fn"]).await?;
     if !matches!(code, Some(0 | 1)) {
         return None;
     }
@@ -1347,8 +1451,57 @@ async fn listening_ports(root: u32) -> Option<Vec<u16>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProcessConfinement, SavedServer};
+    use super::{PortNews, PortWatch, ProcessConfinement, SLOW_PORT_INTERVAL, SavedServer};
     use serde_json::json;
+    use std::time::Duration;
+
+    fn port_checks(watch: &mut PortWatch, time: Duration, news: PortNews) -> u32 {
+        let (mut spent, mut checks) = (Duration::ZERO, 0);
+        while spent < time {
+            spent += watch.tick();
+            if watch.due(news) {
+                watch.checked(false, true);
+                checks += 1;
+            }
+        }
+        checks
+    }
+
+    #[test]
+    fn a_quiet_dev_server_gets_few_port_checks() {
+        let mut watch = PortWatch::default();
+        let quiet = PortNews::default();
+        assert_eq!(port_checks(&mut watch, Duration::from_secs(30), quiet), 30);
+        assert_eq!(port_checks(&mut watch, Duration::from_secs(600), quiet), 10);
+        let busy = PortNews { output: true, new_port: false };
+        assert_eq!(port_checks(&mut watch, Duration::from_secs(600), busy), 40);
+        assert!(watch.due(PortNews { output: true, new_port: true }));
+        watch.checked(true, true);
+        assert!(watch.due(quiet));
+    }
+
+    #[test]
+    fn ports_that_could_not_be_read_are_read_again_soon() {
+        let mut watch = PortWatch::default();
+        let quiet = PortNews::default();
+        assert_eq!(port_checks(&mut watch, Duration::from_secs(30), quiet), 30);
+        assert!(!watch.due(quiet), "the ports are settled");
+        for _ in 0..20 {
+            watch.failed();
+            assert!(watch.due(quiet));
+            assert_eq!(watch.tick(), SLOW_PORT_INTERVAL);
+        }
+        assert_eq!(port_checks(&mut watch, Duration::from_secs(60), quiet), 6);
+    }
+
+    #[test]
+    fn a_dev_server_without_a_port_is_checked_often_at_first() {
+        let mut watch = PortWatch::default();
+        for _ in 0..100 {
+            assert!(watch.due(PortNews::default()));
+            watch.checked(false, false);
+        }
+    }
 
     #[test]
     fn a_saved_server_keeps_the_sandbox_of_its_agent() {
@@ -1389,6 +1542,15 @@ mod tests {
         servers.restart_for(&id, Some("ben".into())).await.unwrap();
         assert!(servers.starters().is_empty(), "a restart from another device does not take the server");
         servers.stop(&id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_known_port_counts_only_while_a_server_answers_on_it() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let open = listener.local_addr().unwrap().port();
+        assert_eq!(super::answering_ports([open].into()).await, [open]);
+        drop(listener);
+        assert!(super::answering_ports([open].into()).await.is_empty());
     }
 
     #[test]

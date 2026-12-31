@@ -37,6 +37,7 @@ pub mod files;
 pub mod folders;
 pub mod hidden_view;
 pub mod host_borrow;
+pub mod machine_usage;
 pub mod markers;
 pub mod host_identity;
 pub mod host_more;
@@ -259,6 +260,7 @@ pub struct RouteServices {
     voice_server: OnceLock<Arc<dyn voice_server::TeamVoiceServer>>,
     remote_tools: OnceLock<Arc<crate::remote_tools::RemoteTools>>,
     dev_servers: OnceLock<Arc<dyn remote_tools::TeamDevServers>>,
+    machine_usage: OnceLock<Arc<dyn machine_usage::TeamMachineUsage>>,
     screen: OnceLock<Arc<crate::remote_screen::RemoteScreenGateway>>,
     mcp_sign_ins: Arc<host_sign_in::HostSignInPages>,
     host_sign_ins: OnceLock<Arc<dyn host_sign_in::TeamHostSignIns>>,
@@ -502,6 +504,10 @@ impl RouteServices {
         let _ = self.velm.set(velm);
     }
 
+    pub fn set_machine_usage(&self, usage: Arc<dyn machine_usage::TeamMachineUsage>) {
+        let _ = self.machine_usage.set(usage);
+    }
+
     pub fn set_voice_server(&self, voice: Arc<dyn voice_server::TeamVoiceServer>) {
         let _ = self.voice_server.set(voice);
     }
@@ -725,6 +731,9 @@ impl RouteServices {
                 served.insert(remote_tools::DEV_SERVERS_CAPABILITY.to_string());
             }
         }
+        if self.machine_usage.get().is_some() {
+            served.insert(machine_usage::CAPABILITY.to_string());
+        }
         if self.member_prefs.get().is_some() {
             served.insert(member_prefs::LEVELS_CAPABILITY.to_string());
             served.insert(member_prefs::PINS_CAPABILITY.to_string());
@@ -935,6 +944,9 @@ impl RouteServices {
         }
         let host_browser = self.browser.get().map(|gateway| gateway.port());
         if let Some(answer) = remote_tools::route_dev_servers(request, tools, self.dev_servers.get(), host_browser, view).await? {
+            return Ok(Some(answer));
+        }
+        if let Some(answer) = machine_usage::route_machine_usage(request, self.machine_usage.get(), view).await? {
             return Ok(Some(answer));
         }
         if let Some(answer) = slash_commands::route_slash_commands(request, app, view).await? {

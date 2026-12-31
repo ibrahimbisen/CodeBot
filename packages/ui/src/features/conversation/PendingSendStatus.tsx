@@ -1,10 +1,11 @@
-import { ErrorReference, IconButton, Pencil, RotateCcw, TriangleAlert, X } from "@codebot/ui";
+import { Clock3, ErrorReference, IconButton, Pencil, RotateCcw, TriangleAlert, X } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { Show } from "solid-js";
 
 export interface PendingSendStatusProps {
   state: "waiting" | "sending" | "failed";
+  blocked?: boolean;
   error?: string | null;
   errorReference?: string | null;
   updateRequired?: boolean;
@@ -27,9 +28,13 @@ export function PendingSendStatus(props: PendingSendStatusProps): JSX.Element {
           <Show when={props.error}>{(error) => <span class="pending-send-error">{error()}</span>}</Show>
           <ErrorReference reference={props.errorReference ?? null} />
         </Show>
+        <Show when={props.blocked}>
+          <Clock3 aria-hidden="true" />
+          {t("chat.send.blocked")}
+        </Show>
       </span>
-      <Show when={failed()}>
-        <Show when={props.retrySafe && !props.updateRequired}>
+      <Show when={failed() || props.blocked}>
+        <Show when={failed() && props.retrySafe && !props.updateRequired}>
           <IconButton variant="ghost" size="icon-xs" label={t("common.retry")} onClick={() => props.onRetry()}>
             <RotateCcw aria-hidden="true" />
           </IconButton>

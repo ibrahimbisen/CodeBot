@@ -1681,6 +1681,7 @@ dependencies = [
  "tracing",
  "user-idle",
  "windows 0.61.3",
+ "x11rb",
  "zbus 5.19.0",
 ]
 
@@ -1998,6 +1999,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tower",
+ "tracing",
  "unicode-normalization",
  "url",
  "uuid",

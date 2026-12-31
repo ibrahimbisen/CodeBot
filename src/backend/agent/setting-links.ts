@@ -37,6 +37,18 @@ const SETTING_LINKS: Record<SettingLinkId, SettingLinkEntry> = {
     about: "Show or hide the steps and tool calls of an agent in the chat.",
     words: "tool calls thinking progress activity details verbose hide",
   },
+  "general.working-style": {
+    title: "Working style",
+    place: `${APP} > General`,
+    about: "The text that tells agents how to work: hand out tasks and keep the chat free. You can change it.",
+    words: "manager delegate subagents background instructions behavior autonomy",
+  },
+  "general.agent-threads": {
+    title: "Agents may open threads",
+    place: `${APP} > General`,
+    about: "Let agents open threads only when you ask, or also when they think it helps.",
+    words: "thread task start open subagents delegate permission allow stop",
+  },
   "general.compact-message-actions": {
     title: "Compact message actions",
     place: `${APP} > General`,

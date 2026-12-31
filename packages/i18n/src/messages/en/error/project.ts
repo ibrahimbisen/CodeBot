@@ -7,6 +7,9 @@ export const messages = defineMessages("error.project", {
   "error.project.replyFailed": "The server could not save the reply rule. Try again.",
   "error.project.workingStyleUnsupported": "This server does not have the working style setting. Update the server.",
   "error.project.workingStyleInvalid": "The working style must be a text of at most 8,000 characters.",
+  "error.project.threadOpeningUnsupported":
+    "This server does not have the setting for opening threads. Update the server.",
+  "error.project.threadOpeningInvalid": "Choose when agents may open threads.",
   "error.project.notFound": "This project no longer exists.",
   "error.project.archived": "This project is archived. Restore it first.",
   "error.project.nameRequired": "Give the project a name.",

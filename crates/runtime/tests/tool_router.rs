@@ -31,6 +31,7 @@ impl RouterHost for Host {
         Gate {
             features: HashMap::from([("routines".to_string(), self.routines_on)]),
             browser: false,
+            ..Gate::default()
         }
     }
     fn redact_mcp(&self, text: &str) -> String {
