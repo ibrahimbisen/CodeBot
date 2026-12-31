@@ -86,6 +86,10 @@ impl ApprovalPorts for HostPorts<'_> {
         crate::conversation::agent_for_thread(self.host, thread_id)
     }
 
+    fn subagent_parent(&mut self, child_thread_id: &str) -> Option<Value> {
+        stand_in::codex_subagent_parent(self.host, child_thread_id)
+    }
+
     fn public_thread_id(&mut self, agent_id: &str, thread_id: &str) -> String {
         stand_in::public_thread_id(self.host, agent_id, thread_id)
     }

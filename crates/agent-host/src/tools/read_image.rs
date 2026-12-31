@@ -107,10 +107,10 @@ fn read_opened(mut file: std::fs::File) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn read_file(env: &HostEnv, sender: &str, path: &str) -> Result<Vec<u8>, String> {
+fn open_file(env: &HostEnv, sender: &str, path: &str) -> Result<std::fs::File, String> {
     if env.host().member_of_agent(sender).is_some() {
         let source = super::attachments::open_sources(env.host(), sender, &[path.to_string()])?.remove(0);
-        return read_opened(source.file);
+        return Ok(source.file);
     }
     let agent = env.host().store().map_err(|error| error.message)?.get(sender).map(Value::Object).unwrap_or(Value::Null);
     let workspace = crate::engine_routes::workspace::agent_working_directory(env.host(), &agent);
@@ -125,13 +125,7 @@ fn read_file(env: &HostEnv, sender: &str, path: &str) -> Result<Vec<u8>, String>
         return Err(unreadable("the path is not a regular file"));
     }
     super::limits::readable(env.host(), sender, &resolved.display().to_string())?;
-    if metadata.len() == 0 {
-        return Err("The image file is empty. Ask the user to attach the image again.".into());
-    }
-    if metadata.len() > READ_IMAGE_MAX_FILE_BYTES {
-        return Err(format!("The image file is larger than {} MB.", READ_IMAGE_MAX_FILE_BYTES / 1024 / 1024));
-    }
-    std::fs::read(&resolved).map_err(|_| unreadable("the file is not readable"))
+    std::fs::File::open(&resolved).map_err(|_| unreadable("the file is not readable"))
 }
 
 pub async fn handle(env: &HostEnv, params: &Value, sender: &str) -> Res<Value> {
@@ -143,11 +137,11 @@ pub async fn handle(env: &HostEnv, params: &Value, sender: &str) -> Res<Value> {
         },
         _ => return Ok(tool_failure("read_image takes only: path. Correct the arguments and retry.")),
     };
-    let bytes = match read_file(env, sender, &path) {
-        Ok(bytes) => bytes,
-        Err(message) => return Err(ToolError::Failed(message)),
-    };
-    let fitted = tokio::task::spawn_blocking(move || fit(&bytes)).await.map_err(|error| ToolError::Failed(error.to_string()))?;
+    let file = open_file(env, sender, &path).map_err(ToolError::Failed)?;
+    let fitted = tokio::task::spawn_blocking(move || read_opened(file).map(|bytes| fit(&bytes)))
+        .await
+        .map_err(|error| ToolError::Failed(error.to_string()))?
+        .map_err(ToolError::Failed)?;
     match fitted {
         Fit::Unsupported => Ok(tool_failure("CodeBot can open only PNG and JPEG images. Make a PNG or JPEG copy first.")),
         Fit::TooLarge => Ok(tool_failure("The image has too many pixels. Make a smaller copy first, such as 4000 pixels wide.")),

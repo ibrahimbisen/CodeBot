@@ -5,7 +5,7 @@ use super::super::env::{Res, ToolEnv};
 use super::super::host_env::HostEnv;
 use super::super::request::ToolRequest;
 use super::{
-    Fail, Hooks, ModelRequest, computer_use_enabled, create_agent_schema, err, is_below_opus, is_provider, label, listed_opus, model_list,
+    Fail, Hooks, ModelRequest, computer_use_enabled, create_agent_schema, creation_model_note, err, is_below_opus, is_provider, label, listed_opus, model_list,
     parse, require_reasoning_effort, requested_tool_model, s, sv, truthy_text, workspace_access,
 };
 use crate::engine_routes::thread_ports::auto_approves;
@@ -138,6 +138,9 @@ async fn refused_by_owner(
     let description = sv(args, "description");
     if !description.trim().is_empty() {
         reason.push_str(&format!(" Description: {}", description.trim()));
+    }
+    if let Some(note) = creation_model_note(&Hooks { env }, params, caller) {
+        reason.push_str(&format!(" {note}"));
     }
     reason.push_str(&format!(" First task: {}", sv(args, "initialMessage")));
     let approval = json!({

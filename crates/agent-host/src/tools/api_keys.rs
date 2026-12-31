@@ -79,12 +79,33 @@ fn key_files(folder: &Path) -> Vec<String> {
     names
 }
 
+pub fn hide_saved_keys(host: &AgentHost) {
+    let Ok(entries) = std::fs::read_dir(root(host)) else { return };
+    for entry in entries.filter_map(Result::ok) {
+        if entry.path().is_dir() && entry.file_name().to_str().is_some_and(valid_agent) {
+            hide_key_files(host, &entry.path());
+        }
+    }
+}
+
+fn hide_key_files(host: &AgentHost, folder: &Path) {
+    for name in key_files(folder) {
+        let path = folder.join(name);
+        if std::fs::metadata(&path).is_ok_and(|file| file.len() <= KEY_LIMIT as u64)
+            && let Ok(value) = std::fs::read_to_string(&path)
+        {
+            host.parts().register_secret_value(value.trim());
+        }
+    }
+}
+
 /// `AgentApiKeys.list(agentId)`: the agent's own keys, then the Vault copies that it has no own key for.
 pub fn list(host: &AgentHost, agent_id: &str) -> Result<Vec<Value>, String> {
     if !valid_agent(agent_id) {
         return Err(failed());
     }
     let folder = root(host).join(agent_id);
+    hide_key_files(host, &folder);
     let copies = written_keys(&folder);
     let mut keys: Vec<(String, Value)> = key_files(&folder)
         .into_iter()

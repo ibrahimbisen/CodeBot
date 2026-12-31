@@ -835,6 +835,30 @@ impl<'a> RoutineStore<'a> {
         Ok(())
     }
 
+    pub fn note_askers(&self, routine_id: &str, askers: &[String], command_suffix: &str) -> Result<()> {
+        let t = self.t;
+        let events = [event_of(t.routine_aggregate, routine_id, format!("{}.asked-by", t.event_prefix), &json!({ "requesterIds": askers }))];
+        self.db.dispatch(&format!("{}:asked-by:{routine_id}:{command_suffix}", t.command_prefix), &events, |_, _| Ok(Value::Null))?;
+        Ok(())
+    }
+
+    pub fn askers(&self, routine_id: &str) -> Result<Vec<String>> {
+        let stored: Option<String> = self
+            .db
+            .connection()
+            .query_row(
+                "SELECT json_extract(payload_json, '$.requesterIds') FROM orchestration_events
+                 WHERE aggregate_type = ? AND aggregate_id = ? AND json_type(payload_json, '$.requesterIds') = 'array'
+                 ORDER BY sequence DESC LIMIT 1",
+                [self.t.routine_aggregate, routine_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(stored) = stored else { return Ok(Vec::new()) };
+        let ids = parse_stored(&stored)?;
+        Ok(ids.as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect())
+    }
+
     /// `createRunRow`. `start` is `"scheduled"` or a manual source.
     #[allow(clippy::too_many_arguments)]
     pub fn create_run(&self, routine: &Value, trigger_id: Option<&str>, start: &str, scheduled_for: &str, run_id: &str, command_suffix: &str, now: &str) -> Result<Value> {

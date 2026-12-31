@@ -110,6 +110,10 @@ impl ProjectContexts {
         self.1.load(Ordering::SeqCst) && self.0.read().unwrap_or_else(PoisonError::into_inner).is_some()
     }
 
+    pub fn is_loading(&self) -> bool {
+        !self.1.load(Ordering::SeqCst) && self.0.read().unwrap_or_else(PoisonError::into_inner).is_some()
+    }
+
     /// `agentProjectContext(agentId)`.
     pub fn context_of(&self, agent_id: &str) -> Option<Value> {
         let source = self.0.read().unwrap_or_else(PoisonError::into_inner).clone()?;

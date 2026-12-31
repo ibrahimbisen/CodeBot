@@ -244,6 +244,15 @@ impl CodeBotDb {
         }
     }
 
+    pub fn first_command_of(&self, aggregate_type: &str, aggregate_id: &str) -> Result<Option<String>> {
+        let first = self
+            .conn
+            .prepare_cached("SELECT command_id FROM orchestration_events WHERE aggregate_type = ? AND aggregate_id = ? ORDER BY sequence LIMIT 1")?
+            .query_row([aggregate_type, aggregate_id], |row| row.get(0))
+            .optional()?;
+        Ok(first)
+    }
+
     pub fn delete_events_and_receipt(&self, command_id: &str) -> Result<()> {
         with_transaction(&self.conn, || {
             self.conn.execute("DELETE FROM orchestration_events WHERE command_id = ?", [command_id])?;

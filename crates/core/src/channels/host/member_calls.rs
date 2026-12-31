@@ -82,6 +82,7 @@ impl TeamAgentImport for MemberImport {
                 name: member.name.clone().unwrap_or_else(|| "Team member".to_owned()),
                 timezone: input["timezone"].as_str().map(str::to_owned),
                 revise_skills: can_administer_server(Some(member.role)),
+                member_id: (!can_administer_server(Some(member.role))).then(|| member.id.clone()),
             };
             self.0.exports().apply_of(&token, &keys, &channel_keys, caller).await.map_err(failed)
         })
