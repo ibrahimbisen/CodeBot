@@ -265,17 +265,53 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(from, to).or_else(|_| std::fs::copy(from, to).map(drop))
 }
 
+const DOWNLOAD_NOT_SAVED: &str =
+    "CodeBot could not save the file there. Choose a folder that you can write to and that has free space.";
+const CHOOSE_ANOTHER_PLACE: &str = "Choose another place";
+const CANCEL: &str = "Cancel";
+
+async fn place_download<Chosen, Again>(
+    part: &Path,
+    mut choose: impl FnMut() -> Chosen,
+    mut report: impl FnMut() -> Again,
+) where
+    Chosen: Future<Output = Result<Option<String>, String>>,
+    Again: Future<Output = bool>,
+{
+    loop {
+        let error = match choose().await {
+            Ok(Some(target)) => match move_file(part, Path::new(&target)) {
+                Ok(()) => return,
+                Err(error) => error,
+            },
+            Ok(None) => return,
+            Err(error) => {
+                tracing::warn!(%error, "a download of a live page was not saved");
+                return;
+            }
+        };
+        tracing::warn!(%error, "a download of a live page was not saved in the chosen place");
+        if !report().await {
+            return;
+        }
+    }
+}
+
 async fn keep_download(app: AppHandle, part: PathBuf, place: PathBuf, success: bool) {
     if success {
         let options = serde_json::json!({ "defaultPath": place });
-        let kept = match crate::effects::choose_save_file(&app, &options).await {
-            Ok(Some(target)) => move_file(&part, Path::new(&target)).map_err(|error| error.to_string()),
-            Ok(None) => Ok(()),
-            Err(error) => Err(error),
+        let choose = || crate::effects::choose_save_file(&app, &options);
+        let report = || async {
+            let request = crate::dialogs::MessageRequest {
+                kind: tauri_plugin_dialog::MessageDialogKind::Error,
+                title: None,
+                text: DOWNLOAD_NOT_SAVED.to_owned(),
+                buttons: vec![CHOOSE_ANOTHER_PLACE.to_owned(), CANCEL.to_owned()],
+                cancel_index: 1,
+            };
+            matches!(crate::effects::show_message(&app, None, &request).await, Ok(0))
         };
-        if let Err(error) = kept {
-            tracing::warn!(%error, "a download of a live page was not saved");
-        }
+        place_download(&part, choose, report).await;
     } else {
         tracing::warn!("a download of a live page stopped");
     }
@@ -715,6 +751,29 @@ mod tests {
         assert_eq!(part.file_name(), place.file_name());
         std::fs::write(&part, "a").unwrap();
         move_file(&part, &place).unwrap();
+        assert_eq!(std::fs::read_to_string(&place).unwrap(), "a");
+        std::fs::remove_dir(part.parent().unwrap()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_download_that_does_not_fit_in_its_place_can_go_to_another_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let place = folder.path().join("report.csv");
+        let part = download_part(&place).unwrap();
+        std::fs::write(&part, "a").unwrap();
+        let missing = folder.path().join("missing").join("report.csv");
+        let mut places = vec![place.clone(), missing];
+        let mut reports = 0;
+        place_download(
+            &part,
+            || std::future::ready(Ok(places.pop().map(|place| place.to_string_lossy().into_owned()))),
+            || {
+                reports += 1;
+                std::future::ready(part.exists())
+            },
+        )
+        .await;
+        assert_eq!(reports, 1);
         assert_eq!(std::fs::read_to_string(&place).unwrap(), "a");
         std::fs::remove_dir(part.parent().unwrap()).unwrap();
     }
