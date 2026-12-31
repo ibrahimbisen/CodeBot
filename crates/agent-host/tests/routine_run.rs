@@ -317,6 +317,47 @@ async fn a_due_routine_run_reaches_the_agent_and_ends_succeeded() {
     assert_eq!(turns, 1, "one turn for one run");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_starts_also_when_the_chat_could_not_show_it_at_once() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, _factory) = open(folder.path());
+    let services = host.services().clone();
+    services.install_agents(host.clone());
+    let agents = services.agents();
+    let agent = agents
+        .create_project_agent(json!({ "projectId": "project-1", "name": "Ada", "role": "Reviewer", "avatarSeed": "seed-1" }))
+        .await
+        .expect("an agent");
+    let agent_id = agent["id"].as_str().unwrap().to_owned();
+    host.run(|host| async move { codebot_agent_host::startup::start(&host).await }).await.unwrap().expect("the service starts");
+    host.with_db(|db| {
+        let store = RoutineStore::new(db, "agent").unwrap();
+        store.create(&routine_json(&agent_id)).unwrap();
+        let routine = store.get(&agent_id, "r1").unwrap().unwrap();
+        for (id, at) in [("run-0", "2026-12-10T15:00:00.000Z"), ("run-1", "2026-12-11T15:00:00.000Z")] {
+            store.create_run(&routine, Some("t1"), "scheduled", at, id, "", at).unwrap();
+        }
+    })
+    .expect("the database");
+    let run = async |id: &str| {
+        let event = json!({ "id": id, "agentId": agent_id, "routineId": "r1", "deliveryId": null, "status": "queued" });
+        agents.enqueue_routine_run(event).await.expect("the run is queued");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while run_row(&host, id)["status"] != "succeeded" {
+            assert!(Instant::now() < deadline, "the run did not end: {}", run_row(&host, id));
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    run("run-0").await;
+    host.with_db(|db| {
+        let refuse = "CREATE TRIGGER no_chat BEFORE INSERT ON orchestration_events
+            WHEN NEW.event_type = 'routine.run-queued' AND NEW.aggregate_type != 'routine-run' BEGIN SELECT RAISE(ABORT, 'disk full'); END";
+        db.connection().execute_batch(refuse).unwrap();
+    })
+    .expect("the database");
+    run("run-1").await;
+}
+
 /// The routine screen of an agent: add, list, pause, run now, history, delete (what the app's calls reach).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_routine_screen_can_add_list_pause_run_and_delete_a_routine() {

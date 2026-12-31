@@ -252,6 +252,20 @@ pub fn cancel(host: &Arc<AgentHost>, agent_id: &str, delivery_id: &str) -> Resul
     run(host, |controls, ports| controls.cancel(ports, agent_id, delivery_id))
 }
 
+pub fn queue_again(host: &Arc<AgentHost>, agent_id: &str, delivery_ids: &[String]) {
+    if delivery_ids.is_empty() {
+        return;
+    }
+    for id in delivery_ids {
+        if let Err(error) = host.mailbox().with(|mailbox| mailbox.requeue_cancelled(agent_id, id)) {
+            tracing::warn!(error = %error.message, "A message that was taken back did not go into the queue again.");
+        }
+    }
+    sync::emit_queue(host, agent_id);
+    crate::access_end::schedule(host);
+    host.mailbox().queue_state().schedule_drain(host, agent_id);
+}
+
 /// `queue.edit(agentId, input, sender)`: the queue snapshot after the edit.
 pub fn edit(host: &Arc<AgentHost>, agent_id: &str, input: &Value, sender: Option<&Value>) -> Result<Value, QueueFailure> {
     let answer = run(host, |controls, ports| controls.edit(ports, agent_id, input, sender));

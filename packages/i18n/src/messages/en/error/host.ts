@@ -40,6 +40,8 @@ export const messages = defineMessages("error.host", {
     "This agent uses an account of the owner of this computer. Pick your own {provider} account for it in the agent settings.",
   "error.host.borrowOtherPersonAccount":
     "This {provider} account belongs to another person on this computer. Only their agents can use it.",
+  "error.host.borrowOwnersUnknown":
+    "CodeBot cannot read the file codebot-host-borrow-v1.json in its data folder. This file keeps the owner of each added account, so CodeBot does not use the added accounts now. Put the file back from a backup, or move it away if no other person uses this computer. Then start CodeBot again.",
   "error.host.borrowAccountNotYours": "This account is not yours, so you cannot remove it.",
   "error.host.borrowInvalid": "This sharing setting is not valid.",
   "error.host.borrowUnsupported": "This server cannot share its computer yet. Update the server.",

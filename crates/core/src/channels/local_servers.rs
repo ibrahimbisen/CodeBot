@@ -91,7 +91,7 @@ fn build(context: &Context) -> Arc<LocalServers> {
         runtime_root: codebot_provider_admin::admin::runtime_root(&user_data),
         executable,
         args: sandbox_arguments(&argv),
-        parent_env: std::env::vars().collect(),
+        parent_env: codebot_bridge::process::environment().collect(),
         windows: cfg!(windows),
         servers: Arc::new(Servers(context.clone())),
         account: Arc::new(Account(context.services.clone())),

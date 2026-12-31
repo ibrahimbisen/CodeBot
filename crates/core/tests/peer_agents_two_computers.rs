@@ -846,6 +846,19 @@ async fn only_the_owner_of_an_own_server_is_accepted_once_within_the_limits() {
     settle().await;
     assert_eq!(b.turns("only once").len(), 1);
 
+    let full = "CREATE TRIGGER full_disk BEFORE INSERT ON projection_mailbox_messages WHEN NEW.text = 'try again' BEGIN SELECT RAISE(ABORT, 'disk full'); END";
+    b.host.with_db(|db| db.connection().execute_batch(full)).expect("the database").expect("a full disk");
+    let (_, answer) = pair.b.call("owner", "POST", post, Some(wire(&a, &b, "m-again", "try again", 1))).await;
+    assert_eq!(answer["reason"], "rateLimit", "the sender keeps the message: {answer}");
+    b.host.with_db(|db| db.connection().execute_batch("DROP TRIGGER full_disk")).expect("the database").expect("space again");
+    for _ in 0..2 {
+        let (_, answer) = pair.b.call("owner", "POST", post, Some(wire(&a, &b, "m-again", "try again", 1))).await;
+        assert_eq!(answer["status"], "accepted", "{answer}");
+    }
+    until("B gets the second try", || !b.turns("try again").is_empty()).await;
+    settle().await;
+    assert_eq!(b.turns("try again").len(), 1);
+
     let (_, answer) = pair.b.call("owner", "POST", post, Some(wire(&a, &b, "m-hop", "too far", 17))).await;
     assert_eq!(answer["reason"], "hopLimit", "{answer}");
     let mut limited = 0;
@@ -855,7 +868,7 @@ async fn only_the_owner_of_an_own_server_is_accepted_once_within_the_limits() {
             limited += 1;
         }
     }
-    assert_eq!(limited, 2, "60 an hour for one sender, the first one included");
+    assert_eq!(limited, 3, "60 an hour for one sender, the first ones included");
     assert!(b.turns("changed server").is_empty() && b.turns("too far").is_empty() && b.turns("refused role").is_empty());
     a.stop().await;
     b.stop().await;

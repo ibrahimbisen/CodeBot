@@ -102,7 +102,7 @@ pub(super) fn environment(context: &dyn ProviderContext) -> EnvironmentSource {
         for (name, value) in account.iter().chain(&variables) {
             codebot_claude::agent_env::set(&mut own, name, value);
         }
-        let inherited: Vec<(String, String)> = std::env::vars().collect();
+        let inherited: Vec<(String, String)> = codebot_bridge::process::environment().collect();
         agent_environment(&AgentEnvInput {
             inherited: &inherited,
             own: &own,

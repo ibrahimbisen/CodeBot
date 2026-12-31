@@ -87,7 +87,7 @@ pub struct GitHubParts {
 
 impl GitHubParts {
     pub fn system(api_url: String) -> Self {
-        let environment: BTreeMap<String, String> = std::env::vars().collect();
+        let environment: BTreeMap<String, String> = codebot_bridge::process::environment().collect();
         Self {
             app: codebot_services::connectors::github_app_config(&environment),
             api_url,

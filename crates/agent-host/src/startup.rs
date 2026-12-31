@@ -153,6 +153,7 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
         tracing::warn!(error = %error.message, "The pending channel routine runs could not be resumed.");
     }
     crate::channel_routines::reconcile_all(host);
+    crate::channels::returns::send_late(host);
     // `routineFlowRuntime.sweep()`: the answers of the runs that ended when the app stopped.
     host.spawn(crate::routine_flows::sweep);
     if let Some(timer) = host.routine_timer() {
@@ -197,9 +198,7 @@ pub async fn stop(host: &Arc<AgentHost>) {
     host.turns().dispose(host).await;
     host.usage_limits().dispose();
     crate::mailbox::queue_controls::dispose(host);
-    for client in &clients {
-        client.client.stop().await;
-    }
+    futures_util::future::join_all(clients.iter().map(|client| client.client.stop())).await;
     crate::service_parts::mcp::close_gateway(host);
     host.images().dispose().await;
     host.providers().mark_stopped();

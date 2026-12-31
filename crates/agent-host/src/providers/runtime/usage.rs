@@ -348,7 +348,7 @@ impl OwnUsageReads for NetworkUsageReads {
                 )
             }),
             "cursor" => Box::new(move || {
-                let env = std::env::vars().collect();
+                let env = codebot_bridge::process::environment().collect();
                 codebot_providers::cursor_usage::CursorAccount::default().read_rate_limits_in(&env, request.home.as_ref())
             }),
             _ => return None,
@@ -687,7 +687,7 @@ impl ProviderRuntime {
                     false
                 };
                 let context = self.context();
-                let mut env: HashMap<String, String> = std::env::vars().collect();
+                let mut env: HashMap<String, String> = codebot_bridge::process::environment().collect();
                 env.extend(context.agent_environment());
                 let home = self
                     .host

@@ -44,7 +44,7 @@ pub(crate) fn first_reply(path: &Path) -> Option<FirstReply> {
     use std::io::{BufRead, BufReader};
     let mut rows = BufReader::new(std::fs::File::open(path).ok()?).lines().map_while(Result::ok);
     let row = rows.find_map(|line| {
-        let row = serde_json::from_str::<Value>(&line).ok()?;
+        let row = crate::sessions::json_line(&line).ok()?;
         let model = row.pointer("/message/model").and_then(Value::as_str);
         (row.get("type").and_then(Value::as_str) == Some("assistant") && !model.is_some_and(|model| model.starts_with('<'))).then_some(row)
     })?;
@@ -76,7 +76,7 @@ pub(crate) fn parse(text: &str, cut_at_start: bool) -> Value {
         if cut_at_start && line_index == 0 {
             continue;
         }
-        let Ok(row) = serde_json::from_str::<Value>(line) else { continue };
+        let Ok(row) = crate::sessions::json_line(line) else { continue };
         let kind = row.get("type").and_then(Value::as_str);
         let uuid = row.get("uuid").and_then(Value::as_str).unwrap_or_default();
         let Some(message) = row.get("message").filter(|message| message.is_object()) else { continue };

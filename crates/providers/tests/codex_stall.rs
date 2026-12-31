@@ -157,3 +157,20 @@ async fn a_finished_turn_is_left_alone() {
     world.tell("turn/completed", json!({ "threadId": "chat", "turn": { "id": "turn", "status": "completed" } })).await;
     world.quiet(MINUTE * 60 * 3).await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_ended_before_its_start_was_confirmed_is_not_open() {
+    let mut world = World::new();
+    let client = world.client.clone();
+    let start = tokio::spawn(async move { client.request("turn/start", json!({ "threadId": "other" })).await });
+    let id = world.written().await["id"].clone();
+    world.started("other", "early").await;
+    world.tell("turn/completed", json!({ "threadId": "other", "turn": { "id": "early", "status": "completed" } })).await;
+    world.write(json!({ "id": id, "result": { "turn": { "id": "early" } } })).await;
+    start.await.unwrap().unwrap();
+
+    world.started("chat", "turn").await;
+    world.quiet(MINUTE * 14).await;
+    world.ends_as_stalled().await;
+    assert!(world.client.replace_for_next_turn(&[]).await, "the process holds only a turn that was given up");
+}
