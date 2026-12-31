@@ -20,6 +20,7 @@ pub use codebot_line_json as line_json;
 pub mod node_path;
 pub mod paths;
 pub mod process;
+pub mod process_tree;
 pub mod protocol;
 pub mod runtime;
 pub mod server;

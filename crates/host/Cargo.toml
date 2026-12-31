@@ -47,6 +47,9 @@ portable-pty = "0.9"
 # `localeCompare` of the direct message page cursor order (`chat.rs`), as the TS store sorts.
 icu_collator = "2.4"
 
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.30", features = ["signal"] }
+
 [dev-dependencies]
 tempfile = "3"
 # The `/v1/events` replay test opens WebSocket clients (already in Cargo.lock).
