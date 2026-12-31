@@ -70,6 +70,9 @@ function category(change: ServerAuditChange): Exclude<AuditFilter, "all"> {
     case "chat-person-removed":
     case "terminal-opened":
     case "terminal-closed":
+    case "dev-server-started":
+    case "dev-server-restarted":
+    case "project-scripts-saved":
       return "members";
     case "agent-level":
     case "project-shared":
@@ -196,6 +199,12 @@ function changeLine(entry: ServerAuditEntry, t: AppTranslate, show: (value: Valu
       return t("server.audit.terminalOpened", { member: show(member(change.member)) });
     case "terminal-closed":
       return t("server.audit.terminalClosed", { member: show(member(change.member)) });
+    case "dev-server-started":
+      return t("server.audit.devServerStarted", { member: show(member(change.member)) });
+    case "dev-server-restarted":
+      return t("server.audit.devServerRestarted", { member: show(member(change.member)) });
+    case "project-scripts-saved":
+      return t("server.audit.projectScriptsSaved", { member: show(member(change.member)) });
   }
 }
 
@@ -235,6 +244,9 @@ function changeMark(change: ServerAuditChange): { icon: () => JSX.Element; tone:
       return { icon: () => <LogOut />, tone: "danger" };
     case "terminal-opened":
     case "terminal-closed":
+    case "dev-server-started":
+    case "dev-server-restarted":
+    case "project-scripts-saved":
       return { icon: () => <SquareTerminal />, tone: "accent" };
   }
 }

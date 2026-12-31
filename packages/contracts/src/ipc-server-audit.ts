@@ -66,7 +66,10 @@ export type ServerAuditChange =
   | { kind: "chat-person-added"; channel: ServerAuditName; member: ServerAuditName }
   | { kind: "chat-person-removed"; channel: ServerAuditName; member: ServerAuditName }
   | { kind: "terminal-opened"; member: ServerAuditName }
-  | { kind: "terminal-closed"; member: ServerAuditName };
+  | { kind: "terminal-closed"; member: ServerAuditName }
+  | { kind: "dev-server-started"; member: ServerAuditName }
+  | { kind: "dev-server-restarted"; member: ServerAuditName }
+  | { kind: "project-scripts-saved"; member: ServerAuditName };
 
 export type ServerAuditChangeKind = ServerAuditChange["kind"];
 
@@ -126,6 +129,9 @@ function decodeChange(value: unknown): ServerAuditChange | null {
     case "member-removed":
     case "terminal-opened":
     case "terminal-closed":
+    case "dev-server-started":
+    case "dev-server-restarted":
+    case "project-scripts-saved":
       if (isName(value.member)) return { kind: value.kind, member: copyName(value.member) };
       break;
     case "member-role":
