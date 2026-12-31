@@ -6,6 +6,7 @@ import { useAgents } from "../agents/agents-context";
 import { useConversationController } from "../conversation/conversation-controller-context";
 import type { ComposerDraft } from "../conversation/conversation-types";
 import { useDirectMessages } from "../conversation/direct-messages-context";
+import { hasKeptRecording } from "../conversation/kept-recordings";
 import { useDynamicIsland } from "../dynamic-island/dynamic-island-context";
 import { useRemoteDesktop } from "../remote-desktop/remote-desktop-context";
 import { useServerScope } from "../servers/server-scope";
@@ -69,7 +70,10 @@ export function HiddenReloadBridge() {
     ["upload", () => conversation.attachmentUploads.active()],
     ["sending", () => conversation.pendingSends.unsettled()],
     ["working", agentsWork],
-    ["voice", () => conversation.voicePhase() !== "idle" || speechBusy() || spokenRepliesPending()],
+    [
+      "voice",
+      () => conversation.voicePhase() !== "idle" || hasKeptRecording() || speechBusy() || spokenRepliesPending(),
+    ],
     [
       "side-panel",
       () =>

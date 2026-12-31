@@ -87,7 +87,8 @@ async fn show(app: &AppHandle, notice: &Value) {
     let handle = app.clone();
     let workflow_id = shown.workflow_id;
     let result = tauri::async_runtime::spawn_blocking(move || {
-        codebot_os::notify::show_with_click(&request, move || {
+        let opens = super::notifications::workflow_opened_payload(&workflow_id);
+        codebot_os::notify::show_with_click_opening(&request, Some(&opens), move || {
             super::notifications::emit_workflow_opened(&handle, &workflow_id);
         })
     })

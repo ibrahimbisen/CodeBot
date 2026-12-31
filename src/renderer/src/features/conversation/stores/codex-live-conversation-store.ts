@@ -5,6 +5,7 @@ import { createStore, onCleanup } from "solid-js";
 import { SPEECH_LEVEL_COUNT } from "../../speech/speech-playback";
 import { holdHiddenReload } from "../../window/hidden-reload";
 import { type MicrophoneWatch, openMicrophone, watchMicrophone } from "../microphone";
+import { markVoiceInUse } from "../voice-in-use";
 import { voiceCaptureError } from "../voice-status";
 
 const LEVEL_INTERVAL_MS = 80;
@@ -53,6 +54,7 @@ export function createCodexLiveConversation(deps: { agentId: string; serverId: s
   });
   let disposed = false;
   onCleanup(holdHiddenReload("voice", () => !disposed));
+  onCleanup(markVoiceInUse());
   let failed = false;
   let sessionId: string | null = null;
   let starting = false;

@@ -186,8 +186,6 @@ impl HostState {
     pub const OWNER_READY: Self = Self { ready: true, available: None };
 }
 
-/// Electron's `safeStorage` object for one app: the key derivation runs at most once (OSCrypt tries the Keychain or
-/// keyring once per process and keeps the result, failure included).
 pub struct SafeStorage {
     loader: KeyLoader,
     keys: Mutex<Option<Result<OsCryptKeys, String>>>,
@@ -209,6 +207,13 @@ impl SafeStorage {
     pub fn keys(&self) -> Result<OsCryptKeys, String> {
         let mut slot = self.keys.lock().unwrap_or_else(|e| e.into_inner());
         slot.get_or_insert_with(|| (self.loader)()).clone()
+    }
+
+    pub fn read_again(&self) {
+        let mut slot = self.keys.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_some_and(|result| !result.as_ref().is_ok_and(OsCryptKeys::available)) {
+            *slot = None;
+        }
     }
 
     pub fn store_silent(&self) -> bool {
@@ -412,6 +417,23 @@ mod tests {
         assert_eq!(storage.encrypt_string("x", READY), thrown(texts::ENCRYPT_UNAVAILABLE));
         assert_eq!(storage.decrypt_string(b"v10abc", READY), thrown(texts::DECRYPT_UNAVAILABLE));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_failed_derivation_runs_again_only_when_asked() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let storage = SafeStorage::new(Box::new(move || match seen.fetch_add(1, Ordering::SeqCst) {
+            0 => Err("locked".to_owned()),
+            _ => Ok(test_keys(Platform::Mac, "mock_password")),
+        }));
+        assert!(!storage.is_encryption_available(READY));
+        assert!(storage.keys().is_err());
+        storage.read_again();
+        assert!(storage.is_encryption_available(READY));
+        storage.read_again();
+        assert!(storage.keys().is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "a key that was read is kept");
     }
 
     #[test]

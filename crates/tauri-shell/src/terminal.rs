@@ -35,6 +35,8 @@ const MAX_SIZE: u16 = 1000;
 
 struct Session {
     window: String,
+    #[cfg(unix)]
+    shell: Option<u32>,
     master: Option<Box<dyn MasterPty + Send>>,
     input: Input,
     output: Arc<Output>,
@@ -164,6 +166,24 @@ fn sessions() -> MutexGuard<'static, HashMap<String, Session>> {
     SESSIONS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+#[cfg(unix)]
+fn runs_a_command(shell: Option<u32>, master: &dyn MasterPty) -> bool {
+    let foreground = master.process_group_leader().and_then(|leader| u32::try_from(leader).ok());
+    shell.zip(foreground).is_some_and(|(shell, foreground)| shell != foreground)
+}
+
+#[cfg(unix)]
+pub fn command_running() -> bool {
+    sessions().values().any(|session| {
+        session.master.as_deref().is_some_and(|master| runs_a_command(session.shell, master))
+    })
+}
+
+#[cfg(not(unix))]
+pub fn command_running() -> bool {
+    false
+}
+
 pub fn handles(channel: &str) -> bool {
     CHANNELS.contains(&channel)
 }
@@ -280,12 +300,16 @@ fn open(app: &AppHandle, label: &str, input: &Value) -> Result<Value, String> {
         .map_err(|error| format!("terminal: {error}"))?;
     drop(pair.slave);
     let killer = child.clone_killer();
+    #[cfg(unix)]
+    let shell_process = child.process_id();
     let output = Arc::new(Output::default());
     let id = format!("term-{}", uuid::Uuid::new_v4());
     sessions().insert(
         id.clone(),
         Session {
             window: label.to_owned(),
+            #[cfg(unix)]
+            shell: shell_process,
             master: Some(pair.master),
             input,
             output: Arc::clone(&output),
@@ -556,6 +580,33 @@ mod tests {
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_running_command_is_told_apart_from_a_waiting_shell() {
+        let size = PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 };
+        let pair = native_pty_system().openpty(size).unwrap();
+        let mut writer = pair.master.take_writer().unwrap();
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        std::thread::spawn(move || std::io::copy(&mut reader, &mut std::io::sink()));
+        let mut command = CommandBuilder::new("/bin/bash");
+        command.args(["--norc", "--noprofile", "-i"]);
+        let mut child = pair.slave.spawn_command(command).unwrap();
+        drop(pair.slave);
+        let shell = child.process_id();
+        let becomes = |wanted: bool| {
+            (0..200).any(|_| {
+                std::thread::sleep(Duration::from_millis(50));
+                runs_a_command(shell, &*pair.master) == wanted
+            })
+        };
+        assert!(becomes(false));
+        writer.write_all(b"sleep 2\n").unwrap();
+        assert!(becomes(true), "the command runs");
+        assert!(becomes(false), "the shell waits again");
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[test]

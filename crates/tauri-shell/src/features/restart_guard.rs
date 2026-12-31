@@ -71,6 +71,14 @@ pub fn quitting() {
 #[cfg(not(windows))]
 pub fn quitting() {}
 
+#[cfg(windows)]
+pub fn keeps_running(handle: &AppHandle) {
+    let_windows_start_it_again_after_a_crash(&crate::user_data_dir(handle));
+}
+
+#[cfg(not(windows))]
+pub fn keeps_running(_handle: &AppHandle) {}
+
 pub fn start(handle: &AppHandle) {
     #[cfg(windows)]
     let_windows_start_it_again_after_a_crash(&crate::user_data_dir(handle));

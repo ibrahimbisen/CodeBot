@@ -271,6 +271,8 @@ fn work_words(reason: &str) -> &'static str {
         "browser-view" => "a browser view",
         "file-transfer" => "a file transfer",
         "browser-control" => "browser control by an agent",
+        "voice" => "a voice recording or voice chat",
+        "terminal" => "a command in the terminal",
         "update-operation" => "another update step",
         "initialization" => "the start of CodeBot",
         _ => "other work",
@@ -325,7 +327,7 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/i18n/src/messages/en/server.ts");
         let catalog = std::fs::read_to_string(path).unwrap();
         let reasons = codebot_host::api_routes::host_update::WAIT_REASONS;
-        for reason in reasons {
+        for reason in reasons.iter().chain(&["voice", "terminal"]) {
             let mut key = String::new();
             for (index, part) in reason.split('-').enumerate() {
                 let (first, rest) = part.split_at(1);

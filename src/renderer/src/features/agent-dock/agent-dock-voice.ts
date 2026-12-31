@@ -1,12 +1,14 @@
 import type { AgentDockVoice, AgentDockVoiceTarget } from "@codebot/ui/features/agent-dock/AgentDock";
+import type { AgentDockKeptRecording } from "@codebot/ui/features/agent-dock/AgentDockChat";
 import { appendVoiceTranscript, VOICE_LEVEL_COUNT } from "@codebot/ui/voice-recording";
-import { createSignal, getOwner, onCleanup, runWithOwner } from "solid-js";
+import { createSignal, getOwner, onCleanup, runWithOwner, untrack } from "solid-js";
 import { actionToast } from "../../action-toast";
 import { composerDraftKey } from "../conversation/conversation-keys";
 import type { ComposerDraft } from "../conversation/conversation-types";
 import type { createVoiceStore, VoiceStoreDeps } from "../conversation/stores/voice-store";
 
 type VoiceStore = ReturnType<typeof createVoiceStore>;
+type KeptForSeat = AgentDockKeptRecording & { seatKey: string; moveToToast: () => void };
 
 export function createAgentDockVoice(serverId: () => string): AgentDockVoice {
   const [phase, setPhase] = createSignal<ReturnType<VoiceStoreDeps["voicePhase"]>>("idle");
@@ -14,10 +16,12 @@ export function createAgentDockVoice(serverId: () => string): AgentDockVoice {
   const [elapsedSeconds, setElapsedSeconds] = createSignal(0);
   const [liveText, setLiveText] = createSignal("");
   const [modelProgress, setModelProgress] = createSignal<number | null>(null);
+  const [kept, setKept] = createSignal<KeptForSeat[]>([]);
   let current: AgentDockVoiceTarget | undefined;
   let recordingServer: string | undefined;
   const voiceServer = () => recordingServer ?? serverId();
   const target = () => current;
+  const recordedChats = new Map<string, AgentDockVoiceTarget>();
   let mounted = true;
   const recordingTarget = () => ({ agentId: target()?.seatKey ?? "", serverId: voiceServer() });
   const key = () => composerDraftKey(recordingTarget());
@@ -69,6 +73,31 @@ export function createAgentDockVoice(serverId: () => string): AgentDockVoice {
     clearConversationError: () => {},
     setConversationError: (_target, message) => showError(message),
     viewIsMounted: () => mounted,
+    offerRecording(offer) {
+      const recorded = current;
+      const recordedServer = recordingServer;
+      if (!recorded || !mounted) return undefined;
+      recorded.showError(offer.message);
+      let withdraw = () => {
+        recorded.showError("");
+        setKept((entries) => entries.filter((candidate) => candidate !== entry));
+      };
+      const entry: KeptForSeat = {
+        seatKey: recorded.seatKey,
+        onRetry() {
+          if (phase() !== "idle") return;
+          current = recorded;
+          recordingServer = recordedServer;
+          if (offer.retry()) withdraw();
+        },
+        onDiscard: offer.discard,
+        moveToToast() {
+          if (store) withdraw = store.offerRecordingInToast(offer);
+        },
+      };
+      setKept((entries) => [...entries, entry]);
+      return () => withdraw();
+    },
     hooks: {
       saveEdit: async () => false,
       submit: async (override) => {
@@ -85,8 +114,8 @@ export function createAgentDockVoice(serverId: () => string): AgentDockVoice {
       },
     },
     afterClose: {
-      keepTranscript: (_target, _threadKey, transcript) => {
-        const chat = target();
+      keepTranscript: (recorded, _threadKey, transcript) => {
+        const chat = recordedChats.get(composerDraftKey(recorded));
         chat?.setDraft(appendVoiceTranscript(chat.draft(), transcript));
       },
       reportError: (message) => actionToast.error(message),
@@ -115,9 +144,11 @@ export function createAgentDockVoice(serverId: () => string): AgentDockVoice {
     for (const track of resources.voiceStream?.getTracks() ?? []) track.stop();
     resources.voiceMeterStop?.();
     if (!resources.voiceRecorder) store?.cancelCloudStream();
+    for (const entry of untrack(kept)) entry.moveToToast();
   });
 
   return {
+    kept: (seatKey) => kept().find((entry) => entry.seatKey === seatKey),
     get phase() {
       return phase();
     },
@@ -140,6 +171,7 @@ export function createAgentDockVoice(serverId: () => string): AgentDockVoice {
       if (phase() !== "idle") return;
       current = next;
       recordingServer = serverId();
+      recordedChats.set(key(), next);
       const start = ++starts;
       void loadStore().then((loaded) => {
         if (start === starts) void loaded?.startVoiceRecording();

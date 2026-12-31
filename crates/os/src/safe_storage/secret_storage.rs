@@ -137,6 +137,10 @@ impl SecretStorage {
         self.linux() && self.safe.store_silent()
     }
 
+    pub fn read_again(&self) {
+        self.safe.read_again();
+    }
+
     /// Hosted mode: gets Electron's key now when Electron has one (see `SafeStorage::prepare`).
     pub fn prepare(&self, host: HostState) -> Result<(), String> {
         self.safe.prepare(host)
@@ -248,6 +252,27 @@ mod tests {
         assert!(storage.encrypt("secret", HostState::OWNER_READY, "no").is_err());
         assert!(storage.decrypt(b"v11 sealed", HostState::OWNER_READY).is_err());
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn mac_reads_the_stored_secrets_and_the_new_ones_after_a_second_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let sealed = test_keys(Platform::Mac, "mock_password").encrypt(b"stored before").unwrap();
+        let first = std::sync::atomic::AtomicBool::new(true);
+        let safe = SafeStorage::new(Box::new(move || {
+            if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                Err("locked".to_owned())
+            } else {
+                Ok(test_keys(Platform::Mac, "mock_password"))
+            }
+        }));
+        let storage = SecretStorage::new(folder.path().join(SECRET_STORAGE_KEY_FILE), Platform::Mac, Arc::new(safe));
+        assert!(storage.decrypt(&sealed, READY).is_err());
+        let between = storage.encrypt("stored between", READY, MESSAGE).unwrap();
+        storage.read_again();
+        assert_eq!(storage.decrypt(&sealed, READY).unwrap(), "stored before");
+        assert_eq!(storage.decrypt(&between, READY).unwrap(), "stored between");
+        assert_eq!(&storage.encrypt("new", READY, MESSAGE).unwrap()[..3], b"v10");
     }
 
     #[test]

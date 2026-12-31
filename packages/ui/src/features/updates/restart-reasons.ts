@@ -11,6 +11,8 @@ const RESTART_REASON_LABELS: Record<string, AppTextKey> = {
   "browser-view": "server.update.reason.browserView",
   "file-transfer": "server.update.reason.fileTransfer",
   "browser-control": "server.update.reason.browserControl",
+  voice: "server.update.reason.voice",
+  terminal: "server.update.reason.terminal",
   "update-operation": "server.update.reason.updateOperation",
   initialization: "server.update.reason.initialization",
 };
