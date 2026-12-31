@@ -1,4 +1,4 @@
-import type { RemoteControlPolicy } from "@codebot/contracts/ipc";
+import { REMOTE_CONTROL_ACCESS_LEVELS, type RemoteControlPolicy } from "@codebot/contracts/ipc";
 import type { AppTextKey } from "@codebot/i18n";
 import {
   Alert,
@@ -91,6 +91,7 @@ export function RemoteControlPolicySection(props: { activeSessions: number; menu
                 labelId="server-settings-remote-control-access-label"
                 label={t("server.desktop.accessLabel")}
                 description={t("server.desktop.accessDescription")}
+                levels={REMOTE_CONTROL_ACCESS_LEVELS}
                 access={policy().access}
                 disabled={state.busy}
                 menuMount={props.menuMount}

@@ -1,4 +1,4 @@
-import { REMOTE_CONTROL_ACCESS_LEVELS, type RemoteControlAccess } from "@codebot/contracts/ipc";
+import type { RemoteControlAccess } from "@codebot/contracts/ipc";
 import type { AppTextKey } from "@codebot/i18n";
 import {
   Item,
@@ -20,16 +20,18 @@ const ACCESS_LABELS = {
   members: "server.desktop.accessMembers",
 } as const satisfies Record<RemoteControlAccess, AppTextKey>;
 
-export function RemoteAccessSelectItem(props: {
+export function RemoteAccessSelectItem<Access extends RemoteControlAccess>(props: {
   labelId: string;
   label: string;
   description: string;
-  access: RemoteControlAccess;
+  levels: readonly Access[];
+  access: Access;
   disabled: boolean;
   menuMount: HTMLElement | undefined;
-  onChange: (access: RemoteControlAccess) => void;
+  onChange: (access: Access) => void;
 }) {
   const { t } = useText();
+  const accessName = (access: RemoteControlAccess) => t(ACCESS_LABELS[access]);
   return (
     <Item>
       <ItemContent>
@@ -37,22 +39,22 @@ export function RemoteAccessSelectItem(props: {
         <ItemDescription>{props.description}</ItemDescription>
       </ItemContent>
       <ItemActions>
-        <Select<RemoteControlAccess>
+        <Select<Access>
           class="settings-modal-select"
-          options={[...REMOTE_CONTROL_ACCESS_LEVELS]}
+          options={[...props.levels]}
           value={props.access}
           disabled={props.disabled}
           placement="bottom-end"
           onChange={(access) => {
             if (access && access !== props.access) props.onChange(access);
           }}
-          itemComponent={(item) => <SelectItem item={item.item}>{t(ACCESS_LABELS[item.item.rawValue])}</SelectItem>}
+          itemComponent={(item) => <SelectItem item={item.item}>{accessName(item.item.rawValue)}</SelectItem>}
         >
           <SelectTrigger size="sm" aria-labelledby={props.labelId}>
-            <SelectValue<RemoteControlAccess>>
+            <SelectValue<Access>>
               {(select) => {
                 const access = select.selectedOption();
-                return access ? t(ACCESS_LABELS[access]) : "";
+                return access ? accessName(access) : "";
               }}
             </SelectValue>
           </SelectTrigger>

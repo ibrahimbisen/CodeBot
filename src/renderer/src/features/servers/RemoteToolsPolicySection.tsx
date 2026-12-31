@@ -1,4 +1,4 @@
-import type { RemoteControlAccess, RemoteToolsPolicy } from "@codebot/contracts/ipc";
+import { REMOTE_TOOLS_ACCESS_LEVELS, type RemoteToolsAccess, type RemoteToolsPolicy } from "@codebot/contracts/ipc";
 import type { AppTextKey } from "@codebot/i18n";
 import { Alert, AlertContent, AlertDescription, ItemGroup } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
@@ -42,7 +42,7 @@ export function RemoteToolsPolicySection(props: { menuMount: HTMLElement | undef
     void run(remoteToolsPort()?.getPolicy(), "server.tools.policyLoadFailed");
   });
 
-  const save = (access: RemoteControlAccess) =>
+  const save = (access: RemoteToolsAccess) =>
     void run(remoteToolsPort()?.setPolicy({ access }), "server.tools.policySaveFailed");
 
   return (
@@ -61,6 +61,7 @@ export function RemoteToolsPolicySection(props: { menuMount: HTMLElement | undef
               labelId="server-settings-remote-tools-access-label"
               label={t("server.tools.accessLabel")}
               description={t("server.tools.accessDescription")}
+              levels={REMOTE_TOOLS_ACCESS_LEVELS}
               access={policy().access}
               disabled={state.busy}
               menuMount={props.menuMount}

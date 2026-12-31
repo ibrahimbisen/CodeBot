@@ -1,8 +1,7 @@
 import { integerInRange, isBoundedString } from "./ipc-bounded-values";
 import { DEV_SERVER_LIMITS } from "./ipc-dev-servers";
-import { isRemoteControlAccess, type RemoteControlAccess } from "./ipc-team-host";
 import { TERMINAL_LIMITS, type TerminalSize } from "./ipc-terminal";
-import { isDynamicRecord, isString } from "./runtime-values";
+import { isDynamicRecord, isOneOf, isString } from "./runtime-values";
 
 export const REMOTE_TERMINAL_LIMITS = {
   key: 128,
@@ -11,8 +10,12 @@ export const REMOTE_TERMINAL_LIMITS = {
   waitMs: 10_000,
 } as const;
 
+export const REMOTE_TOOLS_ACCESS_LEVELS = ["owner", "admins"] as const;
+
+export type RemoteToolsAccess = (typeof REMOTE_TOOLS_ACCESS_LEVELS)[number];
+
 export interface RemoteToolsPolicy {
-  access: RemoteControlAccess;
+  access: RemoteToolsAccess;
 }
 
 export const DEFAULT_REMOTE_TOOLS_POLICY: RemoteToolsPolicy = { access: "owner" };
@@ -80,7 +83,7 @@ const isDimension = (value: unknown): value is number =>
   integerInRange(value, TERMINAL_LIMITS.minSize, TERMINAL_LIMITS.maxSize);
 
 export function isRemoteToolsPolicy(value: unknown): value is RemoteToolsPolicy {
-  return isDynamicRecord(value) && isRemoteControlAccess(value.access);
+  return isDynamicRecord(value) && isOneOf(REMOTE_TOOLS_ACCESS_LEVELS, value.access);
 }
 
 export function isRemoteTerminal(value: unknown): value is RemoteTerminal {
