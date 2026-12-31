@@ -28,6 +28,7 @@ fn app(folder: &Path) -> Arc<MessagingApp> {
 async fn saved_messages_stay_for_90_days() {
     let folder = tempfile::tempdir().unwrap();
     let app = app(folder.path());
+    let connection = app.store().ensure_connection(Platform::Slack, "T1", "Work").unwrap().connection_id;
     let save = |id: &str, days: i64| {
         let entry = ContextEntry {
             id: id.into(),
@@ -36,12 +37,12 @@ async fn saved_messages_stay_for_90_days() {
             sent_at: iso_from_ms(now_ms() - days * DAY_MS),
             files: None,
         };
-        assert!(app.history().save("c", "chat", "thread", "ann", &entry, &entry.sent_at));
+        assert!(app.history().save(&connection, "chat", "thread", "ann", &entry, &entry.sent_at));
     };
     save("too old", 91);
     save("kept", 60);
     app.prune_history().await;
-    let left: Vec<String> = app.history().latest("c", "chat", 10).into_iter().map(|row| row.entry.id).collect();
+    let left: Vec<String> = app.history().latest(&connection, "chat", 10).into_iter().map(|row| row.entry.id).collect();
     assert_eq!(left, ["kept"]);
 }
 
