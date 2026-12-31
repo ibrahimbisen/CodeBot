@@ -9,13 +9,22 @@ import {
   type TurnStepDetailsInput,
   type WorkingStyleSettings,
 } from "@codebot/contracts/ipc";
+import {
+  AGENT_THREAD_OPENING_CAPABILITY,
+  AGENT_THREAD_OPENING_ROUTES,
+} from "@codebot/contracts/team-protocol/agent-thread-opening-v1";
 import { WORKING_STYLE_CAPABILITY, WORKING_STYLE_ROUTES } from "@codebot/contracts/team-protocol/working-style-v1";
 import { sourceText } from "@codebot/i18n/source";
 import type { AgentService } from "../../backend/agent-service";
 import { runCauseEffect } from "../../backend/effect-boundary";
 import type { ResponseDecoder } from "../../backend/protocol";
 import type { RemoteServerManager } from "../remote-server-manager";
-import { decodeReplyRuleFromHost, decodeTurnStepDetailsFromHost, decodeWorkingStyleFromHost } from "../reply-decoding";
+import {
+  decodeReplyRuleFromHost,
+  decodeThreadOpeningFromHost,
+  decodeTurnStepDetailsFromHost,
+  decodeWorkingStyleFromHost,
+} from "../reply-decoding";
 import { parseReplyRuleSettings, type ReplyRulePreferenceStore } from "../reply-rule-preference-store";
 import { parseWorkingStyleSettings, type WorkingStylePreferenceStore } from "../working-style-preference-store";
 import type { IpcGroupHandlers } from "./define-ipc-group";
@@ -58,7 +67,12 @@ export function replyIpcHandlers({
     capability: string,
     path: string,
     decoder: ResponseDecoder<T>,
-    body: Record<string, never> | ReplyRuleSettings | WorkingStyleSettings | TurnStepDetailsInput,
+    body:
+      | Record<string, never>
+      | ReplyRuleSettings
+      | WorkingStyleSettings
+      | AgentThreadOpeningSettings
+      | TurnStepDetailsInput,
   ): Promise<T> {
     const host = remoteServers.list().find((server) => server.id === serverId);
     if (!host?.compatibility?.capabilities.includes(capability))
@@ -86,10 +100,27 @@ export function replyIpcHandlers({
         remote: (settings, serverId) =>
           remote(serverId, WORKING_STYLE_CAPABILITY, WORKING_STYLE_ROUTES.update, decodeWorkingStyleFromHost, settings),
       }),
-      getThreadOpening: scopedQueryHandler({ local: threadsWhenHelpful, remote: threadsWhenHelpful }),
+      getThreadOpening: scopedQueryHandler({
+        local: threadsWhenHelpful,
+        remote: (serverId) =>
+          remote(
+            serverId,
+            AGENT_THREAD_OPENING_CAPABILITY,
+            AGENT_THREAD_OPENING_ROUTES.settings,
+            decodeThreadOpeningFromHost,
+            {},
+          ),
+      }),
       setThreadOpening: scopedHandler(parseThreadOpening, {
         local: threadOpeningUnsupported,
-        remote: threadOpeningUnsupported,
+        remote: (settings, serverId) =>
+          remote(
+            serverId,
+            AGENT_THREAD_OPENING_CAPABILITY,
+            AGENT_THREAD_OPENING_ROUTES.update,
+            decodeThreadOpeningFromHost,
+            settings,
+          ),
       }),
       readTurnSteps: scopedHandler(parseTurnStepDetailsInput, {
         local: ({ agentId, turnId }): TurnStepDetails => service.readTurnStepDetails(agentId, turnId),
