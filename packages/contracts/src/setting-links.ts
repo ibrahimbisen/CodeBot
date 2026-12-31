@@ -6,6 +6,8 @@ export const SETTING_LINK_SCOPES = {
   "general.send-shortcut": "app",
   "general.sort-chats": "app",
   "general.agent-steps": "app",
+  "general.working-style": "app",
+  "general.agent-threads": "app",
   "general.compact-message-actions": "app",
   "general.external-links": "app",
   "appearance.theme": "app",

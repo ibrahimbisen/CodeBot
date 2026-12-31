@@ -41,6 +41,7 @@ import { AGENT_TASK_UI_BLOCKS_CAPABILITY } from "./agent-task-ui-blocks-v1";
 import { AGENT_TASKS_CAPABILITY } from "./agent-tasks-v1";
 import { AGENT_THREAD_BRANCHES_CAPABILITY } from "./agent-thread-branches-v1";
 import { AGENT_THREAD_FILES_CAPABILITY } from "./agent-thread-files-v1";
+import { AGENT_THREAD_OPENING_CAPABILITY } from "./agent-thread-opening-v1";
 import { AGENT_THREAD_PAGES_CAPABILITY } from "./agent-thread-pages-v1";
 import { AGENT_THREAD_QUEUE_CAPABILITY } from "./agent-thread-queue-v1";
 import { AGENT_THREAD_READS_CAPABILITY } from "./agent-thread-reads-v1";
@@ -387,6 +388,7 @@ export {
   AGENT_TASKS_CAPABILITY,
   AGENT_THREAD_BRANCHES_CAPABILITY,
   AGENT_THREAD_FILES_CAPABILITY,
+  AGENT_THREAD_OPENING_CAPABILITY,
   AGENT_THREAD_PAGES_CAPABILITY,
   AGENT_THREAD_READS_CAPABILITY,
   AGENT_THREAD_REPLIES_CAPABILITY,
@@ -978,6 +980,7 @@ const TEAM_CAPABILITY_REGISTRY = [
   [PROVIDER_ACCOUNT_USE_CAPABILITY, V10],
   [AGENT_BACKGROUND_STOP_CAPABILITY, V10],
   [VOICE_SERVER_CAPABILITY, V10],
+  [AGENT_THREAD_OPENING_CAPABILITY, V10],
 ] as const satisfies readonly (readonly [string, TeamCapabilityPlacement])[];
 
 export const TEAM_CURRENT_CAPABILITIES = TEAM_CAPABILITY_REGISTRY.map(([capability]) => capability);

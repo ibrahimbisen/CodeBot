@@ -38,6 +38,9 @@ pub const AGENT_REASONING_EFFORTS: [&str; 8] = ["none", "minimal", "low", "mediu
 pub const REPLY_RULE_LIMIT: usize = 2_000;
 /// `WORKING_STYLE_LIMIT`.
 pub const WORKING_STYLE_LIMIT: usize = 8_000;
+pub const THREADS_WHEN_ASKED: &str = "when-asked";
+pub const THREADS_WHEN_HELPFUL: &str = "when-helpful";
+pub const THREAD_OPENINGS: &[&str] = &[THREADS_WHEN_ASKED, THREADS_WHEN_HELPFUL];
 /// `INPUT_LIMITS.agentInstructionsFile`.
 pub const AGENT_INSTRUCTIONS_FILE_LIMIT: usize = 32_000;
 /// `AGENT_INSTRUCTIONS_READ_LIMIT`: `INPUT_LIMITS.agentInstructionsFile * 8`.
@@ -385,6 +388,13 @@ pub fn working_style_settings(value: &Value) -> Outcome<Value> {
         None => invalid(super::texts::WORKING_STYLE_INVALID),
         Some(None) => Ok(json!({ "style": null })),
         Some(Some(text)) => Ok(json!({ "style": js_trim(text) })),
+    }
+}
+
+pub fn thread_opening_settings(value: &Value) -> Outcome<Value> {
+    match record(value).and_then(|input| one_of(THREAD_OPENINGS, input.get("opening"))) {
+        None => invalid(super::texts::THREAD_OPENING_INVALID),
+        Some(opening) => Ok(json!({ "opening": opening })),
     }
 }
 

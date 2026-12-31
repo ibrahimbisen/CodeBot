@@ -854,7 +854,10 @@ each branch under its source. The branch has no provider session, so its first t
 its own transcript, with a note that workspace files were not rolled back. A branch counts toward the
 open-thread limit.
 
-The agent starts a side thread with the `start_task` CodeBot tool, up to 8 open tasks. On desktop and
+The agent starts a side thread with the `start_task` CodeBot tool, up to 8 open tasks. The setting
+"Agents may open threads" (`codebot-agent-thread-opening-v1.json`, default `when-asked`) sets
+`Gate::threads_on_request`. It changes the tool texts and the instructions, so that an agent opens a thread
+only when the user asks for one. It does not block the tool. On desktop and
 the web, it opens as a tab of the agent and does not take focus. An agent has at most 50
 open tasks (`INPUT_LIMITS.agentTasks`, the size of the task list), so each open task stays visible. A message to a
 running task waits in the task, or steers the turn when the agent's busy-message mode is "steer"

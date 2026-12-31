@@ -116,6 +116,7 @@ export function serverSupportsCapability(
       capability === "browser-switch-v1" ||
       capability === "browser-tab-limit-v1" ||
       capability === "working-style-v1" ||
+      capability === "agent-thread-opening-v1" ||
       capability === "host-borrow-v1" ||
       capability === "host-signal-home-v1" ||
       capability === "host-turn-limits-v1" ||

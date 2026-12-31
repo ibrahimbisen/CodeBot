@@ -79,6 +79,38 @@ fn gates_and_visible_sets_match_ts() {
 
 #[cfg_attr(target_os = "linux", ignore = "Velm does not run on Linux and the recording has its tools")]
 #[test]
+fn the_task_tools_follow_the_choice_for_opening_threads() {
+    let texts = |on_request: bool| {
+        let gate = json!({ "threadsOnRequest": on_request });
+        let find = |tool: &str, arguments: Value| {
+            let params = json!({ "namespace": "codebot", "tool": tool, "arguments": arguments });
+            call("discoverTools", json!({ "gate": gate, "provider": "codex", "params": params }))["ok"].to_string()
+        };
+        [
+            find("tool_describe", json!({ "names": ["codebot.start_task"] })),
+            find("tool_describe", json!({ "names": ["codebot.message_task", "codebot.close_task"] })),
+            find("tool_search", json!({ "query": "start_task" })),
+            call("visibleDynamicTools", json!({ "gate": gate, "provider": "claude" })).to_string(),
+        ]
+    };
+    let [describe, others, search, _] = texts(true);
+    for text in [&describe, &others] {
+        assert!(text.contains("Call codebot.start_task only when the user clearly asks"), "{text}");
+        assert!(!text.contains("When a request has two or more independent parts"), "{text}");
+    }
+    assert!(describe.contains("Open a thread for the user, only when the user clearly asks"), "{describe}");
+    assert!(search.contains("Open a thread for the user, only when the user clearly asks"), "{search}");
+    for text in texts(true) {
+        assert!(!text.contains("Start a task: a separate conversation of yours"), "{text}");
+    }
+    let [describe, others, ..] = texts(false);
+    assert!(describe.contains("Start a task: a separate conversation of yours"), "{describe}");
+    for text in [&describe, &others] {
+        assert!(text.contains("When a request has two or more independent parts"), "{text}");
+    }
+}
+
+#[test]
 fn discovery_matches_ts() {
     if !velm_is_on_or_run_again("discovery_matches_ts") {
         return;

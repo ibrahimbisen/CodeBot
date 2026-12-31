@@ -131,6 +131,24 @@ const ROUTES: &[Route] = &[
         agent: Agent::None,
         unsupported: "error.project.workingStyleUnsupported",
     },
+    Route {
+        path: "/v1/host/agent-thread-opening",
+        capability: "agent-thread-opening-v1",
+        channel: "replies:get-thread-opening",
+        access: Access::Members,
+        payload: Payload::Nothing,
+        agent: Agent::None,
+        unsupported: "error.project.threadOpeningUnsupported",
+    },
+    Route {
+        path: "/v1/admin/host/agent-thread-opening/update",
+        capability: "agent-thread-opening-v1",
+        channel: "replies:set-thread-opening",
+        access: Access::Admins,
+        payload: Payload::Body,
+        agent: Agent::None,
+        unsupported: "error.project.threadOpeningUnsupported",
+    },
 ];
 
 pub fn served(app: &dyn TeamAppCalls) -> Vec<&'static str> {
@@ -244,6 +262,7 @@ mod tests {
             "agent-instructions-v1",
             "reply-rule-v1",
             "working-style-v1",
+            "agent-thread-opening-v1",
         ] {
             assert!(all.contains(&capability), "{capability}");
         }

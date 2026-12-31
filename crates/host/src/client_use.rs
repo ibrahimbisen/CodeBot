@@ -137,6 +137,7 @@ const PASSIVE_ROUTES: &[&str] = &[
     "/v1/crm/settings",
     "/v1/hidden-agents",
     "/v1/host/advanced-features",
+    "/v1/host/agent-thread-opening",
     "/v1/host/browser-switch",
     "/v1/host/browser-tab-limit",
     "/v1/host/machine/load",

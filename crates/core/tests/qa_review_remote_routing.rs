@@ -31,6 +31,8 @@ const TAURI_ROWS_WITH_A_REMOTE_BRANCH: &[&str] = &[
     "replies:set-rule",
     "replies:get-working-style",
     "replies:set-working-style",
+    "replies:get-thread-opening",
+    "replies:set-thread-opening",
     "replies:read-turn-steps",
 ];
 

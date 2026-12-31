@@ -11,7 +11,7 @@
 //! CRM tool). `tests/velm_catalog.rs` checks both switch positions.
 
 use crate::js_text::{js_regex, js_trim, utf16_len};
-use crate::prompts::tool_guidance;
+use crate::prompts::{START_TASK_ON_REQUEST, TASKS_ON_REQUEST_GUIDANCE, tool_guidance};
 use crate::schemas::{null_structured_item_paths, with_schema_types};
 use crate::step_labels::{is_record, qualified_tool_name};
 use fancy_regex::Regex;
@@ -117,13 +117,28 @@ fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
 pub struct Gate {
     pub features: std::collections::HashMap<String, bool>,
     pub browser: bool,
+    pub threads_on_request: bool,
 }
 
 impl Gate {
     pub fn from_json(v: &Value) -> Gate {
         let features = v.get("features").and_then(Value::as_object).map(|o| o.iter().map(|(k, b)| (k.clone(), b.as_bool() == Some(true))).collect()).unwrap_or_default();
-        Gate { features, browser: v.get("browser").and_then(Value::as_bool) == Some(true) }
+        let on = |key: &str| v.get(key).and_then(Value::as_bool) == Some(true);
+        Gate { features, browser: on("browser"), threads_on_request: on("threadsOnRequest") }
     }
+}
+
+const TASK_TOOLS: [&str; 3] = ["codebot.start_task", "codebot.message_task", "codebot.close_task"];
+
+fn guidance_of(entry: &Entry, gate: &Gate) -> Vec<&'static str> {
+    if gate.threads_on_request && TASK_TOOLS.contains(&entry.name.as_str()) {
+        return vec![TASKS_ON_REQUEST_GUIDANCE];
+    }
+    tool_guidance(&entry.namespace, &entry.tool, true)
+}
+
+fn description_of<'a>(name: &str, description: &'a str, gate: &Gate) -> &'a str {
+    if gate.threads_on_request && name.trim_start_matches("codebot.") == "start_task" { START_TASK_ON_REQUEST } else { description }
 }
 
 /// `toolHiddenByAdvancedFeature`.
@@ -176,7 +191,11 @@ fn tool_definitions(catalog: &[&Entry], gate: &Gate) -> Vec<Definition> {
         .direct_tools
         .iter()
         .filter(|t| !tool_hidden(t["name"].as_str().unwrap_or(""), gate))
-        .map(|t| Definition { name: t["name"].as_str().unwrap().into(), description: t["description"].as_str().unwrap().into(), schema: t["inputSchema"].clone() })
+        .map(|t| {
+            let name = t["name"].as_str().unwrap();
+            let description = description_of(name, t["description"].as_str().unwrap(), gate);
+            Definition { name: name.into(), description: description.into(), schema: t["inputSchema"].clone() }
+        })
         .collect();
     out.push(Definition { name: "tool_search".into(), description: format!("{} Catalog: {}", d.search_description, catalog_names_of(catalog)), schema: d.search_schema.clone() });
     out.push(Definition { name: "tool_describe".into(), description: d.describe["description"].as_str().unwrap().into(), schema: d.describe["inputSchema"].clone() });
@@ -240,18 +259,18 @@ pub fn visible_dynamic_tools(provider: &str, gate: &Gate) -> Vec<Value> {
 }
 
 /// `mcpCatalogTools`: qualified name to the function tool that the catalog advertises.
-fn mcp_catalog_tools(catalog: &[&Entry]) -> Vec<(String, Value)> {
+fn mcp_catalog_tools(catalog: &[&Entry], gate: &Gate) -> Vec<(String, Value)> {
     let core = tool_guidance(BROWSER, "snapshot", true);
     catalog
         .iter()
         .map(|e| {
-            let guidance = tool_guidance(&e.namespace, &e.tool, true).into_iter().filter(|s| !core.contains(s)).collect::<Vec<_>>().join("\n");
+            let guidance = guidance_of(e, gate).into_iter().filter(|s| !core.contains(s)).collect::<Vec<_>>().join("\n");
             let mut schema = e.input_schema.as_object().cloned().unwrap_or_default();
             schema.insert("type".into(), json!("object"));
             if !guidance.is_empty() {
                 schema.insert("description".into(), json!(guidance));
             }
-            (e.name.clone(), json!({ "type": "function", "name": e.tool, "description": e.description, "inputSchema": schema }))
+            (e.name.clone(), json!({ "type": "function", "name": e.tool, "description": description_of(&e.name, &e.description, gate), "inputSchema": schema }))
         })
         .collect()
 }
@@ -268,7 +287,7 @@ fn with_tools(namespace: &Value, tools: Vec<Value>) -> Value {
 
 pub fn with_catalog_tools(namespaces: &[Value], provider: &str, gate: &Gate) -> Vec<Value> {
     let catalog = catalog_for(provider, gate);
-    let tools = mcp_catalog_tools(&catalog);
+    let tools = mcp_catalog_tools(&catalog, gate);
     let lookup = |name: &str| tools.iter().find(|(n, _)| n == name).map(|(_, t)| t);
     namespaces
         .iter()
@@ -288,7 +307,7 @@ pub fn with_catalog_tools(namespaces: &[Value], provider: &str, gate: &Gate) -> 
 
 pub fn with_channel_tools(namespaces: &[Value], gate: &Gate) -> Vec<Value> {
     let all: Vec<&Entry> = data().catalog.iter().collect();
-    let tools = mcp_catalog_tools(&all);
+    let tools = mcp_catalog_tools(&all, gate);
     let channel: Vec<Value> = tools.iter().filter(|(name, t)| data().channel_tools.contains(name.strip_prefix("codebot.").unwrap_or("\u{0}")) && name.starts_with("codebot.") && !tool_hidden(str_of(t, "name"), gate)).map(|(_, t)| t.clone()).collect();
     namespaces
         .iter()
@@ -327,10 +346,10 @@ pub fn claude_bridged_tool_name(name: &str, input: &Value) -> String {
     }
 }
 
-fn tool_guidance_for(entries: &[&Entry]) -> Vec<String> {
+fn tool_guidance_for(entries: &[&Entry], gate: &Gate) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for e in entries {
-        for g in tool_guidance(&e.namespace, &e.tool, true) {
+        for g in guidance_of(e, gate) {
             if !out.iter().any(|x| x == g) {
                 out.push(g.to_string());
             }
@@ -350,7 +369,7 @@ pub fn browser_tools_primer() -> Value {
     json!({
         "call": data().call_note,
         "tools": primer.iter().map(|e| json!({ "name": e.name, "description": e.description, "inputSchema": e.input_schema })).collect::<Vec<_>>(),
-        "guidance": tool_guidance_for(&both),
+        "guidance": tool_guidance_for(&both, &Gate::default()),
     })
 }
 
@@ -785,14 +804,15 @@ pub fn discover_tools(params: &Value, provider: &str, gate: &Gate) -> Result<Val
         let tools: Vec<Value> = found
             .iter()
             .map(|(e, _)| {
+                let description = description_of(&e.name, &e.description, gate);
                 if ready.iter().any(|r| same(r, e)) {
-                    json!({ "name": e.name, "description": e.description, "inputSchema": e.input_schema })
+                    json!({ "name": e.name, "description": description, "inputSchema": e.input_schema })
                 } else {
-                    json!({ "name": e.name, "description": slice_units(&e.description, 180) })
+                    json!({ "name": e.name, "description": slice_units(description, 180) })
                 }
             })
             .collect();
-        let guidance = tool_guidance_for(&ready);
+        let guidance = tool_guidance_for(&ready, gate);
         let mut result = Map::new();
         if !ready.is_empty() {
             result.insert("call".into(), json!(data().call_note));
@@ -831,8 +851,8 @@ pub fn discover_tools(params: &Value, provider: &str, gate: &Gate) -> Result<Val
     }
     let mut result = Map::new();
     result.insert("call".into(), json!(data().call_note));
-    result.insert("tools".into(), json!(entries.iter().map(|e| json!({ "name": e.name, "description": e.description, "inputSchema": e.input_schema })).collect::<Vec<_>>()));
-    result.insert("guidance".into(), json!(tool_guidance_for(&entries)));
+    result.insert("tools".into(), json!(entries.iter().map(|e| json!({ "name": e.name, "description": description_of(&e.name, &e.description, gate), "inputSchema": e.input_schema })).collect::<Vec<_>>()));
+    result.insert("guidance".into(), json!(tool_guidance_for(&entries, gate)));
     if !not_found.is_empty() {
         result.insert("note".into(), json!(unknown_tool_names_text(&not_found)));
         let mut with_names = Map::new();

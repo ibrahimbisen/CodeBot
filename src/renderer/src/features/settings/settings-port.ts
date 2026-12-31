@@ -28,7 +28,10 @@ export interface SettingsPort {
     CodeBotDesktopApi["dynamicIsland"],
     "getBuiltInDisplayGeometry" | "getPreference" | "onPreference" | "setPreference" | "setXWayland"
   >;
-  replies: Pick<CodeBotDesktopApi["replies"], "getRule" | "setRule" | "getWorkingStyle" | "setWorkingStyle">;
+  replies: Pick<
+    CodeBotDesktopApi["replies"],
+    "getRule" | "setRule" | "getWorkingStyle" | "setWorkingStyle" | "getThreadOpening" | "setThreadOpening"
+  >;
   notifications: Pick<CodeBotDesktopApi["notifications"], "getPreference" | "openSettings" | "setPreference" | "test">;
   update: Pick<CodeBotDesktopApi["update"], "getPreference" | "onPreference" | "setPreference">;
 }

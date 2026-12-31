@@ -280,7 +280,7 @@ pub fn default_gate() -> Gate {
         ("computerUse", false),
         ("remoteDesktop", true),
     ];
-    Gate { features: features.iter().map(|(name, on)| ((*name).to_string(), *on)).collect(), browser: true }
+    Gate { features: features.iter().map(|(name, on)| ((*name).to_string(), *on)).collect(), browser: true, threads_on_request: true }
 }
 
 /// `router.handle(client, request)` with the abort listener of the TS: runs the request on the agent thread.

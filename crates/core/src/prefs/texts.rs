@@ -3,6 +3,7 @@
 pub const AGENT_NOT_FOUND: &str = "Agent not found.";
 pub const NOT_READY: &str = "CodeBot is not ready.";
 pub const WORKING_STYLE_INVALID: &str = "The working style must be a text of at most 8,000 characters.";
+pub const THREAD_OPENING_INVALID: &str = "Choose when agents may open threads.";
 pub const AGENT_SETTINGS_UNSUPPORTED: &str = "Agent settings are not supported by this connection.";
 pub const AGENT_SETTINGS_LOCAL_ONLY: &str = "Agent settings can only be changed on the computer that runs the agent.";
 pub const SKILLS_LOCAL_ONLY: &str = "Skills can only be changed on the computer that runs the agent.";
@@ -81,6 +82,7 @@ pub(crate) mod tests {
         assert_eq!(text("error.team.agentNotFound"), AGENT_NOT_FOUND);
         assert_eq!(text("error.app.notReady"), NOT_READY);
         assert_eq!(text("error.project.workingStyleInvalid"), WORKING_STYLE_INVALID);
+        assert_eq!(text("error.project.threadOpeningInvalid"), THREAD_OPENING_INVALID);
         assert_eq!(text("error.team.agentSettingsUnsupported"), AGENT_SETTINGS_UNSUPPORTED);
         assert_eq!(text("error.agent.gone"), AGENT_GONE);
         assert_eq!(text("error.agent.settingsLocalOnly"), AGENT_SETTINGS_LOCAL_ONLY);

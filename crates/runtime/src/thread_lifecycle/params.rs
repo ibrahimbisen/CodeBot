@@ -237,7 +237,7 @@ impl ThreadLifecycle {
     pub(super) fn rules_key(&self, ports: &mut dyn TurnPorts, redactor: &Redactor, agent: &Value, client: &Client, public: &str) -> Res<String> {
         let rule = sync(ports, "options.replyRule", &[agent["id"].clone()])?;
         let style = self.working_style_lines(ports, redactor, agent, client, public, false)?;
-        Ok(js_json(&json!([rule, style])))
+        Ok(js_json(&json!([rule, style, threads_on_request(ports)])))
     }
 
     /// `#workingStyleLines(agent, client, publicThreadId, routineSession)`.
@@ -251,7 +251,7 @@ impl ThreadLifecycle {
             return Ok(Vec::new());
         }
         let style = sync(ports, "options.workingStyle", &[])?;
-        Ok(provider::working_style_instruction(style.as_str().unwrap_or(""), &client.provider, !own_chat, redactor))
+        Ok(provider::working_style_instruction(style.as_str().unwrap_or(""), &client.provider, !own_chat, threads_on_request(ports), redactor))
     }
 
     /// `codexOwnServersEffect(client, configs, toolRuntimes)`: `{disabled, transports, read}` of the user's Codex
@@ -492,6 +492,7 @@ impl ThreadLifecycle {
         options.insert("responseStyle".into(), sync(ports, "options.responseStyle", &[])?);
         options.insert("replyRule".into(), sync(ports, "options.replyRule", std::slice::from_ref(&agent_id))?);
         options.insert("workingStyle".into(), json!(working_style));
+        options.insert("threadsOnRequest".into(), json!(threads_on_request(ports)));
         options.insert("memoryReview".into(), sync(ports, "options.memoryReview", &[])?);
         options.insert("skillRevision".into(), sync(ports, "options.skillRevision", &[])?);
         options.insert("memoryLimit".into(), sync(ports, "memories.limit", &[])?);
@@ -682,6 +683,10 @@ impl ThreadLifecycle {
         }
         Ok(Value::Object(js_order(params)))
     }
+}
+
+fn threads_on_request(ports: &mut dyn TurnPorts) -> bool {
+    ports.call("options.threadsOnRequest", &[]).is_ok_and(|answer| answer == json!(true))
 }
 
 #[cfg(test)]

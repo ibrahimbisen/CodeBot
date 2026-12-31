@@ -76,6 +76,17 @@ pub static WORKING_STYLE: Kind = Kind {
     damage: Damage::KeepDefaultIfMissingOrInvalid,
 };
 
+pub static THREAD_OPENING: Kind = Kind {
+    file: "codebot-agent-thread-opening-v1.json",
+    default: || json!({ "opening": inputs::THREADS_WHEN_ASKED }),
+    decode: |parsed| {
+        let record = versioned(parsed, 1.0)?;
+        let opening = inputs::one_of(inputs::THREAD_OPENINGS, record.get("opening"))?;
+        Some(json!({ "opening": opening }))
+    },
+    damage: Damage::KeepDefaultIfMissingOrInvalid,
+};
+
 /// Sends an event to the renderer at once, from the blocking thread of the call (Electron sends them inside the
 /// call, in this order, before the result).
 pub type Emit<'a> = &'a dyn Fn(&'static str, Value);
@@ -85,6 +96,7 @@ pub struct Prefs {
     services: AppServices,
     reply_rule: FileStore,
     working_style: FileStore,
+    thread_opening: FileStore,
     approval: approval::ApprovalAutomation,
     desktop: Arc<dyn Desktop>,
     /// `AgentDefaultsSettingsService`'s `updates` semaphore.
@@ -142,6 +154,7 @@ impl Prefs {
             services,
             reply_rule: FileStore::new(&REPLY_RULE, folder),
             working_style: FileStore::new(&WORKING_STYLE, folder),
+            thread_opening: FileStore::new(&THREAD_OPENING, folder),
             approval: approval::ApprovalAutomation::new(folder),
             desktop,
             defaults_updates: Mutex::new(()),
@@ -165,6 +178,10 @@ impl Prefs {
     /// `workingStyle.get().style`, for the agent service.
     pub fn working_style(&self) -> Outcome<Value> {
         Ok(self.working_style.get()?.get("style").cloned().unwrap_or(Value::Null))
+    }
+
+    pub fn threads_on_request(&self) -> bool {
+        self.thread_opening.get().map_or(true, |saved| saved["opening"] != inputs::THREADS_WHEN_HELPFUL)
     }
 
     /// The approval store (`autoApproves`, `deleteAgent` for the agent service).
@@ -290,6 +307,10 @@ impl Prefs {
             "replies:get-working-style" => scoped_query(params).and_then(|()| self.working_style.get()),
             "replies:set-working-style" => {
                 scoped(params, inputs::working_style_settings).and_then(|style| self.working_style.set(style))
+            }
+            "replies:get-thread-opening" => scoped_query(params).and_then(|()| self.thread_opening.get()),
+            "replies:set-thread-opening" => {
+                scoped(params, inputs::thread_opening_settings).and_then(|opening| self.thread_opening.set(opening))
             }
             "replies:read-turn-steps" => scoped(params, inputs::turn_step_details).and_then(|(agent_id, turn_id)| {
                 Ok(wait(self.services.agents().read_turn_step_details(&agent_id, &turn_id))?)

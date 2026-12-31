@@ -350,6 +350,7 @@
     "./team-protocol/browser-switch-v1": "./src/team-protocol/browser-switch-v1.ts",
     "./team-protocol/browser-tab-limit-v1": "./src/team-protocol/browser-tab-limit-v1.ts",
     "./team-protocol/working-style-v1": "./src/team-protocol/working-style-v1.ts",
+    "./team-protocol/agent-thread-opening-v1": "./src/team-protocol/agent-thread-opening-v1.ts",
     "./team-protocol/host-borrow-v1": "./src/team-protocol/host-borrow-v1.ts",
     "./team-protocol/host-timezone-v1": "./src/team-protocol/host-timezone-v1.ts",
     "./team-protocol/ui-block-location-v1": "./src/team-protocol/ui-block-location-v1.ts",

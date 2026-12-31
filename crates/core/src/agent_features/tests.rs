@@ -80,6 +80,17 @@ async fn the_feature_switches_and_the_browser_switch_open_and_close_the_agent_to
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn agents_get_the_choice_of_the_user_for_opening_threads() {
+    let rig = Rig::new();
+    let host = rig.host();
+    assert!(host.tools().gate().threads_on_request);
+    let saved = json!({ "serverId": "local", "payload": { "opening": "when-helpful" } });
+    Prefs::shared(&rig.context).answer("replies:set-thread-opening", &saved, &|_, _| {}).unwrap().unwrap();
+    assert!(!host.tools().gate().threads_on_request);
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_turn_limit_and_the_time_zone_come_from_the_server_settings() {
     let rig = Rig::new();
     let admin = rig.admin();

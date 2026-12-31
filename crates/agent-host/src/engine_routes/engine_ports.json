@@ -290,6 +290,7 @@
     "options.sectionTeammates",
     "options.sharedWithLimited",
     "options.skillRevision",
+    "options.threadsOnRequest",
     "options.vaultItems",
     "options.workingStyle",
     "scaffold.workingFolderParams",

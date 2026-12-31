@@ -21,21 +21,26 @@ use serde_json::{Map, Value};
 use crate::agent_wiring::switch;
 use crate::channels::Context;
 use crate::channels::computer_use::ComputerUse;
+use crate::prefs::Prefs;
 
 const COMPUTER_USE: &str = "computerUse";
 
 pub fn connect(host: &AgentHost, context: &Context) {
     let admin = crate::channels::host_admin::host_admin(context);
-    connect_settings(host, &admin);
+    connect_settings(host, context, &admin);
     connect_models(host, context, &admin);
     connect_tool_runtimes(host, context);
     connect_github(host, context);
     connect_computer_use(host, context, &admin);
 }
 
-fn connect_settings(host: &AgentHost, admin: &Arc<HostAdmin>) {
+fn connect_settings(host: &AgentHost, context: &Context, admin: &Arc<HostAdmin>) {
     let switches = Arc::clone(admin);
-    host.tools().set_gate(Arc::new(move || tool_gate(switches.stores())));
+    let prefs = Prefs::shared(context);
+    host.tools().set_gate(Arc::new(move || Gate {
+        threads_on_request: prefs.threads_on_request(),
+        ..tool_gate(switches.stores())
+    }));
     let limits = Arc::clone(admin);
     set_option_source(host, "turnLimit", Arc::new(move |_| turn_limit(limits.stores())));
     let zone = Arc::clone(admin);

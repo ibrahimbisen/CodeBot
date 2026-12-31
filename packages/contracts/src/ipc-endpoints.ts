@@ -166,6 +166,7 @@ import type {
   InstallAgentTemplateResult,
   PublishAgentTemplateInput,
 } from "./ipc-agent-templates";
+import type { AgentThreadOpeningSettings } from "./ipc-agent-thread-opening";
 import type { AgentWaitsSnapshot, CancelAgentWaitInput } from "./ipc-agent-waits";
 import type {
   AgentDefaults,
@@ -2460,6 +2461,10 @@ export const IPC_ENDPOINTS = {
     setRule: scopedRequest<ReplyRuleSettings, ReplyRuleSettings>()("replies:set-rule"),
     getWorkingStyle: scopedQuery<WorkingStyleSettings>()("replies:get-working-style"),
     setWorkingStyle: scopedRequest<WorkingStyleSettings, WorkingStyleSettings>()("replies:set-working-style"),
+    getThreadOpening: scopedQuery<AgentThreadOpeningSettings>()("replies:get-thread-opening"),
+    setThreadOpening: scopedRequest<AgentThreadOpeningSettings, AgentThreadOpeningSettings>()(
+      "replies:set-thread-opening",
+    ),
     readTurnSteps: scopedRequest<TurnStepDetailsInput, TurnStepDetails>()("replies:read-turn-steps"),
   },
   velm: {
