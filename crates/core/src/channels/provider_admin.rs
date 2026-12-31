@@ -232,7 +232,6 @@ mod tests {
     use crate::channels::{App, Renderer};
     use crate::{Services, ServicesConfig};
     use codebot_db::endpoints::MainDb;
-    use std::os::unix::fs::PermissionsExt;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_program_that_is_there_is_not_downloaded_again() {
@@ -249,8 +248,7 @@ mod tests {
         let admin = provider_admin(&context);
         let program = admin.runtimes().executable_path("pi").expect("a place for Pi on this system");
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
-        std::fs::write(&program, "#!/bin/sh\necho 99.0.0\n").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_executable::write(&program, "#!/bin/sh\necho 99.0.0\n");
         assert!(!admin.runtimes().start_key_provider_cli("deepseek").await.unwrap(), "no download starts");
         services.background.shutdown().await;
     }

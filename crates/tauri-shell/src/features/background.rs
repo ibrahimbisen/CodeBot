@@ -490,6 +490,7 @@ pub fn show_full_program_path() {
     if arguments.next().is_none_or(|first| Path::new(&first).is_absolute()) {
         return;
     }
+    // No console flag: `exec` exists on macOS and Linux only.
     let error = std::process::Command::new(program).args(arguments).exec();
     tracing::warn!(%error, "the program keeps its short name in the process list");
 }

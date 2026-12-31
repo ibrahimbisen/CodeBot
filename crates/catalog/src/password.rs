@@ -5,6 +5,7 @@
 //! name in `PASSWORD_MANAGER_BRANDS`: there is no `bw` or `pass` wrapper in the TS code, so none is ported.
 //! Nothing here reads a vault. Tests use fake CLI scripts only.
 use crate::CatalogError;
+pub use codebot_bridge::process::start_installed;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -267,7 +268,7 @@ pub async fn run_cli_streaming(
     command.args(args).env_clear().envs(env).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);
-    let mut child = command.spawn().map_err(|e| CliRunError::Spawn(spawn_error_text(executable, &e)))?;
+    let mut child = start_installed(|| command.spawn()).map_err(|e| CliRunError::Spawn(spawn_error_text(executable, &e)))?;
     let (sink, mut chunks) = tokio::sync::mpsc::unbounded_channel();
     let mut readers = Vec::new();
     if let Some(stdout) = child.stdout.take() {

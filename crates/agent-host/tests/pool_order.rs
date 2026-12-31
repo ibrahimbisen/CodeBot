@@ -3,6 +3,8 @@
 //! turn that hits a usage limit goes on with the next account. The provider is a scripted Codex: each account is known
 //! by its `CODEX_HOME`, and the test sets its usage reading, its limit and its sign-in.
 #![cfg(unix)]
+#[path = "../../bridge/tests/support/executable.rs"]
+mod executable;
 use async_trait::async_trait;
 use codebot_agent_host::checkers;
 use codebot_agent_host::host::HostHooks;
@@ -279,10 +281,8 @@ fn stand_in_ports(host: &Arc<AgentHost>) {
 }
 
 fn open(folder: &Path) -> World {
-    use std::os::unix::fs::PermissionsExt;
     let cli = folder.join("codex");
-    std::fs::write(&cli, "#!/bin/sh\nexit 0\n").expect("the fake CLI");
-    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).expect("make it runnable");
+    executable::write(&cli, "#!/bin/sh\nexit 0\n");
     let config = AgentHostConfig {
         user_data: folder.join("userData"),
         home: folder.join("home"),

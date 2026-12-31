@@ -10,6 +10,9 @@
 //!   the switch ends on the same thread when the start goes on.
 //!
 //! Codex is a scripted client here (its Rust client has its own tests in codebot-providers).
+#[cfg(unix)]
+#[path = "../../bridge/tests/support/executable.rs"]
+mod executable;
 use async_trait::async_trait;
 use codebot_agent_host::error::AgentError;
 use codebot_agent_host::host::HostHooks;
@@ -492,7 +495,6 @@ fn fake_kimi(folder: &Path) -> Option<std::path::PathBuf> {
 /// The fake ACP agent as the CLI `name`.
 #[cfg(unix)]
 fn fake_cli(folder: &Path, name: &str) -> Option<std::path::PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
     let node = std::process::Command::new("node").arg("--version").output();
     if !node.is_ok_and(|output| output.status.success()) {
         eprintln!("SKIPPED: the fake Kimi CLI needs Node on PATH.");
@@ -500,8 +502,7 @@ fn fake_cli(folder: &Path, name: &str) -> Option<std::path::PathBuf> {
     }
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/fake-acp-agent.cjs");
     let target = folder.join(name);
-    std::fs::copy(source, &target).expect("copy the fake agent");
-    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).expect("make it runnable");
+    executable::write(&target, std::fs::read(source).expect("copy the fake agent"));
     Some(target)
 }
 
