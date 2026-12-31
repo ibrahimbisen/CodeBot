@@ -124,6 +124,8 @@ export const messages = defineMessages("error.remote", {
   "error.remote.malformedKnownEvent": "The host returned a malformed known event.",
   "error.remote.fileTransportIsStopped": "The WebRTC file transport is stopped.",
   "error.remote.fileTooLarge": "The file is larger than 100 MB.",
+  "error.remote.fileTooLargeForWebPath":
+    "The file is larger than 25 MB. This network permits only small files. Try again on another network.",
   "error.remote.fileSetTooLarge": "The active file set is larger than 250 MB.",
   "error.remote.fileTransferTimeout": "The WebRTC file transfer timed out.",
   "error.remote.fileTransferFailed": "The WebRTC file transfer failed.",

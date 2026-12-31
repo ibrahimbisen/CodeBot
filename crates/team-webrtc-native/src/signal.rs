@@ -1,11 +1,11 @@
 use std::time::Duration;
 
 use codebot_team_webrtc::messages::IceServer;
+use codebot_team_webrtc::signal_socket;
+use codebot_team_webrtc::web_path::WebPathOffer;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
-use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
-use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
@@ -46,31 +46,9 @@ impl Socket {
     }
 }
 
-trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
-impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
-
-async fn connect(url: &str) -> Result<WebSocketStream<Box<dyn Stream>>, String> {
-    let address = url::Url::parse(url).map_err(|_| "The Signal address is not valid.")?;
-    let host = address.host_str().ok_or("The Signal address has no host.")?.trim_matches(['[', ']']).to_string();
-    let port = address.port_or_known_default().ok_or("The Signal address has no port.")?;
-    let tcp = codebot_tls::tcp::connect(&host, port).await.map_err(|error| error.to_string())?;
-    let stream: Box<dyn Stream> = if address.scheme() == "wss" {
-        let name = tokio_rustls::rustls::pki_types::ServerName::try_from(host).map_err(|error| error.to_string())?;
-        let tls = tokio_rustls::TlsConnector::from(codebot_tls::for_rustls())
-            .connect(name, tcp)
-            .await
-            .map_err(|error| error.to_string())?;
-        Box::new(tls)
-    } else {
-        Box::new(tcp)
-    };
-    let (socket, _) = tokio_tungstenite::client_async(url, stream).await.map_err(|error| error.to_string())?;
-    Ok(socket)
-}
-
 async fn run(url: String, mut commands: mpsc::UnboundedReceiver<SocketCommand>, events: impl Fn(SocketEvent)) {
     let connected = tokio::select! {
-        connected = tokio::time::timeout(CONNECT_TIMEOUT, connect(&url)) => connected,
+        connected = tokio::time::timeout(CONNECT_TIMEOUT, signal_socket::open(&url, None)) => connected,
         _ = async { while let Some(SocketCommand::Send(_)) = commands.recv().await {} } => return,
     };
     let mut socket = match connected {
@@ -134,6 +112,7 @@ pub enum ServerMessage {
     Candidate { connection_id: String, channel: String, candidate: String, sdp_mid: Option<String>, line: Option<u16> },
     IceRestart { connection_id: String, channel: String },
     Disconnect { connection_id: String },
+    WebPathOffer(WebPathOffer),
     Ignored,
 }
 
@@ -209,6 +188,27 @@ pub fn decode(text: &str) -> Result<ServerMessage, ()> {
         },
         "ice-restart" => ServerMessage::IceRestart { connection_id: identifier("connectionId")?, channel: channel()? },
         "disconnect" => ServerMessage::Disconnect { connection_id: identifier("connectionId")? },
+        "web-path-offer" => ServerMessage::WebPathOffer(WebPathOffer {
+            connection_id: identifier("connectionId")?,
+            path_id: identifier("pathId")?,
+            token: identifier("token")?,
+            expires_in: value.get("expiresInMs").and_then(Value::as_u64).map(Duration::from_millis).ok_or(())?,
+        }),
         _ => ServerMessage::Ignored,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_web_path_offer_is_read() {
+        let offer = r#"{"type":"web-path-offer","version":1,"connectionId":"connection-1","pathId":"path-1","token":"token-1","expiresInMs":30000}"#;
+        let Ok(ServerMessage::WebPathOffer(offer)) = decode(offer) else { panic!("an offer") };
+        assert_eq!((offer.connection_id.as_str(), offer.path_id.as_str()), ("connection-1", "path-1"));
+        assert_eq!((offer.token.as_str(), offer.expires_in), ("token-1", Duration::from_secs(30)));
+        assert!(!format!("{offer:?}").contains("token-1"));
+        assert!(decode(r#"{"type":"web-path-offer","version":1,"connectionId":"connection-1"}"#).is_err());
+    }
 }

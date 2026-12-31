@@ -7,7 +7,7 @@
 //!   `file-open`; a peer holds at most 250 MiB of open and finished files (more opens wait); a file that nobody takes
 //!   in 10 minutes is deleted.
 //! - Frames of all peers are handled one at a time, in arrival order.
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -18,6 +18,7 @@ use codebot_team::framing::{
     encode_file_chunk, encode_frame_value,
 };
 use futures_util::StreamExt;
+use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
@@ -52,6 +53,32 @@ pub struct ReceivedFile {
 
 /// The progress callback of a transfer (`(done, size)`).
 pub type Progress = Arc<dyn Fn(u64, u64) + Send + Sync>;
+
+pub trait FileLane: Send + Sync {
+    fn send(&self, peer_id: &str, data: Payload) -> BoxFuture<'static, RtcResult<()>>;
+    fn fail(&self, peer_id: &str) -> BoxFuture<'static, ()>;
+    fn check(&self, size: u64) -> RtcResult<()>;
+}
+
+struct BridgeLane(Bridge);
+
+impl FileLane for BridgeLane {
+    fn send(&self, peer_id: &str, data: Payload) -> BoxFuture<'static, RtcResult<()>> {
+        let (bridge, peer_id) = (self.0.clone(), peer_id.to_string());
+        Box::pin(async move { bridge.send(&peer_id, Channel::Files, data).await })
+    }
+
+    fn fail(&self, peer_id: &str) -> BoxFuture<'static, ()> {
+        let (bridge, peer_id) = (self.0.clone(), peer_id.to_string());
+        Box::pin(async move {
+            let _ = bridge.disconnect_peer(&peer_id).await;
+        })
+    }
+
+    fn check(&self, _size: u64) -> RtcResult<()> {
+        Ok(())
+    }
+}
 
 #[derive(Debug, Clone)]
 struct FileOpen {
@@ -114,12 +141,13 @@ struct State {
     watches: Vec<Watch>,
     expirations: HashMap<String, tokio::task::AbortHandle>,
     waiters: HashMap<String, Waiter>,
-    connected_peers: HashSet<String>,
+    connected_peers: HashMap<String, u64>,
     next_id: u64,
 }
 
 struct Inner {
     bridge: Bridge,
+    lane: Arc<dyn FileLane>,
     directory: PathBuf,
     resume: Duration,
     accept_peer: Box<dyn Fn(&str) -> bool + Send + Sync>,
@@ -265,9 +293,22 @@ impl FileTransfer {
         accept_peer: Box<dyn Fn(&str) -> bool + Send + Sync>,
         activity: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Self {
+        let lane = Arc::new(BridgeLane(bridge.clone()));
+        Self::with_lane(bridge, lane, directory, resume, accept_peer, activity)
+    }
+
+    pub fn with_lane(
+        bridge: Bridge,
+        lane: Arc<dyn FileLane>,
+        directory: PathBuf,
+        resume: Option<Duration>,
+        accept_peer: Box<dyn Fn(&str) -> bool + Send + Sync>,
+        activity: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) -> Self {
         let (queue, mut frames) = mpsc::unbounded_channel::<(String, Payload)>();
         let transfer = Self(Arc::new(Inner {
             bridge: bridge.clone(),
+            lane,
             directory,
             resume: resume.unwrap_or(TRANSFER_RESUME),
             accept_peer,
@@ -289,10 +330,8 @@ impl FileTransfer {
             match event {
                 BridgeEvent::Disconnected { peer_id } => transfer.set_peer_authenticated(peer_id, false),
                 BridgeEvent::Data { peer_id, channel: Channel::Files, data } => {
-                    let accepted = transfer.state().connected_peers.contains(peer_id)
-                        && (transfer.0.accept_peer)(peer_id);
-                    if accepted {
-                        let _ = transfer.0.queue.send((peer_id.clone(), data.clone()));
+                    if (transfer.0.accept_peer)(peer_id) {
+                        transfer.take(peer_id, data.clone());
                     }
                 }
                 _ => {}
@@ -338,12 +377,20 @@ impl FileTransfer {
         }
     }
 
+    pub fn take(&self, peer_id: &str, data: Payload) {
+        if self.connection(peer_id).is_some() {
+            let _ = self.0.queue.send((peer_id.to_string(), data));
+        }
+    }
+
     /// `setPeerAuthenticated(peerId, authenticated)`.
     pub fn set_peer_authenticated(&self, peer_id: &str, authenticated: bool) {
         {
             let mut state = self.state();
             if authenticated {
-                state.connected_peers.insert(peer_id.to_string());
+                state.next_id += 1;
+                let connection = state.next_id;
+                state.connected_peers.entry(peer_id.to_string()).or_insert(connection);
             } else {
                 state.connected_peers.remove(peer_id);
             }
@@ -361,7 +408,7 @@ impl FileTransfer {
     }
 
     async fn send_frame(&self, peer_id: &str, data: impl Into<Payload>) -> RtcResult<()> {
-        self.0.bridge.send(peer_id, Channel::Files, data.into()).await
+        self.0.lane.send(peer_id, data.into()).await
     }
 
     /// `send(peerId, { name, mimeType, bytes, onProgress })`: the transfer id.
@@ -449,7 +496,7 @@ impl FileTransfer {
         if size > MAX_FILE {
             return Err(RtcError::file_too_large());
         }
-        Ok(())
+        self.0.lane.check(size)
     }
 
     /// `#checkSpool(own, size)`.
@@ -535,8 +582,12 @@ impl FileTransfer {
         self.state().outgoing.get(key).map(read)
     }
 
-    fn connected(&self, peer_id: &str) -> bool {
-        self.state().connected_peers.contains(peer_id)
+    fn connection(&self, peer_id: &str) -> Option<u64> {
+        self.state().connected_peers.get(peer_id).copied()
+    }
+
+    fn carries(&self, peer_id: &str, size: u64) -> bool {
+        self.connection(peer_id).is_some() && self.0.lane.check(size).is_ok()
     }
 
     /// `#sendWithResumeEffect(transfer)`.
@@ -550,7 +601,11 @@ impl FileTransfer {
             if let Some(reason) = cancelled(self) {
                 return Err(RtcError::plain(reason));
             }
-            self.wait_until(|transfer| transfer.connected(peer_id), last_progress(self) + resume).await?;
+            self.wait_until(|transfer| transfer.carries(peer_id, open.size), last_progress(self) + resume).await?;
+            let connection = self.connection(peer_id);
+            let kept = |transfer: &FileTransfer| {
+                connection.is_some() && transfer.connection(peer_id) == connection && transfer.carries(peer_id, open.size)
+            };
             let generation = self.outgoing_field(key, |outgoing| outgoing.acknowledgement_generation).unwrap_or(0);
             let attempt: RtcResult<bool> = async {
                 self.send_frame(
@@ -573,7 +628,7 @@ impl FileTransfer {
                                 .outgoing_field(key, |outgoing| outgoing.acknowledgement_generation)
                                 .unwrap_or(0)
                                 > generation
-                            || !transfer.connected(peer_id)
+                            || !kept(transfer)
                     },
                     last_progress(self) + resume,
                 )
@@ -581,11 +636,14 @@ impl FileTransfer {
                 if let Some(reason) = cancelled(self) {
                     return Err(RtcError::plain(reason));
                 }
-                if !self.connected(peer_id) {
+                if !kept(self) {
                     return Ok(false);
                 }
                 let mut offset = self.outgoing_field(key, |outgoing| outgoing.acknowledged).unwrap_or(0);
                 while offset < open.size {
+                    if !kept(self) {
+                        return Ok(false);
+                    }
                     let length = (open.size.min(offset + FILE_CHUNK_BYTES)) - offset;
                     let bytes = read_source(source, offset, length).await?;
                     let chunk = encode_file_chunk(
@@ -596,6 +654,9 @@ impl FileTransfer {
                     self.send_frame(peer_id, chunk).await?;
                     offset += FILE_CHUNK_BYTES;
                 }
+                if !kept(self) {
+                    return Ok(false);
+                }
                 self.send_frame(
                     peer_id,
                     frame(json!({ "version": 2, "type": "file-complete", "transferId": open.transfer_id })),
@@ -605,7 +666,7 @@ impl FileTransfer {
                     |transfer| {
                         cancelled(transfer).is_some()
                             || transfer.outgoing_field(key, |outgoing| outgoing.acknowledged) == Some(open.size)
-                            || !transfer.connected(peer_id)
+                            || !kept(transfer)
                     },
                     last_progress(self) + resume,
                 )
@@ -613,7 +674,7 @@ impl FileTransfer {
                 if let Some(reason) = cancelled(self) {
                     return Err(RtcError::plain(reason));
                 }
-                Ok(self.connected(peer_id))
+                Ok(kept(self))
             }
             .await;
             match attempt {
@@ -625,7 +686,7 @@ impl FileTransfer {
                 break;
             }
             let deadline = (last_progress(self) + resume).min(Instant::now() + Duration::from_millis(2_000));
-            let _ = self.wait_until(|transfer| !transfer.connected(peer_id), deadline).await;
+            let _ = self.wait_until(|transfer| !kept(transfer), deadline).await;
         }
         Err(RtcError::text("error.remote.fileResumeFailed"))
     }
@@ -871,6 +932,9 @@ impl FileTransfer {
                     mime_type: value.get("mimeType").and_then(Value::as_str).unwrap_or_default().to_string(),
                     sha256: value.get("sha256").and_then(Value::as_str).unwrap_or_default().to_string(),
                 };
+                if let Err(error) = self.0.lane.check(open.size) {
+                    return self.refuse(peer_id, &transfer_id, &error).await;
+                }
                 let existing = self.state().incoming.get(&key).map(|item| (item.size, item.sha256.clone(), item.received));
                 if let Some((size, sha256, received)) = existing {
                     if size != open.size || sha256 != open.sha256 {
@@ -1139,7 +1203,7 @@ impl FileTransfer {
     async fn fail_frame(&self, peer_id: &str, transfer_id: Option<&str>, error: &RtcError) -> RtcResult<()> {
         let Some(transfer_id) = transfer_id else {
             self.set_peer_authenticated(peer_id, false);
-            let _ = self.0.bridge.disconnect_peer(peer_id).await;
+            self.0.lane.fail(peer_id).await;
             return Ok(());
         };
         let reason = js::slice_utf16(&error.message, 0, 512);

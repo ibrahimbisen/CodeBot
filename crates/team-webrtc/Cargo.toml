@@ -16,6 +16,7 @@ workspace = true
 [dependencies]
 codebot-contracts = { path = "../contracts" }
 codebot-team = { path = "../team" }
+codebot-tls = { path = "../tls" }
 serde = { version = "1", features = ["derive"] }
 # preserve_order: JS objects keep insertion order; float_roundtrip: JSON.parse rounds numbers exactly.
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
@@ -33,6 +34,7 @@ hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 bytes = "1"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio-tungstenite = "0.30"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 

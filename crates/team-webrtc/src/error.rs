@@ -51,6 +51,10 @@ impl RtcError {
         Self { message: texts::text("error.remote.fileTooLarge"), kind: ErrorKind::FileTooLarge }
     }
 
+    pub fn file_too_large_for_web_path() -> Self {
+        Self { message: texts::text("error.remote.fileTooLargeForWebPath"), kind: ErrorKind::FileTooLarge }
+    }
+
     /// `new TeamWebRtcRequestError(status, code, message)`.
     pub fn request(status: u16, code: impl Into<String>, message: impl Into<String>) -> Self {
         Self { message: message.into(), kind: ErrorKind::Request { status, code: code.into() } }

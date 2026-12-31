@@ -4,8 +4,9 @@ The web path is the last backup path between a device and its host. It carries c
 control as normal secure web traffic: one WebSocket over HTTPS on port 443, through the user's own server. It is for
 networks such as hotels where WebRTC finds no path.
 
-State (2026-12-30): the shared protocol, the TypeScript session code and the server side exist, with tests. The
-server side is off by default. No app uses the path yet. See [What comes next](#what-comes-next).
+State (2026-12-30): the shared protocol, the TypeScript session code, the server side, the Rust link and the host side exist, with
+tests. The server side is off by default. No device asks for the path yet, so no app uses it. See
+[What comes next](#what-comes-next).
 
 ## Why it is necessary
 
@@ -84,9 +85,31 @@ For the device:
 4. It keeps the signed-in link until the new connection is signed in and both end records are confirmed.
 5. `resume` from the host is not a proof of the host. Only records that open with the keys of the link are.
 
-In the present host code, `on_data` in `crates/team-webrtc/src/host_peer.rs` accepts all channels when the session has a local token, and
-`on_connected` signs in a connection with the same binding. Both checks must become checks of the one connection before a link can
-use the same host peer.
+### The host code
+
+`crates/team-webrtc/src/host_peer.rs` has one sign-in state (`SignIn`) for the WebRTC connection and one for each link. Each has its own
+connection number, binding and `signed_in`. `Route` says which connection carries the session:
+
+| Route | Meaning |
+| --- | --- |
+| `Rtc` | The WebRTC connection, as without a web path |
+| `Opening` | A connection has its proof. Data waits until `auth-confirmed` is sent on it |
+| `Link` | The link. Data for remote desktop and input is dropped |
+| `Moving` | The WebRTC connection is signed in, and the end records are on the way. Data waits |
+
+- A sign-in on a new link closes the local session and a signed-in WebRTC connection before it opens the session again. The event numbers start
+  again. Only a resume and the move back to WebRTC keep the session.
+- A file that is being sent when the move starts continues on WebRTC from the last confirmed part. A file above the limit that was already
+  being sent waits for WebRTC. A new one is refused, and the message gives the reason.
+- Signal keeps one connection ID for the WebRTC connection and the web path. So the end of the WebRTC connection must not end the peer of the page
+  while a web path is open. These page messages do that:
+
+| Message | Direction | Content |
+| --- | --- | --- |
+| `web-path-offer` | Page to Rust | The offer from Signal. The page then keeps the peer |
+| `peer-connection-closed` | Page to Rust | The WebRTC connection of a kept peer ended. The peer stays |
+| `keep-peer` | Rust to page | `keep: false` when no web path is open. A peer without a WebRTC connection then ends |
+| `close-connection` | Rust to page | Closes only the WebRTC connection of the peer |
 
 ## Parts
 
@@ -115,6 +138,9 @@ sequenceDiagram
 | `packages/contracts/test-vectors/web-path-v1.json` | Fixed keys and the exact bytes, for the Rust code |
 | `packages/team-client/src/web-path-noise.ts` | The handshake and the encryption |
 | `packages/team-client/src/web-path-session.ts` | Order, flow control, confirmation, resume, for the device and the host |
+| `crates/team-webrtc/src/web_link/` | The frames, the handshake and the session in Rust, for the device and the host. No network code |
+| `crates/team-webrtc/src/web_path.rs` | The host's WebSocket, the join, and the task that runs a link and holds it without a WebSocket |
+| `crates/team-webrtc/src/signal_socket.rs` | Opens a WebSocket to the Signal address, for Signal on Linux and for the web path |
 | `remote/api/src/web-paths.ts` in CodeBot-Servers | The server side |
 
 ## Compatibility
@@ -264,32 +290,20 @@ These numbers are calculated, not measured.
 
 ## What comes next
 
-The five parts can run side by side. Part 5 joins them. Each part uses the test vectors or the TypeScript session as the other
-side, so no part waits for another.
+Parts 1 and 2 exist. Parts 3 and 4 can run side by side, and part 5 joins them. Each part uses the test vectors or a session from this
+repository as the other side, so no part waits for another.
 
-### 1. Rust link (Mac, Windows and Linux)
+### 1. Rust link (done)
 
-- New module `crates/team-webrtc/src/web_link/`: the frames, the handshake and the session of `web-path-v1.ts`, `web-path-noise.ts` and
-  `web-path-session.ts`, for both sides. No network code.
-- Use `x25519-dalek` for X25519 (it is already in `Cargo.lock`; the feature `static_secrets` loads the fixed keys of the test vectors) and
-  `ring` for ChaCha20-Poly1305, SHA-256 and HMAC. `ring` alone cannot load a fixed X25519 key. Do not add a Noise library: this handshake is short, and
-  the records need associated data, which not each transport function of `snow` takes. Refuse a result for which `was_contributory()` is false.
-- Tests: `packages/contracts/test-vectors/web-path-v1.json`, both sides, also its `refused` list, and the cases of `scripts/web-path-protocol-e2e.ts`.
+`crates/team-webrtc/src/web_link/` uses `x25519-dalek` for X25519, because `ring` cannot load the fixed keys of the test vectors, and `ring` for
+the rest. There is no Noise library: the handshake is short, and the records need associated data. The tests use the test vectors with the
+`refused` list, and the cases of `scripts/web-path-protocol-e2e.ts`.
 
-### 2. Host (Mac, Windows and Linux)
+### 2. Host (done)
 
-- A WebSocket client with `tokio-tungstenite` that joins with the host token and gives the bytes to the link.
-- `crates/team-webrtc/src/host_gateway.rs`: take `web-path-offer`. Keep one link for each session. Answer `unknown-link` for others.
-- `crates/team-webrtc/src/host_peer.rs`: follow [Rules for the two connections](#rules-for-the-two-connections). The sign-in state belongs to
-  one connection, not to the session. `Binding` gets the web path text in both fields only for the link. While a signed-in link is
-  open, `on_connected` of a WebRTC connection neither signs it in nor closes the session. A resume stays inside the link code, so the host peer does
-  not see it. The end of one connection must not close the session while the other one is signed in. Hold a link without a WebSocket as long as a lost WebRTC client, with the same limit of 8.
-- Tests: on a WebRTC connection without its own sign-in, send data on each channel while the link is signed in. The host must refuse each one, and
-  the link must continue.
-- Do not send `disconnect` for a lost WebRTC client while its web path is open: it ends the path.
-- End the link on a revoked session, a removed member and the route **Private network**. Refuse files above the limit.
-- Linux: `crates/team-webrtc-native/src/signal.rs` reads the new messages, and `peer.rs` names the capability in `hello`. Mac and
-  Windows: the same in `src/renderer/src/features/team/team-webrtc.ts`, which passes the messages to Rust and does nothing else with them.
+See [The host code](#the-host-code). A link without a WebSocket is held for 10 minutes, at most 8 in one app. The host names the capability in
+`hello`, but not with the route **Private network**. After a change of that route, the new value goes to Signal with the next Signal
+connection. The tests are in `crates/team-webrtc/tests/web_path.rs` and `crates/team-webrtc/tests/sign_in.rs`.
 
 ### 3. Desktop as the device (Mac, Windows and Linux)
 
@@ -298,7 +312,7 @@ side, so no part waits for another.
   requests of the link. Follow the device rules in [Rules for the two connections](#rules-for-the-two-connections).
 - Do not send `disconnect` for the Signal connection while the web path is open: it ends the path.
 - Desktop features that need other channels show that they are not available on this path. Connection details show "Web path".
-- Uses the link from part 1. Until then, work against its interface.
+- Use `Link::device` from `crates/team-webrtc/src/web_link/`.
 
 ### 4. Phone and web app
 

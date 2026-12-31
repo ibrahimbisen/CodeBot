@@ -25,6 +25,7 @@ use crate::messages::{
 };
 use crate::page::{PageEvent, PageHost, PageInbox, PageMessage, PagePort, Payload};
 use crate::texts;
+use crate::web_path::WebPathOffer;
 
 pub const COMMAND_TIMEOUT: Duration = Duration::from_millis(15_000);
 pub const SEND_COMMAND_TIMEOUT: Duration = Duration::from_millis(75_000);
@@ -265,6 +266,20 @@ impl Bridge {
             return Ok(());
         }
         self.command(Command::DisconnectPeer { peer_id: peer_id.into() }).await
+    }
+
+    pub async fn keep_peer(&self, peer_id: &str, keep: bool) -> RtcResult<()> {
+        if !self.is_open() {
+            return Ok(());
+        }
+        self.command(Command::KeepPeer { peer_id: peer_id.into(), keep }).await
+    }
+
+    pub async fn close_connection(&self, peer_id: &str) -> RtcResult<()> {
+        if !self.is_open() {
+            return Ok(());
+        }
+        self.command(Command::CloseConnection { peer_id: peer_id.into() }).await
     }
 
     /// `send(peerId, channel, data)`.
@@ -700,6 +715,27 @@ impl Bridge {
             Some("peer-path-restored") => {
                 self.drops().path_restored(&peer_id);
                 BridgeEvent::PathRestored { peer_id }
+            }
+            Some("peer-connection-closed") => {
+                {
+                    let mut state = self.state();
+                    state.home.remove(&peer_id);
+                    state.links.remove(&peer_id);
+                }
+                self.log_drop(&peer_id, message.reason.as_deref().unwrap_or("connection-closed"), message.stalled_ms);
+                BridgeEvent::ConnectionClosed { peer_id }
+            }
+            Some("web-path-offer") => {
+                let (Some(connection_id), Some(path_id), Some(token), Some(expires_in_ms)) = (
+                    filled(&message.connection_id),
+                    filled(&message.path_id),
+                    filled(&message.token),
+                    message.expires_in_ms,
+                ) else {
+                    return;
+                };
+                let expires_in = Duration::from_millis(expires_in_ms as u64);
+                BridgeEvent::WebPathOffer { peer_id, offer: WebPathOffer { connection_id, path_id, token, expires_in } }
             }
             Some("ice-path") => match message.path {
                 Some(path) => {

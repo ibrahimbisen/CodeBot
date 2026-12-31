@@ -13,8 +13,10 @@ pub mod js;
 pub mod messages;
 pub mod page;
 pub mod relay;
+pub mod signal_socket;
 pub mod texts;
 pub mod web_link;
+pub mod web_path;
 
 /// `CODEBOT_RUST_TEAM_WEBRTC=1`: the Rust app uses this transport (off by default).
 pub fn enabled() -> bool {

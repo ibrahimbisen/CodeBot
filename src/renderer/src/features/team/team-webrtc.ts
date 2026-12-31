@@ -7,6 +7,7 @@ import {
   type SignalClientMessage,
   type SignalServerMessage,
 } from "@codebot/contracts/signal-protocol/messages";
+import { WEB_PATH_CAPABILITY } from "@codebot/contracts/signal-protocol/web-path";
 import { BROWSER_EGRESS_CHANNEL } from "@codebot/contracts/team-protocol/browser-egress-v1";
 import { TEAM_PROTOCOL_V2_CHANNELS } from "@codebot/contracts/team-protocol/v2";
 import { sourceText } from "@codebot/i18n/source";
@@ -37,6 +38,8 @@ export interface BridgeCommand {
     | "prepare-signal"
     | "disconnect"
     | "disconnect-peer"
+    | "keep-peer"
+    | "close-connection"
     | "send"
     | "restart-ice"
     | "renew-signals"
@@ -54,6 +57,7 @@ export interface BridgeCommand {
   privateNetwork?: boolean;
   lanAddress?: string;
   waitForHost?: boolean;
+  keep?: boolean;
   channel?: DataChannelKind;
   data?: string | ArrayBuffer;
 }
@@ -102,6 +106,9 @@ interface MainBridgeMessage {
   iceServers?: RTCIceServer[];
   retryInMs?: number;
   reason?: DropReason;
+  pathId?: string;
+  token?: string;
+  expiresInMs?: number;
   interruptedMs?: number;
   stalledMs?: number;
 }
@@ -119,6 +126,7 @@ interface PathRepair {
 interface PeerState {
   id: string;
   signalHost: PeerState | null;
+  kept: boolean;
   clients: Map<string, PeerState>;
   role: "host" | "client";
   signalUrl: string;
@@ -239,6 +247,15 @@ const INPUT_READY_MARKER = "codebot-input-ready";
 const DATA_CHANNEL_QUEUE_BYTES = 256 * 1024;
 const DATA_CHANNEL_LOW_BYTES = 64 * 1024;
 const EGRESS_QUEUE_BYTES = 4 * 1024 * 1024;
+const LOSSES: ReadonlySet<DropReason> = new Set([
+  "no-path",
+  "ice-restarts",
+  "channel-closed",
+  "bad-data",
+  "identity-changed",
+  "frame-timeout",
+  "connection-closed",
+]);
 const maximumIceRestarts = 20;
 const maximumIceRestartsInAll = 30;
 let mainPort: MessagePort;
@@ -285,6 +302,7 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
       const state: PeerState = {
         id: command.peerId,
         signalHost: null,
+        kept: false,
         clients: new Map(),
         role: command.peer,
         signalUrl: command.signalUrl,
@@ -345,6 +363,11 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
       const state = requirePeer(command.peerId);
       if (state.signalHost) disconnect(state.id, "this-side");
       else disconnectPeerConnection(state);
+    } else if (command.type === "keep-peer") {
+      keepPeer(command.peerId, command.keep === true);
+    } else if (command.type === "close-connection") {
+      const state = peers.get(command.peerId);
+      if (state) closeKeptConnection(state, "this-side");
     } else if (command.type === "send") {
       const state = requirePeer(command.peerId);
       // Input goes on its own lane when the other peer has one; else on the desktop lane (an older app).
@@ -488,6 +511,7 @@ function connectSignal(state: PeerState, prepared: WebSocket | null = null): voi
       peer: state.role,
       token: state.resumeToken ?? state.token,
       ...(state.role === "host" ? { multiplex: true } : {}),
+      ...(state.role === "host" && !state.privateNetwork ? { capabilities: [WEB_PATH_CAPABILITY] } : {}),
       ...(state.waitForHost || keepsLink(state) ? { waitForHost: true } : {}),
     };
     socket.send(JSON.stringify(hello));
@@ -669,6 +693,7 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
         ...state,
         id: crypto.randomUUID(),
         signalHost: state,
+        kept: false,
         clients: new Map(),
         socket: null,
         connectionId: null,
@@ -731,6 +756,19 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
     }
     return;
   }
+  if (message.type === "web-path-offer") {
+    if (!state.signalHost || state.privateNetwork) return;
+    state.kept = true;
+    post({
+      type: "web-path-offer",
+      peerId: state.id,
+      connectionId: message.connectionId,
+      pathId: message.pathId,
+      token: message.token,
+      expiresInMs: message.expiresInMs,
+    });
+    return;
+  }
   if (message.type === "disconnect" && message.connectionId === state.connectionId) {
     if (state.signalHost) {
       state.connectionId = null;
@@ -759,6 +797,8 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
   }
   if (message.channel !== "team" || message.connectionId !== state.connectionId) return;
   if (message.type === "offer") {
+    const known = sdpFingerprint(state.peerConnection?.remoteDescription?.sdp);
+    if (state.kept && known && known !== sdpFingerprint(message.sdp)) closeKeptConnection(state, "identity-changed");
     const connection = state.peerConnection ?? createPeerConnection(state, state.iceServers);
     if (restartsIce(connection, message.sdp) && !countIceRestart(state, connection)) {
       dropConnection(state, "ice-restarts");
@@ -894,7 +934,9 @@ function createPeerConnection(state: PeerState, iceServers: RTCIceServer[]): RTC
       state.pathLost = true;
       post({ type: "peer-path-lost", peerId: state.id });
     }
-    if (connection.connectionState === "closed") postDropped(state.id, "connection-closed");
+    if (connection.connectionState !== "closed") return;
+    if (state.kept) closeKeptConnection(state, "connection-closed");
+    else postDropped(state.id, "connection-closed");
   };
   return connection;
 }
@@ -952,6 +994,7 @@ function bindDataChannel(state: PeerState, kind: DataChannelKind, channel: RTCDa
       if (data !== undefined) post({ type: "data", peerId: state.id, channel: kind, data });
     } catch {
       failPeer(state);
+      if (state.kept) return closeKeptConnection(state, "bad-data");
       disconnectPeerConnection(state);
       postDropped(state.id, "bad-data");
     }
@@ -1494,6 +1537,10 @@ function disconnect(peerId: string, reason: DropReason = "this-side"): void {
   dropPreparedSignal(peerId);
   const state = peers.get(peerId);
   if (!state) return;
+  if (state.kept && LOSSES.has(reason)) {
+    closeKeptConnection(state, reason);
+    return;
+  }
   state.closed = true;
   for (const child of [...state.clients.values()]) disconnect(child.id, reason);
   if (state.signalHost) {
@@ -1510,8 +1557,21 @@ function disconnect(peerId: string, reason: DropReason = "this-side"): void {
   if (state.signalHost) postDropped(peerId, reason);
 }
 
+function keepPeer(peerId: string, keep: boolean): void {
+  const state = peers.get(peerId);
+  if (!state?.signalHost) return;
+  state.kept = keep;
+  if (!keep && !state.peerConnection) disconnect(peerId, "no-path");
+}
+
+function closeKeptConnection(state: PeerState, reason: DropReason): void {
+  if (!state.peerConnection) return;
+  state.pathLost = false;
+  closePeerConnection(state);
+  post({ type: "peer-connection-closed", peerId: state.id, reason, ...recentStall() });
+}
+
 function disconnectPeerConnection(state: PeerState): void {
-  endRepair(state);
   const socket = (state.signalHost ?? state).socket;
   if (state.connectionId && socket?.readyState === WebSocket.OPEN) {
     const message: SignalClientMessage = {
@@ -1521,13 +1581,18 @@ function disconnectPeerConnection(state: PeerState): void {
     };
     socket.send(JSON.stringify(message));
   }
+  closePeerConnection(state);
+  state.connectionId = null;
+}
+
+function closePeerConnection(state: PeerState): void {
+  endRepair(state);
   const egress = state.egress;
   state.egress = null;
   egress?.close();
   if (egress && !state.closed) post({ type: "egress-closed", peerId: state.id });
   state.peerConnection?.close();
   state.peerConnection = null;
-  state.connectionId = null;
   state.channels = {};
   state.inputReady = false;
   closeVideoTrack(state);

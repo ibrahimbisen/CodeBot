@@ -26,6 +26,7 @@ use crate::error::{RtcError, RtcResult};
 use crate::host_peer::{HostPeer, HostPeerConfig};
 use crate::messages::{BridgeEvent, ConnectInput, IncomingConnection, PeerSide};
 use crate::texts;
+use crate::web_path::{self, WebPathOffer};
 
 const LOG: &str = "team-webrtc-host";
 const SIGNAL_MOVE_AFTER_MS: u64 = 20_000;
@@ -199,6 +200,7 @@ impl HostGateway {
                 BridgeEvent::SignalClosed { peer_id, code, terminal } => gateway.on_signal_closed(peer_id, code, *terminal),
                 BridgeEvent::SignalReady { peer_id } => gateway.on_signal_ready(peer_id),
                 BridgeEvent::Connected { peer_id, .. } => gateway.on_device_connected(peer_id),
+                BridgeEvent::WebPathOffer { peer_id, offer } => gateway.on_web_path_offer(peer_id, offer.clone()),
                 _ => {}
             }
         }));
@@ -497,8 +499,13 @@ impl HostGateway {
     /// `applyNetworkRoute()`: tells the bridge whether the host uses only private network routes.
     pub async fn apply_network_route(&self) -> RtcResult<()> {
         let host_id = self.state().host_id.clone();
+        let private_network = self.hooks().private_network();
+        if private_network {
+            let peers: Vec<HostPeer> = self.state().peers.values().cloned().collect();
+            peers.iter().for_each(HostPeer::end_web_path);
+        }
         match host_id {
-            Some(host_id) => self.bridge().set_private_network(&host_id, self.hooks().private_network()).await,
+            Some(host_id) => self.bridge().set_private_network(&host_id, private_network).await,
             None => Ok(()),
         }
     }
@@ -585,6 +592,19 @@ impl HostGateway {
     fn on_device_connected(&self, peer_id: &str) {
         if self.state().peers.contains_key(peer_id) {
             self.hooks().link_failed(false);
+        }
+    }
+
+    fn on_web_path_offer(&self, peer_id: &str, offer: WebPathOffer) {
+        if self.hooks().private_network() {
+            return;
+        }
+        let (peer, address) = {
+            let state = self.state();
+            (state.peers.get(peer_id).cloned(), state.signal_url.as_deref().and_then(web_path::address))
+        };
+        if let (Some(peer), Some(address)) = (peer, address) {
+            peer.open_web_path(address, offer);
         }
     }
 
