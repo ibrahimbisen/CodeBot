@@ -1063,6 +1063,18 @@ async fn an_agent_makes_a_new_agent_after_the_user_accepts() {
     until("the new agent starts", || !turns_with_any(&factory.log, "hello third").is_empty()).await;
 }
 
+async fn leaves_the_unlisted_model(client: &mut Client) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let agents = client.call("agent:list", Value::Null).await.expect("the agents");
+        if agents.as_array().into_iter().flatten().any(|agent| agent["id"] == "agent-1" && agent["model"] == "gpt-5.5") {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the agent keeps a model that is not in the list: {agents}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 struct ApprovalSetting(Mutex<Vec<Value>>);
 
 impl AppCalls for ApprovalSetting {
@@ -1093,7 +1105,9 @@ async fn a_new_agent_keeps_the_limits_and_the_section_of_the_agent_that_makes_it
     let mut client = Client::start(registry);
     idle_main(&mut client).await;
     let limits = json!({ "agentId": "agent-1", "access": "workspace", "computerUse": false, "reasoningEffort": "high" });
-    client.call("agent:update", limits).await.expect("the limits of the first agent");
+    leaves_the_unlisted_model(&mut client).await;
+    let maker = client.call("agent:update", limits).await.expect("the limits of the first agent");
+    assert_eq!((&maker["model"], &maker["reasoningEffort"]), (&json!("gpt-5.5"), &json!("high")), "{maker}");
     let section = json!({ "type": "create", "name": "Team", "agentId": "agent-1" });
     client.call("agent:mutate-sidebar-layout", section).await.expect("a section");
 
@@ -2907,6 +2921,8 @@ async fn after_a_crash_each_chat_that_does_not_go_on_says_that_it_stopped() {
     codebot_restart_guard::plan::at_start(&data, Some(now - 60_000), now);
     let (host, factory, mut client) = start_app(folder.path());
     client.call("agent:list", Value::Null).await.expect("the app starts");
+    let started = host.run(|host| async move { codebot_agent_host::startup::start(&host).await }).await.expect("the agent thread");
+    started.map_err(|error| error.message).expect("the start of the app is complete");
     let main = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
     let thread = client.call("agent:tasks:read", json!({ "agentId": "agent-1", "taskId": task })).await.expect("the thread");
     let told =

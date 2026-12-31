@@ -90,7 +90,26 @@ fn chat(host: &Arc<AgentHost>, agent_id: &str) -> AgentResult<Option<Chat>> {
 }
 
 fn rows_from(host: &Arc<AgentHost>, chat: &Chat, message_id: &str) -> AgentResult<Vec<RewindRow>> {
-    database(host, |db| thread_rewinds::messages_around(db.connection(), &chat.thread_id, message_id))
+    let mut rows = database(host, |db| thread_rewinds::messages_around(db.connection(), &chat.thread_id, message_id))?;
+    host.mailbox().with(|mailbox| -> AgentResult<()> {
+        for row in rows.iter_mut().filter(|row| row.removed && is_request(&row.message)) {
+            let Some(id) = delivery_id(&row.message).map(str::to_string) else { continue };
+            let Some(context) = mailbox.get_delivery(&id)? else { continue };
+            let sender = field(&context["delivery"], "messageId").and_then(|message| mailbox.sender_member(message));
+            with_mailbox_state(&mut row.message, &context["delivery"], sender);
+        }
+        Ok(())
+    })?;
+    Ok(rows)
+}
+
+fn with_mailbox_state(message: &mut Value, delivery: &Value, sender: Option<Value>) {
+    if message["delivery"].is_object() {
+        message["delivery"]["status"] = delivery["status"].clone();
+    }
+    if let Some(sender) = sender.filter(|_| message.get("senderMember").is_none_or(Value::is_null)) {
+        message["senderMember"] = sender;
+    }
 }
 
 fn is_request(message: &Value) -> bool {
@@ -511,6 +530,18 @@ mod tests {
         let mut waiting = own;
         waiting.message["delivery"] = json!({ "id": "a", "status": "queued" });
         assert!(may_rewind(&[waiting], "a", any).is_err());
+    }
+
+    #[test]
+    fn the_queue_tells_the_state_and_the_sender_of_a_message() {
+        let guest = Access { member_id: Some("m1"), delete_any: false };
+        let mut saved = json!({ "id": "a", "author": "user", "source": "user", "delivery": { "id": "a", "status": "starting" } });
+        assert!(may_rewind(&[row(saved.clone())], "a", guest).is_err());
+        with_mailbox_state(&mut saved, &json!({ "id": "a", "status": "running" }), Some(json!({ "id": "m1", "name": "Guest" })));
+        assert!(may_rewind(&[row(saved.clone())], "a", guest).is_ok());
+        with_mailbox_state(&mut saved, &json!({ "id": "a", "status": "queued" }), Some(json!({ "id": "m2", "name": "Other" })));
+        assert_eq!(saved["senderMember"]["id"], "m1");
+        assert!(waits(&saved));
     }
 
     #[test]

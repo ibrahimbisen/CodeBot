@@ -328,7 +328,7 @@ impl Inner {
 
     fn live(&self, thread: &str) -> Option<Process> {
         let state = lock(&self.state);
-        state.chats.get(thread).and_then(|chat| chat.process.as_ref()).map(|(_, process)| Arc::clone(process)).filter(|process| process.running())
+        state.chats.get(thread).and_then(|chat| chat.process.as_ref()).map(|(_, process)| Arc::clone(process)).filter(|process| process.connected())
     }
 
     /// The process of a chat that is used now: a chat without one opens again. `None`: the chat was never open here.

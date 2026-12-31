@@ -261,11 +261,29 @@ impl Chat {
     }
 
     async fn send_as(&self, id: &str, words: &str, member: Option<&str>) {
+        self.send_in_mode(id, words, member, None).await;
+    }
+
+    async fn queue(&self, id: &str, words: &str, member: Option<&str>) {
+        self.send_in_mode(id, words, member, Some("queue")).await;
+    }
+
+    async fn hang(&self, id: &str, member: Option<&str>) {
+        self.send_as(id, "hang here", member).await;
+        self.until("a running turn", 20, |snapshot| {
+            let message = snapshot["messages"].as_array().unwrap().iter().find(|message| message["text"] == "hang here");
+            snapshot["activeTurnId"] == "turn-2" && message.is_some_and(|message| message["delivery"]["status"] == "running")
+        })
+        .await;
+    }
+
+    async fn send_in_mode(&self, id: &str, words: &str, member: Option<&str>, mode: Option<&str>) {
         let sender = member.map(|id| json!({ "id": id, "name": id, "role": if id == "owner" { "owner" } else { "member" } }));
         let input = codebot_agent_host::delivery::SendMessageInput {
             agent_id: self.agent.clone(),
             text: words.into(),
             client_message_id: Some(id.into()),
+            busy_message_mode: mode.map(str::to_string),
             ..Default::default()
         };
         self.host
@@ -394,8 +412,7 @@ async fn going_back_while_the_agent_works_stops_only_the_main_turn() {
     let (chat, script) = fake_chat(folder.path(), "claude").await;
     chat.ask("m1", "one", 20).await;
     script.background.store(2, Ordering::SeqCst);
-    chat.send("m2", "hang here").await;
-    chat.until("a running turn", 20, |snapshot| snapshot["activeTurnId"] == "turn-2").await;
+    chat.hang("m2", None).await;
     chat.send("m3", "waits").await;
     let state = chat.state(Some(chat.id_of("hang here").await)).await;
     assert_eq!(state["offer"], json!({ "laterMessages": 1, "stoppingHelpers": 0, "working": true, "pausesWork": false }));
@@ -419,15 +436,21 @@ async fn going_back_while_the_agent_works_stops_only_the_main_turn() {
     assert!(sent.contains("The logs are clean."), "{sent}");
 }
 
+fn asks_both_waiting_messages(script: &Script) {
+    let asked: Vec<String> = script.asked().iter().map(|params| params["input"].to_string()).collect();
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    let (first, second) = (asked[2].find("waits"), asked[2].find("waits too"));
+    assert!(first.is_some() && first < second, "{asked:?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn waiting_messages_stay_when_going_back_fails() {
     let folder = tempfile::tempdir().unwrap();
     let (chat, script) = fake_chat(folder.path(), "claude").await;
     chat.ask("m1", "one", 20).await;
-    chat.send("m2", "hang here").await;
-    chat.until("a running turn", 20, |snapshot| snapshot["activeTurnId"] == "turn-2").await;
-    chat.send("m3", "waits").await;
-    chat.send("m4", "waits too").await;
+    chat.hang("m2", None).await;
+    chat.queue("m3", "waits", None).await;
+    chat.queue("m4", "waits too", None).await;
     script.ignores_stops.store(true, Ordering::SeqCst);
     assert_eq!(chat.go_back("hang here").await.unwrap_err(), text("error.backend.chatRewindBusy"));
     let snapshot = chat.snapshot().await;
@@ -437,9 +460,9 @@ async fn waiting_messages_stay_when_going_back_fails() {
     }
     let turn = json!({ "id": "turn-2", "status": "interrupted" });
     script.note("turn/completed", json!({ "threadId": "session-1", "turn": turn }));
-    let snapshot = chat.until("both waiting messages", 30, |snapshot| rests(snapshot) && answers(snapshot).len() == 3).await;
-    assert_eq!(answers(&snapshot), ["answer of turn-1", "answer of turn-3", "answer of turn-4"]);
-    assert_eq!(script.asked().len(), 4);
+    let snapshot = chat.until("both waiting messages", 30, |snapshot| rests(snapshot) && answers(snapshot).len() == 2).await;
+    assert_eq!(answers(&snapshot), ["answer of turn-1", "answer of turn-3"]);
+    asks_both_waiting_messages(&script);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -447,9 +470,8 @@ async fn a_message_that_arrives_while_the_agent_stops_stays_and_does_not_stop_th
     let folder = tempfile::tempdir().unwrap();
     let (chat, script) = fake_chat(folder.path(), "claude").await;
     chat.ask("m1", "one", 20).await;
-    chat.send_as("m2", "hang here", Some("guest")).await;
-    chat.until("a running turn", 20, |snapshot| snapshot["activeTurnId"] == "turn-2").await;
-    chat.send_as("m3", "waits", Some("guest")).await;
+    chat.hang("m2", Some("guest")).await;
+    chat.queue("m3", "waits", Some("guest")).await;
     script.ignores_stops.store(true, Ordering::SeqCst);
     let input = RewindInput { agent_id: chat.agent.clone(), message_id: chat.id_of("hang here").await };
     let access = Access { member_id: Some("guest"), delete_any: false };
@@ -457,6 +479,9 @@ async fn a_message_that_arrives_while_the_agent_stops_stays_and_does_not_stop_th
     let going_back = tokio::spawn(async move { host.run(move |host| async move { rewind::rewind(&host, &input, access).await }).await.unwrap() });
     let deadline = Instant::now() + Duration::from_secs(20);
     while !lock(&script.requests).iter().any(|(method, _)| method == "turn/interrupt") {
+        if going_back.is_finished() {
+            panic!("the turn is not stopped: {:?}", going_back.await.unwrap().map_err(|error| error.message));
+        }
         assert!(Instant::now() < deadline, "the turn is not stopped");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
@@ -475,19 +500,16 @@ async fn an_undo_gives_the_waiting_messages_back_once() {
     let folder = tempfile::tempdir().unwrap();
     let (chat, script) = fake_chat(folder.path(), "claude").await;
     chat.ask("m1", "one", 20).await;
-    chat.send("m2", "hang here").await;
-    chat.until("a running turn", 20, |snapshot| snapshot["activeTurnId"] == "turn-2").await;
-    chat.send("m3", "waits").await;
-    chat.send("m4", "waits too").await;
+    chat.hang("m2", None).await;
+    chat.queue("m3", "waits", None).await;
+    chat.queue("m4", "waits too", None).await;
     let done = chat.go_back("hang here").await.unwrap();
     assert_eq!(chat.texts().await, ["one", "answer of turn-1"]);
     assert_eq!(script.asked().len(), 2);
 
     chat.undo(done["rewindId"].as_str().unwrap()).await.unwrap();
-    chat.until("both waiting messages", 30, |snapshot| rests(snapshot) && answers(snapshot).len() == 3).await;
-    let asked: Vec<String> = script.asked().iter().map(Value::to_string).collect();
-    assert_eq!(asked.len(), 4, "{asked:?}");
-    assert!(asked[2].contains("waits") && asked[3].contains("waits too"), "{asked:?}");
+    chat.until("both waiting messages", 30, |snapshot| rests(snapshot) && answers(snapshot).len() == 2).await;
+    asks_both_waiting_messages(&script);
     assert!(chat.undo(done["rewindId"].as_str().unwrap()).await.is_err());
 }
 
