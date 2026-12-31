@@ -436,7 +436,12 @@ import {
   decodeProjectsChangedEvent,
 } from "./project-decoding";
 import { decodeProviderRuntimeSnapshot } from "./provider-runtime";
-import { decodeReplyRuleFromMain, decodeTurnStepDetailsFromMain, decodeWorkingStyleFromMain } from "./reply-decoding";
+import {
+  decodeReplyRuleFromMain,
+  decodeThreadOpeningFromMain,
+  decodeTurnStepDetailsFromMain,
+  decodeWorkingStyleFromMain,
+} from "./reply-decoding";
 import {
   decodeRoutineResultDeliveries,
   decodeRoutineResultDestination,
@@ -2025,6 +2030,8 @@ const codebotApi: CodeBotDesktopApi = {
     setRule: decodeReplyRuleFromMain,
     getWorkingStyle: decodeWorkingStyleFromMain,
     setWorkingStyle: decodeWorkingStyleFromMain,
+    getThreadOpening: decodeThreadOpeningFromMain,
+    setThreadOpening: decodeThreadOpeningFromMain,
     readTurnSteps: decodeTurnStepDetailsFromMain,
   }),
   velm: bridgeGroup(IPC_ENDPOINTS.velm, {

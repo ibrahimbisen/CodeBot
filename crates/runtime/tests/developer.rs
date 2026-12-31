@@ -77,6 +77,27 @@ fn user_instruction_lines_come_before_the_working_style_and_only_when_given() {
 }
 
 #[test]
+fn the_instructions_tell_an_agent_when_it_may_open_a_thread() {
+    let all = fixture("developer.json");
+    let mut args = all["developer"][0]["args"].clone();
+    let service = RuntimeService::new();
+    let mut instructions = |on_request: bool, working_style: Value| {
+        args["options"]["threadsOnRequest"] = serde_json::json!(on_request);
+        args["options"]["workingStyle"] = working_style;
+        let text = service.call("runtime:text.developerInstructions", &args).expect("call");
+        text.as_str().unwrap().to_string()
+    };
+    let rule = "Threads are for the user to open. Call codebot.start_task only when the user clearly asks";
+    for style in [serde_json::json!([]), serde_json::json!(["<working_style>", "Hand work out.", "</working_style>"])] {
+        assert_eq!(instructions(true, style.clone()).matches(rule).count(), 1);
+        assert!(!instructions(false, style).contains(rule));
+    }
+    let style = serde_json::json!(["<working_style>"]);
+    assert!(instructions(true, style.clone()).contains("In a background subagent when you have one, check"));
+    assert!(instructions(false, style).contains("In a background subagent or task, check"));
+}
+
+#[test]
 fn an_app_with_routines_off_does_not_send_its_agents_to_missing_tools() {
     let all = fixture("developer.json");
     let mut args = all["developer"][0]["args"].clone();

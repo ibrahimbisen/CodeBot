@@ -1,4 +1,6 @@
 import {
+  type AgentThreadOpeningSettings,
+  isAgentThreadOpeningSettings,
   REPLY_ROUTES,
   REPLY_RULE_CAPABILITY,
   type ReplyRuleSettings,
@@ -8,6 +10,7 @@ import {
   type WorkingStyleSettings,
 } from "@codebot/contracts/ipc";
 import { WORKING_STYLE_CAPABILITY, WORKING_STYLE_ROUTES } from "@codebot/contracts/team-protocol/working-style-v1";
+import { sourceText } from "@codebot/i18n/source";
 import type { AgentService } from "../../backend/agent-service";
 import { runCauseEffect } from "../../backend/effect-boundary";
 import type { ResponseDecoder } from "../../backend/protocol";
@@ -29,6 +32,19 @@ interface ReplyIpcDependencies {
 function parseTurnStepDetailsInput(value: unknown): TurnStepDetailsInput {
   if (!isObject(value)) throw new Error("A turn is required.");
   return { agentId: requireString(value.agentId, "agentId"), turnId: requireString(value.turnId, "turnId") };
+}
+
+function threadsWhenHelpful(): AgentThreadOpeningSettings {
+  return { opening: "when-helpful" };
+}
+
+function parseThreadOpening(value: unknown): AgentThreadOpeningSettings {
+  if (!isAgentThreadOpeningSettings(value)) throw new Error(sourceText("error.project.threadOpeningInvalid"));
+  return value;
+}
+
+function threadOpeningUnsupported(): never {
+  throw new Error(sourceText("error.project.threadOpeningUnsupported"));
 }
 
 export function replyIpcHandlers({
@@ -69,6 +85,11 @@ export function replyIpcHandlers({
         local: (settings) => runCauseEffect(workingStyle.set(settings)),
         remote: (settings, serverId) =>
           remote(serverId, WORKING_STYLE_CAPABILITY, WORKING_STYLE_ROUTES.update, decodeWorkingStyleFromHost, settings),
+      }),
+      getThreadOpening: scopedQueryHandler({ local: threadsWhenHelpful, remote: threadsWhenHelpful }),
+      setThreadOpening: scopedHandler(parseThreadOpening, {
+        local: threadOpeningUnsupported,
+        remote: threadOpeningUnsupported,
       }),
       readTurnSteps: scopedHandler(parseTurnStepDetailsInput, {
         local: ({ agentId, turnId }): TurnStepDetails => service.readTurnStepDetails(agentId, turnId),
