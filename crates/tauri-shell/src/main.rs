@@ -826,6 +826,8 @@ mod tests {
             "CODEBOT_DB_TEST_OUT",
             "CODEBOT_LOCK_SCREEN_TEST_KEY",
             "CODEBOT_OS_KEYRING_TESTS",
+            "CODEBOT_TEST_NOT_TEXT",
+            "CODEBOT_TEST_TEXT",
             "CODEBOT_VELM_TEST_REQUIRE",
             "CODEBOT_VELM_TEST_VELMD",
             "CODEBOT_WORKSPACE_TEST_CHILD",
