@@ -219,6 +219,11 @@ async fn held<T>(host: &Arc<AgentHost>, agent_id: &str, work: impl Future<Output
     done
 }
 
+fn without_new_waiting(mut rows: Vec<RewindRow>, known: &HashSet<String>) -> Vec<RewindRow> {
+    rows.retain(|row| !waits(&row.message) || field(&row.message, "id").is_some_and(|id| known.contains(id)));
+    rows
+}
+
 fn take_back_waiting(host: &Arc<AgentHost>, chat: &Chat, rows: &[RewindRow]) -> Vec<String> {
     let mut taken = Vec::new();
     for row in rows.iter().filter(|row| row.removed && is_request(&row.message)) {
@@ -364,13 +369,15 @@ fn remove_rows(host: &Arc<AgentHost>, chat: &Chat, target_id: &str, tasks: i64, 
 
 pub async fn rewind(host: &Arc<AgentHost>, input: &RewindInput, access: Access<'_>) -> AgentResult<Value> {
     let chat = chat(host, &input.agent_id)?.ok_or_else(|| AgentError::text(NOT_FOUND))?;
-    may_rewind(&rows_from(host, &chat, &input.message_id)?, &input.message_id, access)?;
+    let before = rows_from(host, &chat, &input.message_id)?;
+    may_rewind(&before, &input.message_id, access)?;
+    let known: HashSet<String> = before.iter().filter_map(|row| field(&row.message, "id").map(str::to_string)).collect();
     held(host, &input.agent_id, async {
         crate::goals::note_user_message(host, &chat.agent_id);
         crate::checkers::pause_all(host, &chat.agent_id, codebot_db::schema::now_millis());
         drain::end_plan_continuation(host, &chat.agent_id, None).await?;
         let tasks = stop_and_leave(host, &chat).await?;
-        let rows = rows_from(host, &chat, &input.message_id)?;
+        let rows = without_new_waiting(rows_from(host, &chat, &input.message_id)?, &known);
         may_rewind(&rows, &input.message_id, access)?;
         let taken = take_back_waiting(host, &chat, &rows);
         let Done { rewind_id, removed, pending } = match remove_rows(host, &chat, &input.message_id, tasks, &taken) {

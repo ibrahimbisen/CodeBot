@@ -257,6 +257,11 @@ async fn chat(host: Arc<AgentHost>, provider: &'static str, model: &'static str)
 
 impl Chat {
     async fn send(&self, id: &str, words: &str) {
+        self.send_as(id, words, None).await;
+    }
+
+    async fn send_as(&self, id: &str, words: &str, member: Option<&str>) {
+        let sender = member.map(|id| json!({ "id": id, "name": id, "role": if id == "owner" { "owner" } else { "member" } }));
         let input = codebot_agent_host::delivery::SendMessageInput {
             agent_id: self.agent.clone(),
             text: words.into(),
@@ -264,7 +269,7 @@ impl Chat {
             ..Default::default()
         };
         self.host
-            .run(move |host| async move { codebot_agent_host::delivery::send_message(&host, input, None, None, false).await })
+            .run(move |host| async move { codebot_agent_host::delivery::send_message(&host, input, sender, None, false).await })
             .await
             .unwrap()
             .map_err(|error| error.message)
@@ -435,6 +440,34 @@ async fn waiting_messages_stay_when_going_back_fails() {
     let snapshot = chat.until("both waiting messages", 30, |snapshot| rests(snapshot) && answers(snapshot).len() == 3).await;
     assert_eq!(answers(&snapshot), ["answer of turn-1", "answer of turn-3", "answer of turn-4"]);
     assert_eq!(script.asked().len(), 4);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_that_arrives_while_the_agent_stops_stays_and_does_not_stop_the_step_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let (chat, script) = fake_chat(folder.path(), "claude").await;
+    chat.ask("m1", "one", 20).await;
+    chat.send_as("m2", "hang here", Some("guest")).await;
+    chat.until("a running turn", 20, |snapshot| snapshot["activeTurnId"] == "turn-2").await;
+    chat.send_as("m3", "waits", Some("guest")).await;
+    script.ignores_stops.store(true, Ordering::SeqCst);
+    let input = RewindInput { agent_id: chat.agent.clone(), message_id: chat.id_of("hang here").await };
+    let access = Access { member_id: Some("guest"), delete_any: false };
+    let host = Arc::clone(&chat.host);
+    let going_back = tokio::spawn(async move { host.run(move |host| async move { rewind::rewind(&host, &input, access).await }).await.unwrap() });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !lock(&script.requests).iter().any(|(method, _)| method == "turn/interrupt") {
+        assert!(Instant::now() < deadline, "the turn is not stopped");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    chat.send_as("m4", "from the phone of the owner", Some("owner")).await;
+    let turn = json!({ "id": "turn-2", "status": "interrupted" });
+    script.note("turn/completed", json!({ "threadId": "session-1", "turn": turn }));
+    going_back.await.unwrap().map_err(|error| error.message).unwrap();
+    let snapshot = chat.until("the new message", 30, |snapshot| rests(snapshot) && answers(snapshot).len() == 2).await;
+    assert_eq!(answers(&snapshot), ["answer of turn-1", "answer of turn-3"]);
+    assert_eq!(chat.texts().await, ["one", "answer of turn-1", "from the phone of the owner", "answer of turn-3"]);
+    assert_eq!(script.asked().len(), 3);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
