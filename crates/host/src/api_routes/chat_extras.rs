@@ -257,7 +257,7 @@ pub async fn route_chat_extras(
         "/v1/channels/context/clear" | "/v1/channels/context/compact" | "/v1/channels/history/delete"
         | "/v1/channels/messages/delete" => {
             let channel_id = string_field(&body, "channelId", false, 128)?;
-            if path.starts_with("/v1/channels/context/") {
+            if path != "/v1/channels/history/delete" {
                 super::channels::require_usable_channel(request, Some(agents), view, &channel_id).await?;
             } else {
                 super::channels::require_visible_channel(request, Some(agents), view, &channel_id).await?;
