@@ -438,6 +438,7 @@ async fn report_failure(host: &Arc<AgentHost>, delivery: &PeerDelivery, failure:
         reply_to_message_id: Some(str_of(message, "id").to_string()),
         expects_reply: Some(false),
         audience_ids: Some(Vec::new()),
+        requester_ids: Some(host.mailbox().with(|mailbox| mailbox.requester_ids(str_of(message, "id")))),
         peers: peer.map(|peer| json!([peer])),
         task_id: task,
         idempotency_key: Some(format!("peer-failed:{}", delivery.delivery_id)),
@@ -576,7 +577,13 @@ async fn accept(host: &Arc<AgentHost>, peer: &Peer, message: &Value, files: Inco
     let with_files = files.draft_ids.is_some() || files.source_paths.is_some();
     let length = codebot_runtime::js_text::utf16_len(&incoming.text);
     let final_failure = with_files || incoming.text.trim().is_empty() || length > crate::mailbox::store::MESSAGE_TEXT_LIMIT;
+    let requester_ids = incoming
+        .reply_to
+        .as_ref()
+        .filter(|_| answered.is_some())
+        .map(|request| host.mailbox().with(|mailbox| mailbox.requester_ids(request)));
     let input = EnqueueInput {
+        requester_ids,
         sender: json!({ "kind": "agent", "agentId": address }),
         recipient_agent_ids: vec![incoming.recipient.clone()],
         text: incoming.text.clone(),

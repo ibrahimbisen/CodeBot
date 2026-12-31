@@ -170,7 +170,7 @@ fn config() -> Config {
 }
 
 fn unit() -> Unit {
-    Unit { agent_id: "a".into(), task_id: None, channel: false, waiting: false }
+    Unit { agent_id: "a".into(), task_id: None, channel: false, waiting: false, people: None }
 }
 
 fn run(fake: &mut Fake, until: u64) -> End {

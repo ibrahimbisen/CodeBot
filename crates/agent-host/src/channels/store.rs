@@ -250,6 +250,11 @@ impl ChannelStore<'_> {
         Ok(self.get("chExists", vec![json!(channel_id)])?.is_some())
     }
 
+    pub fn made_by(&self, channel_id: &str, person_id: &str) -> AgentResult<bool> {
+        let first = self.db(|db| db.first_command_of("channel", channel_id))?;
+        Ok(first.is_some_and(|command| command.starts_with(&format!("channels:{person_id}:"))))
+    }
+
     /// `messages(channelId, before, limit)`: the shown messages before `before`, oldest first, the newest `limit`.
     pub fn messages(&self, channel_id: &str, before: Option<i64>, limit: Option<i64>) -> AgentResult<Vec<Value>> {
         let args = vec![json!(channel_id), json!(before.unwrap_or(MAX_SAFE_INTEGER)), json!(limit.unwrap_or(-1))];

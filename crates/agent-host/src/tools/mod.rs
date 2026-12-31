@@ -263,10 +263,23 @@ impl Tools {
 
     /// `toolGate()`.
     pub fn gate(&self) -> Gate {
-        match self.gate.get() {
+        let mut gate = match self.gate.get() {
             Some(reader) => reader(),
             None => default_gate(),
+        };
+        if gate.features.get("routines") != Some(&true) {
+            gate.hidden.insert("await_event".to_string());
         }
+        gate
+    }
+
+    pub fn gate_for(&self, host: &AgentHost, agent_id: &str) -> Gate {
+        let mut gate = self.gate();
+        if !agent_id.is_empty() && host.member_of_agent(agent_id).is_some() {
+            let refused = codebot_runtime::tool_catalog::builtin_tools().filter(|tool| !member_tools::MEMBER_TOOLS.contains(tool));
+            gate.hidden.extend(refused.map(str::to_string));
+        }
+        gate
     }
 }
 
@@ -280,7 +293,7 @@ pub fn default_gate() -> Gate {
         ("computerUse", false),
         ("remoteDesktop", true),
     ];
-    Gate { features: features.iter().map(|(name, on)| ((*name).to_string(), *on)).collect(), browser: true }
+    Gate { features: features.iter().map(|(name, on)| ((*name).to_string(), *on)).collect(), browser: true, ..Gate::default() }
 }
 
 /// `router.handle(client, request)` with the abort listener of the TS: runs the request on the agent thread.

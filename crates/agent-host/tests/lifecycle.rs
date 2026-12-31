@@ -85,6 +85,19 @@ async fn a_deleted_agent_takes_its_saved_api_keys_with_it() {
     assert!(keys.join(".vault").is_dir());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_saved_api_keys_are_hidden_again_after_a_restart() {
+    let folder = tempfile::tempdir().unwrap();
+    let world = open(folder.path());
+    let keys = folder.path().join("userData").join("agent-api-keys").join(AGENT);
+    std::fs::create_dir_all(&keys).unwrap();
+    std::fs::write(keys.join("SERVICE_KEY"), "plainwordsavedkey7731\n").unwrap();
+    let text = "The answer has plainwordsavedkey7731 in it.";
+    assert_eq!(codebot_runtime::redaction::redact_text(text), text);
+    codebot_agent_host::tools::api_keys::hide_saved_keys(&world.host);
+    assert!(!codebot_runtime::redaction::redact_text(text).contains("plainwordsavedkey7731"));
+}
+
 // RP-020: `browser.clearAgentSession` - the Electron partition `codebot-browser-agent-<agentBrowserSessionKey(id)>`
 // goes; the key is the one TS computes (`sha256(id).slice(0, 32)`). Another agent's partition stays.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -398,6 +411,77 @@ async fn a_duplicate_is_placed_after_its_source_and_committed() {
     assert_eq!(world.host.store().unwrap().list().len(), 3);
 }
 
+#[derive(Default)]
+struct Owners(std::sync::Mutex<std::collections::HashMap<String, String>>);
+
+impl codebot_agent_host::member_rules::MemberRules for Owners {
+    fn member_of_agent(&self, agent_id: &str) -> Option<String> {
+        self.0.lock().unwrap().get(agent_id).cloned()
+    }
+    fn member_of_mcp_server(&self, _mcp_server_id: &str) -> Option<String> {
+        None
+    }
+    fn is_member(&self, person_id: &str) -> bool {
+        person_id == "member-1"
+    }
+    fn mcp_server_lists_agent(&self, _mcp_server_id: &str, _agent_id: &str) -> bool {
+        false
+    }
+    fn claim_agent(&self, agent_id: &str, member_id: &str) -> Result<(), String> {
+        self.0.lock().unwrap().entry(agent_id.to_owned()).or_insert(member_id.to_owned());
+        Ok(())
+    }
+}
+
+async fn copied(world: &World, source: &str, member: Option<&str>) -> Value {
+    let request =
+        duplicate::Request { agent_id: source.to_owned(), operation_id: None, member_id: member.map(str::to_owned) };
+    let answer = world.host.run(|host| async move { duplicate::duplicate_requested(&host, &request).await }).await.unwrap().unwrap();
+    Value::Object(world.host.store().unwrap().get(answer["agent"]["id"].as_str().unwrap()).unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_copy_that_a_member_makes_has_the_limits_of_an_agent_of_a_member() {
+    let folder = tempfile::tempdir().unwrap();
+    let world = open(folder.path());
+    agent(&world).await;
+    world.host.set_member_rules(Arc::new(Owners::default()));
+    let settings = json!({ "agentId": AGENT, "access": "full", "additionalFolders": ["/extra"] });
+    world.host.store().unwrap().update_agent(settings.as_object().unwrap(), None).unwrap();
+    let of_owner = copied(&world, AGENT, None).await;
+    assert_eq!((&of_owner["access"], &of_owner["additionalFolders"]), (&json!("full"), &json!(["/extra"])));
+    assert_eq!(world.host.member_of_agent(of_owner["id"].as_str().unwrap()), None);
+    let of_member = copied(&world, AGENT, Some("member-1")).await;
+    let id = of_member["id"].as_str().unwrap();
+    assert_eq!((&of_member["access"], of_member.get("additionalFolders")), (&json!("workspace"), None));
+    assert_eq!(world.host.member_of_agent(id).as_deref(), Some("member-1"));
+    let own = json!({ "agentId": id, "additionalFolders": ["/own"] });
+    world.host.store().unwrap().update_agent(own.as_object().unwrap(), None).unwrap();
+    let again = copied(&world, id, Some("member-1")).await;
+    assert_eq!(again["additionalFolders"], json!(["/own"]), "the member keeps the folders of the own agent");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_project_agent_of_a_member_belongs_to_the_member_when_the_app_first_shows_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let world = open(folder.path());
+    agent(&world).await;
+    world.host.set_member_rules(Arc::new(Owners::default()));
+    for (owner, member) in [(Some("member-1"), Some("member-1")), (Some("owner-1"), None), (None, None)] {
+        let mut input = json!({ "projectId": "project-1", "name": "Ada", "role": "", "avatarSeed": "seed-1" });
+        if let Some(owner) = owner {
+            input["ownerId"] = json!(owner);
+        }
+        let made = world
+            .host
+            .run(move |host| async move { create::create_project_agent(&host, input.as_object().unwrap()).await })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(world.host.member_of_agent(made["id"].as_str().unwrap()).as_deref(), member, "{owner:?}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_duplicate_request_that_comes_again_gets_the_first_copy() {
     let folder = tempfile::tempdir().unwrap();
@@ -428,6 +512,18 @@ async fn an_unknown_agent_is_not_duplicated() {
 }
 
 // ---------- createAgentProfile ----------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_imported_agent_has_its_owner_before_the_import_can_give_it_routines() {
+    let folder = tempfile::tempdir().unwrap();
+    let world = open(folder.path());
+    agent(&world).await;
+    world.host.set_member_rules(Arc::new(Owners::default()));
+    let profile = json!({ "name": "Ada", "description": "Checks", "avatarSeed": "seed-1", "avatarHue": null, "memberId": "member-1" });
+    let made = create_profile(&world, profile).await.unwrap();
+    assert_eq!(world.host.member_of_agent(made["id"].as_str().unwrap()).as_deref(), Some("member-1"));
+    assert_eq!(made["access"], "workspace");
+}
 
 async fn create_profile(world: &World, input: Value) -> Result<Value, String> {
     world

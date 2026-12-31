@@ -24,6 +24,12 @@ export const messages = defineMessages("status.agent", {
   "status.agent.usageHandoffAnswered": "Answered on {computer} ({provider} account of {computer}).",
   "status.agent.usageHandoffFailed":
     "{computer} did not answer. The message waits on this computer until the usage limit resets.",
+  "status.agent.usageHandoffLimited":
+    "The usage limit was reached. This agent has limits that another computer cannot keep, so its message waits on this computer until the usage limit resets.",
+  "status.agent.usageHandoffTooLong":
+    "The usage limit was reached. The message is too long to continue on another computer. It waits on this computer until the usage limit resets.",
+  "status.agent.usageHandoffUnfinished":
+    "{computer} got this message, but there is no complete answer. It does not start again by itself, so that no work occurs two times. Look at the chat on {computer}. Send the message again if you still need it.",
   "status.agent.routineSkippedRunOpen": "Skipped: the last run had not finished",
   "status.agent.routineSkippedUsageLimit": "Skipped: usage limit reached",
   "status.agent.modelSwitchedForError": "Provider error. Switched to {model}.",

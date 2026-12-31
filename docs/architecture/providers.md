@@ -1811,18 +1811,26 @@ failure; the check for a ready backup runs again when the turn ends.
 `usage_handoff::maybe_start` when it finds no usage-limit move. The handoff starts only when the gate holds the agent
 and neither a backup model (`usage_limit_backup`) nor a pool account (`pool_backup`) can take over.
 
-- Messages: only the queued messages of the main chat whose sender is the local owner (`sender.kind == "user"`).
-  Channel, task, routine and member messages stay in the queue.
+- Messages: only the queued messages of the main chat that the person at this computer wrote. Channel, task, routine and
+  member messages stay in the queue, and so does the work of an agent of a member.
+- Limits: an agent with a folder lock, or without computer use, is not handed off to a computer that cannot keep that
+  limit. The chat says so one time.
 - Target: a joined server with `kind: "remote"`, `role: "owner"`, `state: "online"`, not `thisComputer`, and the
   summary field `usageHandoff: true` (`servers:set-usage-handoff`, stored as `usageHandoffOffIds` in
   `codebot-remote-servers-v1.json`; default on). `GET /v1/agents/usage` of the target must show the provider with all
   windows under 97 % (or reset).
 - Paired agent: the target agent with the same name (case and spaces ignored). If there is none, `POST /v1/agents`
   makes one with the local name, description, avatar, provider, model and effort, and the handoff text as its first
-  message (the local instructions file text is in that text).
+  message (the local instructions file text is in that text). A long history gets shorter first; the waiting message is
+  never cut. A message over 50,000 characters is not handed off.
+- One message, one run: the text starts with a reference (`[Handoff <reference> …`), and each try has the same
+  `clientMessageId` or `operationId`. After an unclear answer the host looks for the reference before it tries again.
 - The local deliveries go to `starting` while the target works, then `running` and `completed` with a turn id
   `usage-handoff-<uuid>`. The answer is an assistant message of that turn, with the line "Answered on <computer>".
-  If the target fails or does not answer in 45 minutes, the deliveries go back to `queued`.
+- When the local limit ends or 45 minutes pass, a handoff that still waits on the target is cancelled there, and the
+  deliveries go back to `queued`. A handoff that runs there ends there. After 45 minutes the host stops only a turn that
+  has no other message. A handoff that started but has no complete answer ends as `failed` with a note in the chat, and
+  does not run here by itself.
 - When no target is found, the agent is not tried again for 3 minutes.
 
 ### Usage read pacing

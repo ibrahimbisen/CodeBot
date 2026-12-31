@@ -257,7 +257,11 @@ pub async fn route_chat_extras(
         "/v1/channels/context/clear" | "/v1/channels/context/compact" | "/v1/channels/history/delete"
         | "/v1/channels/messages/delete" => {
             let channel_id = string_field(&body, "channelId", false, 128)?;
-            super::channels::require_visible_channel(request, Some(agents), view, &channel_id).await?;
+            if path.starts_with("/v1/channels/context/") {
+                super::channels::require_usable_channel(request, Some(agents), view, &channel_id).await?;
+            } else {
+                super::channels::require_visible_channel(request, Some(agents), view, &channel_id).await?;
+            }
             let admin = can_administer_server(Some(request.member.role));
             match path {
                 "/v1/channels/context/clear" => {

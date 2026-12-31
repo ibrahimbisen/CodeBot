@@ -125,7 +125,11 @@ function developerContext(agent: any) {
   return {
     platform: process.platform,
     browserAllowed: browserAllowed(),
-    routinesOff: toolHiddenByAdvancedFeature("create_routine"),
+    missingTools: catalog.BUILTIN_TOOL_CATALOG.filter(
+      (entry: any) =>
+        entry.namespace === "codebot" &&
+        toolHiddenByAdvancedFeature(entry.tool === "await_event" ? "create_routine" : entry.tool),
+    ).map((entry: any) => entry.tool),
     project: null,
     folders,
     excluded: sandbox.workspaceExcludedFolders(agent),

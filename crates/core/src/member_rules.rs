@@ -3,8 +3,8 @@ use crate::agent_groups::mcp_owners::McpServerOwnersStore;
 use crate::channels::Context;
 use crate::prefs::Prefs;
 use crate::prefs::fail::Outcome;
-use codebot_agent_host::member_rules::MemberRules;
-use codebot_host_admin::access::{AgentAccessStore, Levels};
+use codebot_agent_host::member_rules::{MemberRules, UNKNOWN_OWNER};
+use codebot_host_admin::access::{AgentAccessStore, AgentOwner, Levels};
 use codebot_team::auth::can_administer_server;
 use codebot_team::store::SharedTeamStore;
 use serde_json::{Value, json};
@@ -49,9 +49,9 @@ impl AppMemberRules {
         self.parts().team.lock().identity().map(|identity| identity.server_id)
     }
 
-    pub fn agent_owner(&self, agent_id: &str) -> Option<String> {
-        let Levels::Open(state) = self.parts().agents.levels(&self.server_id()?) else { return None };
-        state.owners?.get(agent_id).and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_owned)
+    fn has_members(&self) -> bool {
+        let members = self.parts().team.lock().list_members();
+        members.map_or(true, |members| members.iter().any(|member| !can_administer_server(Some(member.role))))
     }
 
     pub fn browser_profile(&self, agent_id: &str) -> Outcome<Value> {
@@ -88,7 +88,11 @@ pub fn member_rules(context: &Context) -> Arc<AppMemberRules> {
 
 impl MemberRules for AppMemberRules {
     fn member_of_agent(&self, agent_id: &str) -> Option<String> {
-        self.agent_owner(agent_id).filter(|owner| self.is_member(owner))
+        match self.parts().agents.owner(&self.server_id()?, agent_id) {
+            AgentOwner::Server => None,
+            AgentOwner::Member(owner) => Some(owner).filter(|owner| self.is_member(owner)),
+            AgentOwner::Unknown => self.has_members().then(|| format!("{UNKNOWN_OWNER}{agent_id}")),
+        }
     }
 
     fn member_of_mcp_server(&self, mcp_server_id: &str) -> Option<String> {
@@ -101,6 +105,11 @@ impl MemberRules for AppMemberRules {
         }
         let members = self.parts().team.lock().list_members().unwrap_or_default();
         !members.iter().any(|member| member.id == person_id && !member.disabled && can_administer_server(Some(member.role)))
+    }
+
+    fn is_current_member(&self, person_id: &str) -> bool {
+        let Ok(members) = self.parts().team.lock().list_members() else { return true };
+        members.iter().any(|member| member.id == person_id && !member.disabled && !can_administer_server(Some(member.role)))
     }
 
     fn mcp_server_lists_agent(&self, mcp_server_id: &str, agent_id: &str) -> bool {

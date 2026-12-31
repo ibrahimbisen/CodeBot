@@ -9,6 +9,8 @@ use codebot_agent_host::dev_servers::dev_servers;
 use codebot_agent_host::engine_routes::thread_ports::set_option_source;
 use codebot_agent_host::lifecycle::removal::{AgentPlaces, delete_released_folders};
 use codebot_agent_host::mailbox::service::prepare_attachments;
+use codebot_agent_host::mailbox::{EnqueueInput, Io};
+use codebot_agent_host::member_rules::MemberRules;
 use codebot_agent_host::providers::cli::{CliError, CliInfo, CliSource, InstalledFirstChoice};
 use codebot_agent_host::providers::client::{ClientFailure, RuntimeClient, RuntimeEvent};
 use codebot_agent_host::ports::Answer;
@@ -559,6 +561,14 @@ async fn main_is_idle(client: &mut Client) {
 
 /// Each save of a chat writes its new messages, not all messages of the chat again. The copies that older versions
 /// saved go while the app runs.
+fn with_routines(host: &AgentHost) {
+    host.tools().set_gate(Arc::new(|| {
+        let mut gate = codebot_agent_host::tools::default_gate();
+        gate.features.insert("routines".into(), true);
+        gate
+    }));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_turn_saves_only_the_messages_that_changed() {
     let folder = tempfile::tempdir().expect("a temp folder");
@@ -864,6 +874,7 @@ async fn a_channel_result_that_could_not_be_saved_is_sent_again_once() {
 async fn an_agent_waits_for_a_webhook_and_the_event_wakes_it() {
     let folder = tempfile::tempdir().expect("a temp folder");
     let (host, factory) = open(folder.path());
+    with_routines(&host);
     let services = host.services().clone();
     services.install_agents(host.clone());
     let agents = services.agents();
@@ -1456,6 +1467,7 @@ async fn a_delete_that_waited_for_the_folder_of_the_agent_runs_when_the_folder_i
 async fn an_event_that_the_user_sends_into_a_running_turn_brings_its_waits() {
     let folder = tempfile::tempdir().expect("a temp folder");
     let (host, factory) = open(folder.path());
+    with_routines(&host);
     let services = host.services().clone();
     services.install_agents(host.clone());
     let agents = services.agents();
@@ -1770,6 +1782,45 @@ async fn an_agent_that_compacts_its_chat_does_not_hold_back_the_others() {
 
     factory.log.slow_compact.store(false, Ordering::SeqCst);
     until("the chat goes on after its compaction", || !turns_with_any(&factory.log, "go on").is_empty() && is_idle(&host, "agent-1")).await;
+    assert_eq!(compactions(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_repeat_during_a_compaction_waits_for_it_and_starts_no_second_one() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    factory.log.compacts_in_request.store(true, Ordering::SeqCst);
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    until("the chat is free", || is_idle(&host, "agent-1")).await;
+    let compact = || {
+        let host = host.clone();
+        let input = codebot_agent_host::delivery::SendMessageInput {
+            agent_id: "agent-1".into(),
+            text: "/compact".into(),
+            client_message_id: Some("c1".into()),
+            ..Default::default()
+        };
+        tokio::spawn(async move {
+            let sent = host.run(move |host| async move { codebot_agent_host::delivery::send_message(&host, input, None, None, false).await });
+            sent.await.expect("the host runs").map_err(|error| error.message)
+        })
+    };
+    let compactions = || lock(&factory.requests).iter().filter(|method| *method == "thread/compact/start").count();
+
+    factory.log.slow_compact.store(true, Ordering::SeqCst);
+    let first = compact();
+    until("the compaction", || compactions() == 1).await;
+    let repeat = compact();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!repeat.is_finished(), "the repeat does not wait");
+    factory.log.slow_compact.store(false, Ordering::SeqCst);
+    let receipt = first.await.expect("the first send").expect("compacted");
+    assert_eq!(receipt["messageId"], "c1");
+    assert_eq!(repeat.await.expect("the repeat").expect("the receipt"), receipt);
+    assert_eq!(compact().await.expect("a later repeat").expect("the receipt"), receipt);
     assert_eq!(compactions(), 1);
 }
 
@@ -2222,11 +2273,7 @@ async fn an_agent_sees_the_accounts_of_a_provider_and_takes_one_as_its_backup() 
 async fn a_routine_takes_the_time_zone_of_the_person_who_asks_for_it() {
     let folder = tempfile::tempdir().expect("a temp folder");
     let (host, factory) = open(folder.path());
-    host.tools().set_gate(Arc::new(|| {
-        let mut gate = codebot_agent_host::tools::default_gate();
-        gate.features.insert("routines".into(), true);
-        gate
-    }));
+    with_routines(&host);
     let mut registry = Registry::new();
     codebot_agent_host::register(&mut registry, &host);
     let mut client = Client::start(registry);
@@ -2917,6 +2964,90 @@ async fn a_stopped_a_waiting_and_an_old_piece_of_work_are_not_started_again() {
         let chat = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
         let told = chat.to_string().contains("more than a day ago");
         assert_eq!(told, case == "old", "{case}: {chat}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_that_another_computer_has_does_not_go_on_here_after_a_crash() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let data = folder.path().join("userData");
+    let delivery = {
+        let (host, _factory, mut client) = start_app(folder.path());
+        idle_main(&mut client).await;
+        let input = EnqueueInput {
+            sender: json!({ "kind": "user" }),
+            recipient_agent_ids: vec!["agent-1".into()],
+            text: "work of the other computer".into(),
+            ..EnqueueInput::default()
+        };
+        let receipt = host.mailbox().enqueue(input, Io::Inline).await.expect("queued");
+        let id = receipt["deliveries"][0]["id"].as_str().expect("a delivery").to_string();
+        host.mailbox().with(|mailbox| mailbox.mark_starting(&id)).expect("claimed");
+        let open = json!({ "agent-1": { "computer": "Studio", "deliveries": [id] } });
+        std::fs::write(data.join("usage-handoffs.json"), open.to_string()).expect("the open handoff");
+        restart_tick(&host, codebot_restart_guard::now_ms()).await;
+        assert!(codebot_restart_guard::plan::working(&data).units.is_empty());
+        id
+    };
+    let now = codebot_restart_guard::now_ms();
+    codebot_restart_guard::plan::at_start(&data, Some(now - 60_000), now);
+    let (host, factory, mut client) = start_app(folder.path());
+    client.call("agent:list", Value::Null).await.expect("the app starts");
+    restart_tick(&host, codebot_restart_guard::now_ms() + 60_000).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(automatic_turns(&factory.log).is_empty());
+    assert!(turns_with_any(&factory.log, "work of the other computer").is_empty());
+    let context = host.mailbox().with(|mailbox| mailbox.get_delivery(&delivery)).expect("read").expect("the delivery");
+    assert_eq!(context["delivery"]["status"], "failed", "{context}");
+    let chat = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
+    let told = chat["messages"].as_array().expect("messages").iter().filter(|message| {
+        message["author"] == "system" && message["text"].as_str().is_some_and(|text| text.starts_with("Studio got this message"))
+    });
+    assert_eq!(told.count(), 1, "{chat}");
+    let open: Value = serde_json::from_slice(&std::fs::read(data.join("usage-handoffs.json")).expect("the file")).expect("json");
+    assert_eq!(open, json!({}));
+}
+
+struct MembersOfTheServer;
+
+impl MemberRules for MembersOfTheServer {
+    fn member_of_agent(&self, _agent_id: &str) -> Option<String> {
+        None
+    }
+    fn member_of_mcp_server(&self, _mcp_server_id: &str) -> Option<String> {
+        None
+    }
+    fn is_member(&self, person_id: &str) -> bool {
+        person_id == "member-1"
+    }
+    fn mcp_server_lists_agent(&self, _mcp_server_id: &str, _agent_id: &str) -> bool {
+        false
+    }
+    fn claim_agent(&self, _agent_id: &str, _member_id: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn work_that_goes_on_after_a_crash_carries_only_the_people_with_smaller_rights() {
+    for (saved, carried) in [(vec!["owner-1", "local", "member-1"], vec!["member-1"]), (vec!["owner-1"], vec![])] {
+        let folder = tempfile::tempdir().expect("a temp folder");
+        let data = folder.path().join("userData");
+        crash_while_one_agent_works(folder.path()).await;
+        let now = codebot_restart_guard::now_ms();
+        codebot_restart_guard::plan::at_start(&data, Some(now - 60_000), now);
+        let (host, factory, mut client) = start_app(folder.path());
+        host.set_member_rules(Arc::new(MembersOfTheServer));
+        client.call("agent:list", Value::Null).await.expect("the app starts");
+        let mut resume = codebot_restart_guard::plan::resume(&data);
+        assert_eq!(resume.items.len(), 1);
+        resume.items[0].unit.people = Some(saved.iter().map(|person| (*person).to_string()).collect());
+        codebot_restart_guard::plan::save_resume(&data, &resume).expect("saved");
+        restart_tick(&host, codebot_restart_guard::now_ms() + 60_000).await;
+        until("the agent goes on", || !automatic_turns(&factory.log).is_empty()).await;
+        let id = format!("{}{}-agent-1", codebot_agent_host::restart_resume::MESSAGE_PREFIX, resume.items[0].ended_at);
+        let people = host.mailbox().with(|mailbox| mailbox.requester_ids(&id));
+        assert_eq!(people, carried, "{saved:?}");
     }
 }
 

@@ -135,6 +135,15 @@ fn the_other_reads_leave_the_message_out() {
     let search = queries::search_conversation_messages(conn, "text of", Some("a1"), next, 10, false).unwrap();
     assert_eq!(search["results"].as_array().unwrap().iter().map(|hit| hit["message"]["id"].as_str().unwrap()).collect::<Vec<_>>(), ["u2", "r1", "u1"]);
     assert_eq!(search["nextCursor"], Value::Null);
+    let of = |agents: &[&str]| {
+        let agents: Vec<String> = agents.iter().map(|id| id.to_string()).collect();
+        queries::search_messages_of_agents(conn, "text of", None, Some(&agents), None, 1, false).unwrap()
+    };
+    assert_eq!(of(&["a1", "a2"])["total"], queries::search_conversation_messages(conn, "text of", None, None, 1, false).unwrap()["total"]);
+    assert_eq!(of(&["a2"]), json!({ "results": [], "total": 0, "nextCursor": null }));
+    assert_eq!(of(&[]), json!({ "results": [], "total": 0, "nextCursor": null }));
+    let files = queries::search_files_of_agents(conn, "", Some(&["a2".to_string()]), None, 1).unwrap();
+    assert_eq!(files, json!({ "results": [], "nextCursor": null }));
 
     let found = tm::thread_messages_containing(conn, "t1", "text of r", 10).unwrap();
     assert_eq!(ids(&json!(found)), ["r1"]);

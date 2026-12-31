@@ -108,7 +108,6 @@ const NOT_FOR_MEMBER_REQUESTS: [&str; 26] = [
 ];
 const CHANGES_AN_AGENT: [&str; 6] =
     ["update_profile", "update_agents", "create_routine", "update_routine", "delete_routine", "test_routine"];
-const CHANGES_ITSELF: [&str; 2] = ["update_profile", "update_agents"];
 
 fn refused(key: &str) -> ToolError {
     ToolError::Failed(text(key))
@@ -134,11 +133,12 @@ pub(super) fn check(env: &HostEnv, agent_id: &str, params: &Value) -> Res<Value>
     let tool = params.get("tool").and_then(Value::as_str).unwrap_or_default();
     let Some(member) = host.member_of_agent(agent_id) else {
         let turn_id = params.get("turnId").and_then(Value::as_str).unwrap_or_default();
-        let members = crate::member_rules::members_behind_turn(host, env, agent_id, turn_id)?;
+        let members = crate::member_rules::members_who_limit_turn(host, env, agent_id, turn_id)?;
         return check_request(env, &members, agent_id, tool, params).map(|()| params.clone());
     };
     if !MEMBER_TOOLS.contains(&tool) {
-        return Err(refused("error.agent.toolNotForMembers"));
+        let unknown = member.starts_with(crate::member_rules::UNKNOWN_OWNER);
+        return Err(refused(if unknown { "error.agent.ownerNotKnown" } else { "error.agent.toolNotForMembers" }));
     }
     let arguments = params.get("arguments").unwrap_or(&Value::Null);
     if tool == "list_agents" {
@@ -171,11 +171,11 @@ fn check_request(env: &HostEnv, members: &[String], agent_id: &str, tool: &str, 
     }
     let arguments = params.get("arguments").unwrap_or(&Value::Null);
     let mut named = named_agents(arguments);
-    if named.is_empty() && CHANGES_ITSELF.contains(&tool) {
+    if named.is_empty() && CHANGES_AN_AGENT.contains(&tool) {
         named.push(agent_id);
     }
     let levels: &[&str] = if CHANGES_AN_AGENT.contains(&tool) { &["manage"] } else { &["chat", "manage"] };
-    for target in named.into_iter().filter(|target| *target != agent_id || CHANGES_ITSELF.contains(&tool)) {
+    for target in named.into_iter().filter(|target| *target != agent_id || CHANGES_AN_AGENT.contains(&tool)) {
         for member in members {
             if !levels.contains(&env.person_agent_level(member, target)?.as_str()) {
                 return Err(refused("error.agent.agentNotOfMember"));

@@ -1446,11 +1446,11 @@ impl AgentService for AgentHost {
     }
 
     async fn create_channel_routine(&self, input: Value) -> Result<Value, ServiceError> {
-        Ok(on_agent_thread(self, move |host| async move { crate::channel_routines::create(&host, &input) }).await?)
+        Ok(on_agent_thread(self, move |host| async move { crate::channel_routines::create(&host, &input, &Value::Null) }).await?)
     }
 
     async fn update_channel_routine(&self, input: Value) -> Result<Value, ServiceError> {
-        Ok(on_agent_thread(self, move |host| async move { crate::channel_routines::update(&host, &input) }).await?)
+        Ok(on_agent_thread(self, move |host| async move { crate::channel_routines::update(&host, &input, &Value::Null) }).await?)
     }
 
     async fn delete_channel_routine(&self, input: Value) -> Result<(), ServiceError> {
@@ -1799,6 +1799,30 @@ mod tests {
         assert!(!host.user_data().join("agent-working-folders.json").exists());
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn the_start_waits_a_short_time_for_the_projects() {
+        use crate::engine_routes::workspace::{ProjectContextSource, set_project_context_source, wait_for_projects};
+        use std::sync::atomic::{AtomicU32, Ordering};
+        struct Loads(AtomicU32);
+        impl ProjectContextSource for Loads {
+            fn context_of(&self, _: &str) -> Option<Value> {
+                None
+            }
+            fn loading(&self) -> bool {
+                self.0.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1)).is_ok()
+            }
+        }
+        let host = host(AppServices::not_ready());
+        let longest = std::time::Duration::from_secs(5);
+        for (reads, least, most) in [(0, 0, 0), (3, 25, 1_000), (u32::MAX, 5_000, 5_100)] {
+            set_project_context_source(&host, Some(Arc::new(Loads(AtomicU32::new(reads)))));
+            let start = tokio::time::Instant::now();
+            wait_for_projects(&host, longest).await;
+            let waited = start.elapsed().as_millis();
+            assert!((least..=most).contains(&waited), "{reads}: {waited}");
+        }
+    }
+
     #[tokio::test]
     async fn sessions_stay_while_the_projects_are_not_read() {
         use crate::engine_routes::workspace::{ProjectContextSource, set_project_context_source};
@@ -1825,6 +1849,12 @@ mod tests {
         set_project_context_source(&host, Some(Arc::new(NotRead)));
         services.agents().agent_project_changed(vec![id.clone()]).await.unwrap();
         assert!(store.active_provider_session(&id).unwrap().is_some());
+        let saved = Value::Object(store.get(&id).unwrap());
+        assert_eq!(crate::engine_routes::workspace::agent_lock_level(&host, &saved), "strict");
+        let lock = crate::engine_routes::workspace::agent_folder_lock(&host, &saved, &json!("/shared")).expect("a lock");
+        assert_eq!(lock["allowedFolders"], json!([saved["workspacePath"]]));
+        set_project_context_source(&host, None);
+        assert!(crate::engine_routes::workspace::agent_folder_lock(&host, &saved, &json!("/shared")).is_none());
     }
 
     #[tokio::test]

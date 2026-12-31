@@ -12,6 +12,7 @@ struct Fake {
     returns: HashMap<String, VecDeque<Value>>,
     log: Vec<Value>,
     handles: usize,
+    parents: HashMap<String, Value>,
 }
 
 impl Fake {
@@ -37,6 +38,9 @@ impl ApprovalPorts for Fake {
         self.call("agentForThread", json!({ "threadId": thread_id }))
             .as_str()
             .map(str::to_string)
+    }
+    fn subagent_parent(&mut self, child_thread_id: &str) -> Option<Value> {
+        self.parents.get(child_thread_id).cloned()
     }
     fn public_thread_id(&mut self, agent_id: &str, thread_id: &str) -> String {
         self.call(
@@ -161,6 +165,7 @@ fn attention_approvals_match_ts() {
                 returns,
                 log: vec![],
                 handles: handles_made,
+                parents: HashMap::new(),
             };
             let kind = op["kind"].as_str().unwrap();
             let input = &op["input"];
@@ -308,4 +313,36 @@ fn attention_approvals_match_ts() {
         failures > 10 && thrown_count > 1 && decided > 20,
         "failures {failures} thrown {thrown_count} answers {decided}"
     );
+}
+
+#[test]
+fn an_approval_of_a_subagent_shows_in_the_chat_of_its_parent() {
+    let many = |value: Value| VecDeque::from(vec![value; 4]);
+    for (method, field, legacy) in [("item/commandExecution/requestApproval", "threadId", false), ("execCommandApproval", "conversationId", true)] {
+        let mut fake = Fake {
+            returns: HashMap::from([
+                ("agentForThread".to_string(), VecDeque::from([Value::Null, json!("a1")])),
+                ("publicThreadId".to_string(), many(json!("pub-parent"))),
+                ("approvalChatThread".to_string(), many(json!("pub-parent"))),
+                ("workspaceSandboxed".to_string(), many(json!(false))),
+                ("autoApproves".to_string(), many(json!(false))),
+                ("confinedWritesAllowed".to_string(), many(json!(false))),
+                ("respond".to_string(), many(json!("ok"))),
+            ]),
+            log: Vec::new(),
+            handles: 0,
+            parents: HashMap::from([("child".to_string(), json!({ "agentId": "a1", "threadId": "parent", "turnId": "turn-parent" }))]),
+        };
+        let mut registry = ApprovalRegistry::new();
+        let mut request = json!({ "id": 7, "method": method, "params": { "turnId": "turn-child", "command": "ls", "cwd": "/w" } });
+        request["params"][field] = json!("child");
+        if legacy {
+            registry.surface_legacy_approval(&mut fake, "codex", &request).expect("surfaced");
+        } else {
+            registry.surface_approval(&mut fake, "codex", &request, "command").expect("surfaced");
+        }
+        assert!(!fake.log.iter().any(|call| call["k"] == "respond"), "{:?}", fake.log);
+        let shown = registry.pending_approval(&json!(7)).expect("a card");
+        assert_eq!((&shown["agentId"], &shown["threadId"], &shown["turnId"]), (&json!("a1"), &json!("pub-parent"), &json!("turn-parent")));
+    }
 }

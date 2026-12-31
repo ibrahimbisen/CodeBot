@@ -17,6 +17,36 @@ fn normalized(value: &Value) -> Value {
 }
 
 #[test]
+fn a_report_of_some_agents_counts_only_them() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/analytics.json");
+    let fixture: Value = serde_json::from_str(&std::fs::read_to_string(path).expect("fixture")).expect("json");
+    let scenario = fixture["scenarios"].as_array().expect("scenarios").iter().find(|scenario| scenario["name"] == "mixed").expect("mixed");
+    let folder = tempfile::tempdir().expect("temp folder");
+    let db = CodeBotDb::open(&folder.path().join("user-data")).expect("database");
+    for statement in scenario["rows"].as_array().expect("rows") {
+        db.connection().execute_batch(statement.as_str().expect("sql")).expect("row");
+    }
+    let mut input = scenario["calls"][0]["input"].clone();
+    let whole = read_usage_report(&db, &input).expect("the whole report");
+    let row = whole["agents"][0].clone();
+    let agent = row["agentId"].as_str().expect("an agent").to_string();
+    input["agentIds"] = serde_json::json!([agent]);
+    let part = read_usage_report(&db, &input).expect("the report of one agent");
+    input.as_object_mut().expect("an object").remove("agentIds");
+    input["agentId"] = serde_json::json!(agent);
+    let one = read_usage_report(&db, &input).expect("the filtered report");
+    for key in ["totals", "daily", "models", "agents", "providerDaily", "skills"] {
+        assert_eq!(part[key], one[key], "{key}");
+    }
+    assert!(!part.contains_key("agentIds"));
+    input.as_object_mut().expect("an object").remove("agentId");
+    input["agentIds"] = serde_json::json!([]);
+    let none = read_usage_report(&db, &input).expect("an empty report");
+    assert_eq!(none["totals"]["processedTokens"], 0);
+    assert_eq!(none["models"], serde_json::json!([]));
+}
+
+#[test]
 fn the_usage_report_is_the_typescript_report() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/analytics.json");
     let fixture: Value = serde_json::from_str(&std::fs::read_to_string(path).expect("fixture")).expect("json");

@@ -445,6 +445,7 @@ pub async fn route_agents(
                 let limit = input["limit"].as_i64().unwrap_or(50);
                 return Ok(Some(RouteAnswer::Json(200, super::chat_more::search_in_frame(agents, view, input, limit).await?)));
             }
+            super::chat_more::only_shown_agents(&mut input, view);
             return Ok(Some(RouteAnswer::Json(200, call("agent:search-conversation-messages", input).await?)));
         }
         ("POST", "/v1/prompts/respond") => {
@@ -755,6 +756,7 @@ pub async fn route_agents(
             if body.get("computerUse") == Some(&json!(true)) && !can_administer_server(Some(request.member.role)) {
                 return Err(HttpError::new(403, text("error.team.computerUseNotForMembers")));
             }
+            view.require_update_accounts(&agent_id, &body)?;
             body.insert("agentId".into(), json!(agent_id));
             RouteAnswer::Json(200, call("agent:update", Value::Object(body)).await?)
         }
@@ -998,7 +1000,7 @@ async fn agent_admin(
             if let Some(operation_id) = create_operation_id(&mut request.body()?)? {
                 input = json!({ "agentId": agent_id, "operationId": operation_id });
             }
-            let duplicated = call("agent:duplicate", input).await?;
+            let duplicated = agents.call_as("agent:duplicate", input, caller).await.map_err(http)?;
             if let Some(copy_id) = duplicated.pointer("/agent/id").and_then(Value::as_str) {
                 routes.claim_agents(&caller.id, &[copy_id.to_string()]);
             }
@@ -1080,7 +1082,7 @@ async fn agent_admin(
             let mut body = request.body()?;
             body.insert("agentId".into(), json!(agent_id));
             require_released_schedule(&body)?;
-            RouteAnswer::Json(201, call("agent:create-routine", Value::Object(body)).await?)
+            RouteAnswer::Json(201, agents.call_as("agent:create-routine", Value::Object(body), caller).await.map_err(http)?)
         }
         _ => {
             if let Some(memory_id) = memory_target(method, action) {
@@ -1109,7 +1111,7 @@ async fn agent_admin(
                     body.insert("agentId".into(), json!(agent_id));
                     body.insert("routineId".into(), json!(routine_id));
                     require_released_schedule(&body)?;
-                    RouteAnswer::Json(200, call("agent:update-routine", Value::Object(body)).await?)
+                    RouteAnswer::Json(200, agents.call_as("agent:update-routine", Value::Object(body), caller).await.map_err(http)?)
                 }
                 ("DELETE", "") => {
                     call("agent:delete-routine", json!({ "agentId": agent_id, "routineId": routine_id })).await?;

@@ -35,6 +35,9 @@ const FROM_CHROME_NOTE: &str = "The person sent this message from their own Chro
 const LIVE_VOICE_CALL_LIMIT: usize = 4000;
 const LIVE_VOICE_LINE_LIMIT: usize = 1000;
 
+const PLUGIN_AFTER_REPLY: &str = " When CodeBot has a plugin for the service and it is not in your tools, call codebot.suggest_marketplace_app and end your answer with the next field of its result.";
+const PLUGIN_AFTER_BLOCK: &str = "; when CodeBot has a plugin for the service and it is not in your tools, call codebot.suggest_marketplace_app, and that action is the next field of its result.";
+
 fn external_chat_answer() -> String {
     format!(
         "This turn runs in an external chat, such as WhatsApp, Slack or Telegram. CodeBot posts your written answer there, and the people in it read it. Put the result only in codebot.send_message. When only a person in that chat can give what you need, ask them for it in your written answer, in plain words. Otherwise answer only {QUIET_ANSWER}: nothing is posted."
@@ -345,6 +348,11 @@ pub fn delivery_prompt_input(p: &Value) -> Value {
                     "The user does not see your written answer to this request. When only the user can give what you need, call codebot.ask_user (Claude: AskUserQuestion) and wait; never ask the user in a written answer.".to_string()
                 },
             ]
+        };
+        let reply_protocol = if strings(resolved, "missingTools").iter().any(|tool| tool == "suggest_marketplace_app") {
+            reply_protocol.iter().map(|line| line.replace(PLUGIN_AFTER_REPLY, "").replace(PLUGIN_AFTER_BLOCK, ".")).collect()
+        } else {
+            reply_protocol
         };
         let mut lines = vec![
             format!("{TEAMMATE_HEADER} {sender_name} ({sender_agent})."),

@@ -1227,14 +1227,12 @@ impl AttentionRegistry {
         client: &str,
         request: &Value,
     ) -> Result<(), String> {
-        let params = &request["params"];
         let empty = json!({ "answers": {} });
+        let (agent_id, owned) = super::chat_owner(ports, request, "threadId");
+        let request = owned.as_ref().unwrap_or(request);
+        let params = &request["params"];
         let thread_id = truthy(params, "threadId").map(str::to_string);
         let turn_id = truthy(params, "turnId").map(str::to_string);
-        let agent_id = match &thread_id {
-            Some(thread) => ports.agent_for_thread(thread).filter(|a| !a.is_empty()),
-            None => None,
-        };
         let (Some(thread_id), Some(turn_id), Some(agent_id)) = (thread_id, turn_id, agent_id)
         else {
             return ports.client_respond(client, &request["id"], &empty);

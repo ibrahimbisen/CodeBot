@@ -886,3 +886,47 @@ async fn stop_all_work_of_members_also_stops_their_turns_on_the_agents_of_the_ow
     assert_eq!(work.host.services().agents().stop_member_turns().await.unwrap(), 2);
     work.wait(std::slice::from_ref(&work.others)).await;
 }
+
+async fn askers_of_a_run(host: &Arc<AgentHost>, agent_id: &str, routine_id: &str) -> Vec<String> {
+    let input = json!({ "agentId": agent_id, "routineId": routine_id });
+    let run = host.services().agents().test_routine(input).await.expect("a run");
+    let run_id = run["id"].as_str().expect("the run").to_owned();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(delivery) = run_row(host, &run_id)["handleId"].as_str() {
+            let context = host.mailbox().with(|mailbox| mailbox.get_delivery(delivery)).unwrap().expect("the delivery");
+            let message = context["delivery"]["messageId"].as_str().unwrap().to_owned();
+            return host.mailbox().with(|mailbox| mailbox.requester_ids(&message));
+        }
+        assert!(Instant::now() < deadline, "the run has no message");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_routine_belongs_to_the_person_who_wrote_its_instruction() {
+    let work = Work::new().await;
+    let agent_id = work.others.clone();
+    let input = json!({
+        "agentId": agent_id, "name": "Daily check", "instruction": "Check", "active": true, "timezone": "America/Chicago",
+        "schedule": { "kind": "daily", "time": "09:00" }, "requesterIds": ["somebody"]
+    });
+    let options = |people: &[&str]| {
+        let people = people.iter().map(|person| (*person).to_string()).collect();
+        codebot_agent_host::routine_crud::options_for(&work.host, Value::Null, people)
+    };
+    let agents = work.host.services().agents();
+    let of_member = agents.create_routine(input.clone(), options(&["person-1", "owner-1"])).await.expect("a routine");
+    let of_owner = agents.create_routine(input, Value::Null).await.expect("a routine");
+    let (of_member, of_owner) = (of_member["id"].as_str().unwrap(), of_owner["id"].as_str().unwrap());
+    assert_eq!(askers_of_a_run(&work.host, &agent_id, of_member).await, ["person-1"]);
+    assert_eq!(askers_of_a_run(&work.host, &agent_id, of_owner).await, Vec::<String>::new());
+    let askers = |routine_id: &str| work.host.with_db(|db| RoutineStore::new(db, "agent").unwrap().askers(routine_id).unwrap()).unwrap();
+    let change = |routine_id: &str, field: &str, value: &str| json!({ "agentId": agent_id, "routineId": routine_id, field: value });
+    agents.update_routine(change(of_member, "name", "New name"), Value::Null).await.expect("a change");
+    assert_eq!(askers(of_member), ["person-1"], "a new name does not change who asked");
+    agents.update_routine(change(of_member, "instruction", "Check all"), Value::Null).await.expect("a change");
+    assert_eq!(askers(of_member), Vec::<String>::new());
+    agents.update_routine(change(of_owner, "instruction", "Check all"), options(&["person-1"])).await.expect("a change");
+    assert_eq!(askers(of_owner), ["person-1"]);
+}

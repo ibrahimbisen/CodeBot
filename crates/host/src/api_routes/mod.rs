@@ -535,6 +535,13 @@ impl RouteServices {
         }
     }
 
+    pub fn require_claim(&self) -> Result<(), HttpError> {
+        if self.agents.get().is_none_or(|port| port.can_claim()) {
+            return Ok(());
+        }
+        Err(HttpError::new(503, text("error.team.agentAccessUnreadable")))
+    }
+
     /// `agents.getRuntimeSnapshot()` for the event sockets (none without the agent service).
     pub async fn runtime_snapshot(&self) -> Option<Value> {
         let agents = self.chat_agents.get()?;

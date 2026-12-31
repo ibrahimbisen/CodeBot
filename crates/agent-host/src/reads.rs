@@ -276,6 +276,7 @@ pub fn parse_read_conversation_page(value: &Value) -> AgentResult<ReadConversati
 pub struct SearchConversationMessages {
     pub query: String,
     pub agent_id: Option<String>,
+    pub agent_ids: Option<Vec<String>>,
     pub cursor: Option<String>,
     pub limit: i64,
     pub include_side_threads: bool,
@@ -284,6 +285,12 @@ pub struct SearchConversationMessages {
 /// `value === undefined ? undefined : requireString(value, field, max)`.
 fn optional_string(value: Option<&Value>, field: &str, max_length: usize) -> AgentResult<Option<String>> {
     value.map(|value| require_string(Some(value), field, max_length)).transpose()
+}
+
+pub(crate) fn optional_agent_ids(value: Option<&Value>) -> AgentResult<Option<Vec<String>>> {
+    let Some(value) = value.filter(|value| !value.is_null()) else { return Ok(None) };
+    let ids = value.as_array().and_then(|ids| ids.iter().map(|id| id.as_str().map(str::to_string)).collect());
+    ids.map(Some).ok_or_else(|| invalid("agentIds is invalid."))
 }
 
 /// `parseSearchConversationMessages`.
@@ -301,6 +308,7 @@ pub fn parse_search_conversation_messages(value: &Value) -> AgentResult<SearchCo
     Ok(SearchConversationMessages {
         query,
         agent_id: optional_string(fields.get("agentId"), "agentId", IDENTIFIER_LIMIT)?,
+        agent_ids: optional_agent_ids(fields.get("agentIds"))?,
         cursor: optional_string(fields.get("cursor"), "cursor", CURSOR_LIMIT)?,
         limit,
         include_side_threads: fields.get("includeSideThreads") == Some(&Value::Bool(true)),
@@ -310,6 +318,7 @@ pub fn parse_search_conversation_messages(value: &Value) -> AgentResult<SearchCo
 /// `SearchConversationFilesInput`.
 pub struct SearchConversationFiles {
     pub query: String,
+    pub agent_ids: Option<Vec<String>>,
     pub cursor: Option<String>,
     pub limit: i64,
 }
@@ -324,6 +333,7 @@ pub fn parse_search_conversation_files(value: &Value) -> AgentResult<SearchConve
     }
     Ok(SearchConversationFiles {
         query: query.to_string(),
+        agent_ids: optional_agent_ids(fields.get("agentIds"))?,
         cursor: optional_string(fields.get("cursor"), "cursor", CURSOR_LIMIT)?,
         limit: parse_page_limit(fields.get("limit"))?,
     })
@@ -484,10 +494,11 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
     channel(registry, host, SEARCH_CONVERSATION_MESSAGES, parse_search_conversation_messages, |host, input| {
         Box::pin(async move {
             with_db(&host, |db| {
-                codebot_db::conversation_queries::search_conversation_messages(
+                codebot_db::conversation_queries::search_messages_of_agents(
                     db.connection(),
                     &input.query,
                     input.agent_id.as_deref(),
+                    input.agent_ids.as_deref(),
                     input.cursor.as_deref(),
                     input.limit,
                     input.include_side_threads,
@@ -498,9 +509,10 @@ pub fn register(registry: &mut Registry, host: &Arc<AgentHost>) {
     channel(registry, host, SEARCH_CONVERSATION_FILES, parse_search_conversation_files, |host, input| {
         Box::pin(async move {
             with_db(&host, |db| {
-                codebot_db::conversation_queries::search_conversation_files(
+                codebot_db::conversation_queries::search_files_of_agents(
                     db.connection(),
                     &input.query,
+                    input.agent_ids.as_deref(),
                     input.cursor.as_deref(),
                     input.limit,
                 )

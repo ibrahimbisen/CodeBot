@@ -56,6 +56,9 @@ pub trait ToolEnv {
     fn random_uuid(&self) -> String;
     /// The advanced-feature switches (`toolHiddenByAdvancedFeature`, the tool catalog).
     fn gate(&self) -> Gate;
+    fn gate_for(&self, _agent_id: &str) -> Gate {
+        self.gate()
+    }
     /// `browserAllowed()`.
     fn browser_allowed(&self) -> bool {
         false
@@ -237,6 +240,12 @@ pub trait ToolEnv {
     fn find_deliveries_by_turn(&self, agent_id: &str, turn_id: &str) -> Res<Vec<Value>> {
         gap("mailbox.findDeliveriesByTurn")
     }
+    fn origin_deliveries(&self, agent_id: &str, turn_id: &str) -> Res<Vec<Value>> {
+        self.find_deliveries_by_turn(agent_id, turn_id)
+    }
+    fn asking_deliveries(&self, agent_id: &str, turn_id: &str) -> Res<Vec<Value>> {
+        self.origin_deliveries(agent_id, turn_id)
+    }
     fn sender_member(&self, message_id: &str) -> Res<Option<Value>> {
         gap("mailbox.senderMember")
     }
@@ -387,6 +396,9 @@ pub trait ToolEnv {
     fn remote_person(&self, person_id: &str) -> Res<bool> {
         gap("channels.hooks.remotePerson")
     }
+    fn limited_person(&self, person_id: &str) -> Res<bool> {
+        self.remote_person(person_id)
+    }
     /// `channels.hooks.agents()`.
     fn channel_agents(&self) -> Res<Vec<Value>> {
         gap("channels.hooks.agents")
@@ -394,6 +406,9 @@ pub trait ToolEnv {
     /// `channels.hooks.personAgentLevel?.(personId, agentId) ?? "none"`.
     fn person_agent_level(&self, person_id: &str, agent_id: &str) -> Res<String> {
         gap("channels.hooks.personAgentLevel")
+    }
+    fn agent_member(&self, _agent_id: &str) -> Res<Option<String>> {
+        Ok(None)
     }
 
     // ------------------------------------------------------------------ project sharing (`SharingAudiencePort`)

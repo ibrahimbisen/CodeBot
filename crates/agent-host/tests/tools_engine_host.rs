@@ -11,7 +11,10 @@ use codebot_agent_host::member_files;
 use codebot_agent_host::member_rules::MemberRules;
 use codebot_agent_host::ports::SharedClient;
 use codebot_agent_host::{AgentHost, AgentHostConfig, tools};
+use codebot_agent_host::mailbox::{EnqueueInput, Io};
 use codebot_app_services::AppServices;
+use codebot_app_services::host::HostService;
+use codebot_db::agent_waits::{AgentWaitStore, OpenWait};
 use codebot_db::endpoints::MainDb;
 use codebot_runtime::agent_client::{
     AgentClient, Capabilities, ClientError, ClientEvent, RequestId, RpcError, ServerRequest,
@@ -359,6 +362,29 @@ async fn the_bindings_reach_the_host_parts() {
 
 struct OneMember;
 
+struct AfterMemberLeft;
+
+impl MemberRules for AfterMemberLeft {
+    fn member_of_agent(&self, _agent_id: &str) -> Option<String> {
+        None
+    }
+    fn member_of_mcp_server(&self, _mcp_server_id: &str) -> Option<String> {
+        None
+    }
+    fn is_member(&self, person_id: &str) -> bool {
+        person_id != "owner-1"
+    }
+    fn is_current_member(&self, _person_id: &str) -> bool {
+        false
+    }
+    fn mcp_server_lists_agent(&self, _mcp_server_id: &str, _agent_id: &str) -> bool {
+        false
+    }
+    fn claim_agent(&self, _agent_id: &str, _member_id: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 impl MemberRules for OneMember {
     fn member_of_agent(&self, agent_id: &str) -> Option<String> {
         (agent_id == "a1").then(|| "member-1".to_string())
@@ -412,6 +438,20 @@ async fn the_agent_of_a_member_has_no_tool_that_runs_outside_its_lock() {
     assert!(other.contains("cannot change this agent"), "{other}");
 }
 
+#[tokio::test]
+async fn the_tool_list_of_an_agent_follows_the_switches_and_its_owner() {
+    let world = world();
+    world.host.set_member_rules(Arc::new(OneMember));
+    let hidden = |agent: &str, tool: &str| codebot_runtime::tool_catalog::tool_hidden(tool, &world.host.tools().gate_for(&world.host, agent));
+    for tool in ["create_routine", "await_event", "suggest_marketplace_app"] {
+        assert!(hidden("a1", tool) && hidden("agent-alice", tool), "{tool}");
+    }
+    for tool in ["save_api_key", "dev_server_start", "organize_library"] {
+        assert!(hidden("a1", tool) && !hidden("agent-alice", tool), "{tool}");
+    }
+    assert!(!hidden("a1", "send_message") && !hidden("a1", "close_wait"));
+}
+
 #[test]
 fn the_agent_of_a_member_always_has_a_strict_folder_lock() {
     let world = world();
@@ -462,4 +502,246 @@ async fn a_project_folder_that_became_a_link_is_not_open_to_the_agent_of_a_membe
     let agent = json!({ "id": "a1", "workspacePath": "/w", "additionalFolders": [kept, moved] });
     workspace::check_agent_folders(&world.host, &agent).await;
     assert_eq!(workspace::existing_agent_folders(&world.host, &agent), [json!(kept)]);
+}
+
+struct Levels(&'static str);
+
+impl HostService for Levels {
+    fn channel_person_is_remote(&self, person_id: &str) -> bool {
+        person_id != "owner-1"
+    }
+    fn channel_person_agent_level(&self, person_id: &str, _agent_id: &str) -> String {
+        if person_id == "member-1" { self.0 } else { "manage" }.to_owned()
+    }
+}
+
+fn world_with_level(level: &'static str) -> World {
+    world_with_rules(level, Arc::new(OneMember))
+}
+
+fn world_with_rules(level: &'static str, rules: Arc<dyn MemberRules>) -> World {
+    let world = world();
+    world.host.services().install_host(Arc::new(Levels(level)));
+    world.host.set_member_rules(rules);
+    world.host.tools().set_gate(Arc::new(|| {
+        let mut gate = tools::default_gate();
+        gate.features.values_mut().for_each(|on| *on = true);
+        gate
+    }));
+    world
+}
+
+async fn ask(world: &World, input: EnqueueInput, turn: &str) -> String {
+    let input = EnqueueInput { recipient_agent_ids: vec!["agent-alice".into()], text: "please".into(), ..input };
+    let receipt = world.host.mailbox().enqueue(input, Io::Inline).await.expect("the message is stored");
+    let id = receipt["deliveries"][0]["id"].as_str().unwrap().to_string();
+    world
+        .host
+        .mailbox()
+        .with(|mailbox| {
+            mailbox.mark_starting(&id)?;
+            mailbox.mark_running(&id, turn)
+        })
+        .expect("the turn runs");
+    id
+}
+
+fn from_person(person: &str) -> EnqueueInput {
+    let member = json!({ "id": person, "name": person });
+    EnqueueInput { sender: json!({ "kind": "user" }), sender_member: Some(member), ..EnqueueInput::default() }
+}
+
+fn from_routine() -> EnqueueInput {
+    let sender = json!({
+        "kind": "routine", "routineId": "routine-1", "runId": "run-1", "routineName": "Check", "scheduledFor": "2026-12-30T00:00:00.000Z"
+    });
+    EnqueueInput { sender, ..EnqueueInput::default() }
+}
+
+fn ends(world: &World, delivery: &str) {
+    world.host.mailbox().with(|mailbox| mailbox.mark_terminal(delivery, "completed", None)).expect("the turn ends");
+}
+
+fn wakes(world: &World, turn: &str, continues: &[&str]) {
+    let mut params = json!({ "threadId": "thread-1", "turn": { "id": turn }, "unprompted": true });
+    if !continues.is_empty() {
+        params["continues"] = json!(continues);
+    }
+    world.host.turn_origins().note("turn/started", &params);
+}
+
+async fn alice(world: &World, id: i64, turn: &str, tool: &str, arguments: Value) -> String {
+    let params = json!({
+        "threadId": "thread-1", "turnId": turn, "callId": format!("call-{id}"), "namespace": "codebot", "tool": tool,
+        "arguments": arguments,
+    });
+    let reply = send(world, id, "item/tool/call", params).await;
+    match reply.get("result") {
+        Some(answer) => text(answer),
+        None => reply["error"]["message"].as_str().unwrap_or_default().to_string(),
+    }
+}
+
+fn members_of(world: &World, turn: &str) -> Vec<String> {
+    let env = tools::host_env::HostEnv::detached(&world.host);
+    tools::turn::member_requesters_in(&env, "agent-alice", turn).expect("the people of the turn")
+}
+
+const NOT_FOR_MEMBERS: &str = "Only the owner or an admin can ask for this action.";
+const NOT_THIS_AGENT: &str = "cannot change this agent";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_routine_of_an_agent_needs_the_right_to_change_the_agent() {
+    for (level, refused) in [("chat", true), ("manage", false)] {
+        let world = world_with_level(level);
+        ask(&world, from_person("member-1"), "turn-m").await;
+        let mut id = 1;
+        for tool in ["create_routine", "update_routine", "delete_routine", "test_routine"] {
+            for arguments in [json!({}), json!({ "agentId": "agent-alice" })] {
+                let answer = alice(&world, id, "turn-m", tool, arguments).await;
+                assert_eq!(answer.contains(NOT_THIS_AGENT), refused, "{level} {tool}: {answer}");
+                id += 1;
+            }
+        }
+    }
+    let world = world_with_level("chat");
+    ask(&world, from_person("owner-1"), "turn-o").await;
+    let answer = alice(&world, 1, "turn-o", "delete_routine", json!({})).await;
+    assert!(!answer.contains(NOT_THIS_AGENT), "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn work_that_goes_on_after_a_turn_stays_the_work_of_the_person_who_asked() {
+    let world = world_with_level("chat");
+    let asked = ask(&world, from_person("member-1"), "turn-m").await;
+    ends(&world, &asked);
+    wakes(&world, "wake-1", &["turn-m"]);
+    wakes(&world, "wake-2", &["wake-1"]);
+    for (id, turn) in [(1, "wake-1"), (2, "wake-2")] {
+        assert_eq!(members_of(&world, turn), ["member-1"], "{turn}");
+        let answer = alice(&world, id, turn, "create_agent", json!({ "name": "New" })).await;
+        assert!(answer.contains(NOT_FOR_MEMBERS), "{turn}: {answer}");
+    }
+    let own = ask(&world, from_person("owner-1"), "turn-o").await;
+    ends(&world, &own);
+    wakes(&world, "wake-3", &["turn-o"]);
+    assert_eq!(members_of(&world, "wake-3"), Vec::<String>::new());
+    let answer = alice(&world, 3, "wake-3", "create_agent", json!({ "name": "New" })).await;
+    assert!(!answer.contains(NOT_FOR_MEMBERS), "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn work_of_an_unknown_start_has_the_smaller_rights_only_when_a_member_asked_before() {
+    let world = world_with_level("chat");
+    let own = ask(&world, from_person("owner-1"), "turn-o").await;
+    ends(&world, &own);
+    wakes(&world, "wake-1", &[]);
+    let answer = alice(&world, 1, "wake-1", "create_agent", json!({ "name": "New" })).await;
+    assert!(!answer.contains(NOT_FOR_MEMBERS), "{answer}");
+    let asked = ask(&world, from_person("member-1"), "turn-m").await;
+    ends(&world, &asked);
+    wakes(&world, "wake-2", &[]);
+    for (id, turn) in [(2, "wake-2"), (3, "never-seen")] {
+        let answer = alice(&world, id, turn, "create_agent", json!({ "name": "New" })).await;
+        assert!(answer.contains(NOT_FOR_MEMBERS), "{turn}: {answer}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn work_of_an_unknown_start_follows_the_last_turn_of_its_chat() {
+    let world = world_with_level("chat");
+    for (index, (person, limited)) in [("member-1", true), ("owner-1", false), ("local-user:old", false)].into_iter().enumerate() {
+        let asked = ask(&world, from_person(person), &format!("asks-{person}")).await;
+        ends(&world, &asked);
+        let wake = format!("wake-{index}");
+        wakes(&world, &wake, &[]);
+        assert_eq!(members_of(&world, &wake).is_empty(), !limited, "{person}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_who_left_does_not_limit_work_of_an_unknown_start() {
+    let cases: [(Arc<dyn MemberRules>, bool); 2] = [(Arc::new(AfterMemberLeft), false), (Arc::new(OneMember), true)];
+    for (rules, limited) in cases {
+        let world = world_with_rules("chat", rules);
+        for person in ["member-1", "old-owner-id"] {
+            let asked = ask(&world, from_person(person), &format!("asks-{person}")).await;
+            ends(&world, &asked);
+        }
+        assert_eq!(members_of(&world, "never-seen").contains(&"member-1".to_string()), limited);
+        let answer = alice(&world, 1, "never-seen", "create_agent", json!({ "name": "New" })).await;
+        assert_eq!(answer.contains(NOT_FOR_MEMBERS), limited, "{answer}");
+    }
+}
+
+struct AccountLoads;
+
+impl HostService for AccountLoads {
+    fn channel_person_is_remote(&self, _person_id: &str) -> bool {
+        true
+    }
+    fn person_can_administer(&self, person_id: &str) -> bool {
+        person_id == "owner-1"
+    }
+    fn channel_person_agent_level(&self, _person_id: &str, _agent_id: &str) -> String {
+        "manage".to_owned()
+    }
+}
+
+fn carried(people: &[&str]) -> EnqueueInput {
+    EnqueueInput {
+        sender: json!({ "kind": "agent", "agentId": "agent-alice" }),
+        requester_ids: Some(people.iter().map(|person| (*person).to_string()).collect()),
+        ..EnqueueInput::default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn passed_on_work_of_the_owner_has_no_limit_while_the_account_loads() {
+    let world = world();
+    world.host.services().install_host(Arc::new(AccountLoads));
+    ask(&world, carried(&["owner-1", "local-user:u1", "local"]), "turn-o").await;
+    assert_eq!(members_of(&world, "turn-o"), Vec::<String>::new());
+    ask(&world, carried(&["owner-1", "member-1"]), "turn-m").await;
+    assert_eq!(members_of(&world, "turn-m"), ["member-1"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wait_wakes_for_the_person_whose_request_it_holds() {
+    let world = world_with_level("chat");
+    for (index, (person, limited)) in [("member-1", true), ("owner-1", false)].into_iter().enumerate() {
+        let request = ask(&world, from_person(person), &format!("asks-{person}")).await;
+        let turn = format!("wakes-{person}");
+        let wake = ask(&world, from_routine(), &turn).await;
+        let wait = format!("wait-{person}");
+        world
+            .host
+            .store()
+            .expect("the store")
+            .database()
+            .with(|db| {
+                let waits = AgentWaitStore::new(db);
+                let input =
+                    OpenWait { agent_id: "agent-alice", request_message_id: &request, request_text: "please", note: "later", routine_id: None };
+                waits.open(&input, &wait, "2026-12-30T00:00:00.000Z", 10)?;
+                waits.mark_woken("agent-alice", std::slice::from_ref(&wait), &wake, "2026-12-30T00:01:00.000Z")
+            })
+            .expect("the wait is stored");
+        assert_eq!(members_of(&world, &turn).is_empty(), !limited, "{person}");
+        let answer = alice(&world, index as i64 + 1, &turn, "create_agent", json!({ "name": "New" })).await;
+        assert_eq!(answer.contains(NOT_FOR_MEMBERS), limited, "{person}: {answer}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_that_another_agent_passes_on_is_still_the_request_of_the_member() {
+    let world = world_with_level("chat");
+    let carried = EnqueueInput {
+        sender: json!({ "kind": "agent", "agentId": "a1" }),
+        requester_ids: Some(vec!["member-1".into()]),
+        ..EnqueueInput::default()
+    };
+    ask(&world, carried, "turn-a").await;
+    let answer = alice(&world, 1, "turn-a", "list_workflows", json!({})).await;
+    assert!(answer.contains("cannot read workflows"), "{answer}");
 }

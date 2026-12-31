@@ -87,5 +87,5 @@ nix = { version = "0.30", features = ["signal", "user", "fs"] }
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "test-util"] }
 tempfile = "3"

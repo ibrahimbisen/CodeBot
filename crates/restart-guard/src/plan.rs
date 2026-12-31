@@ -13,6 +13,26 @@ pub struct Unit {
     pub task_id: Option<String>,
     pub channel: bool,
     pub waiting: bool,
+    #[serde(default)]
+    pub people: Option<Vec<String>>,
+}
+
+impl Unit {
+    pub fn same_chat(&self, other: &Unit) -> bool {
+        (&self.agent_id, self.channel, &self.task_id) == (&other.agent_id, other.channel, &other.task_id)
+    }
+
+    pub fn also_for(&mut self, people: Option<Vec<String>>) {
+        self.people = match (self.people.take(), people) {
+            (Some(mut known), Some(more)) => {
+                known.extend(more);
+                known.sort();
+                known.dedup();
+                Some(known)
+            }
+            _ => None,
+        };
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,6 +116,9 @@ impl Resume {
         let item = Item { unit, ended_at, started_at };
         match self.items.iter_mut().find(|known| known.unit.agent_id == item.unit.agent_id) {
             None => self.items.push(item),
+            Some(known) if known.ended_at == ended_at && known.unit.same_chat(&item.unit) => {
+                known.unit.also_for(item.unit.people);
+            }
             Some(known) if known.ended_at < ended_at || rank(&item.unit) < rank(&known.unit) => {
                 *known = item;
             }
@@ -145,11 +168,30 @@ mod tests {
     use super::*;
 
     fn unit(agent: &str, task: Option<&str>) -> Unit {
-        Unit { agent_id: agent.into(), task_id: task.map(str::to_string), channel: false, waiting: false }
+        Unit { agent_id: agent.into(), task_id: task.map(str::to_string), channel: false, waiting: false, people: Some(Vec::new()) }
     }
 
     fn agents(data: &Path) -> Vec<(String, u64)> {
         resume(data).items.into_iter().map(|item| (item.unit.agent_id, item.ended_at)).collect()
+    }
+
+    #[test]
+    fn the_people_of_one_chat_stay_together_and_a_list_without_people_is_not_known() {
+        let data = tempfile::tempdir().unwrap();
+        let of = |people: Option<Vec<&str>>| Unit {
+            people: people.map(|people| people.into_iter().map(str::to_string).collect()),
+            ..unit("a", None)
+        };
+        let mut resume = Resume::default();
+        resume.add(of(Some(vec!["owner"])), (5, 9));
+        resume.add(of(Some(vec!["member"])), (5, 9));
+        assert_eq!(resume.items[0].unit.people, Some(vec!["member".to_string(), "owner".to_string()]));
+        resume.add(of(None), (5, 9));
+        assert_eq!((resume.items.len(), resume.items[0].unit.people.clone()), (1, None));
+        let old = r#"{"units":[{"agentId":"a","taskId":null,"channel":false,"waiting":false}]}"#;
+        assert_eq!(serde_json::from_str::<Working>(old).unwrap().units[0].people, None);
+        save_working(data.path(), &serde_json::from_str(old).unwrap()).unwrap();
+        assert_eq!(at_start(data.path(), Some(5), 9).agents, 1);
     }
 
     #[test]

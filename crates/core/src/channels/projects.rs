@@ -10,6 +10,7 @@ use codebot_workflow_app::{PickFuture, WorkflowApp, WorkflowAppConfig};
 use codebot_workspace_app::ports::{FolderPicker, ProjectContexts};
 use codebot_agent_host::providers::project_use::{ProjectProviderUseSource, set_project_provider_use_source, set_project_providers_changed};
 use std::sync::Arc;
+use std::time::Duration;
 
 pub const GROUP: Group = Group {
     name: "projects",
@@ -97,6 +98,13 @@ pub(crate) fn projects(context: &Context) -> Arc<Projects> {
     })
 }
 
+const FIRST_PAUSE: Duration = Duration::from_secs(1);
+const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+
+fn pause_before_try(tries: u32) -> Duration {
+    FIRST_PAUSE.saturating_mul(2u32.saturating_pow(tries)).min(LONGEST_PAUSE)
+}
+
 fn register(registry: &mut Registry, context: &Context) {
     let app = Arc::clone(&projects(context).0);
     // `pickFolder`: one folder dialog of the app at a time, shared with the agent and channel folders.
@@ -127,15 +135,19 @@ fn register(registry: &mut Registry, context: &Context) {
     let starting = Arc::clone(&app);
     let emitter = context.clone();
     let started_contexts = Arc::clone(&contexts);
-    tokio::spawn(async move {
-        match starting.start().await {
-            Ok(events) => {
-                started_contexts.mark_ready();
-                for (event, payload) in events {
-                    emitter.emit(event, payload);
-                }
+    let start = tokio::spawn(async move {
+        let mut tries = 0;
+        let events = loop {
+            match starting.start().await {
+                Ok(events) => break events,
+                Err(error) => tracing::warn!(message = %error.message, tries, "the projects did not start"),
             }
-            Err(error) => tracing::warn!(message = %error.message, "the projects did not start"),
+            tokio::time::sleep(pause_before_try(tries)).await;
+            tries += 1;
+        };
+        started_contexts.mark_ready();
+        for (event, payload) in events {
+            emitter.emit(event, payload);
         }
     });
     // `remoteServers.on("projectEvent", forwardRemoteProjectEvent)`.
@@ -154,6 +166,7 @@ fn register(registry: &mut Registry, context: &Context) {
         })
         .keep();
     context.on_shutdown(TEARDOWN_ORDER, "the projects", move || async move {
+        start.abort();
         app.stop();
         contexts.clear();
         set_project_provider_use_source(None);
@@ -214,5 +227,17 @@ impl ProjectProviderUseSource for ProjectProviderUse {
 
     fn chat_runtime(&self, agent_id: &str, task_id: &str) -> serde_json::Value {
         self.0.chat_runtime(agent_id, task_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_projects_are_read_again_after_growing_pauses() {
+        let pauses: Vec<u64> = (0..8).map(|tries| pause_before_try(tries).as_secs()).collect();
+        assert_eq!(pauses, [1, 2, 4, 8, 16, 32, 60, 60]);
+        assert_eq!(pause_before_try(u32::MAX), LONGEST_PAUSE);
     }
 }

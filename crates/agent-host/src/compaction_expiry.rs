@@ -1,8 +1,6 @@
 //! `AgentService.compactBeforeCacheExpiry(agentId, threadId)` (`src/backend/agent-service.ts`): when the prompt cache of an
 //! idle thread is about to expire, the thread compacts its context now (the setting "Compact before the cache expires").
 //! The runner's timer calls the hook; the core sets it ([`install`]).
-//!
-//! Not checked here: `client.holdsBackgroundWork` of the thread (the engine client has no direct call from this side).
 use crate::host::AgentHost;
 use crate::store::Agent;
 use serde_json::Value;
@@ -98,7 +96,7 @@ async fn may_reserve(host: &Arc<AgentHost>, agent_id: &str, external_thread_id: 
     {
         return Ok(false);
     }
-    Ok(true)
+    Ok(!host.providers().holds_background_work(&agent_value, external_thread_id).await)
 }
 
 fn text(agent: &Agent, key: &str) -> String {

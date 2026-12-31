@@ -292,6 +292,22 @@ fn project_id_of(input: &Value) -> Option<&str> {
 /// The fields that a `manage` sharee may change on a project. The rest is for the project owner.
 const MANAGER_PROJECT_FIELDS: [&str; 6] = ["projectId", "name", "color", "instructions", "replyRule", "defaultRuntime"];
 
+async fn require_runtime_account(
+    request: &RouteRequest<'_>,
+    routes: &RouteServices,
+    input: &Value,
+    also: Option<&Value>,
+) -> Result<(), HttpError> {
+    if can_administer_server(Some(request.member.role)) {
+        return Ok(());
+    }
+    let (Some(agent_id), Some(runtime)) = (str_of(input, "agentId"), input.get("runtime").filter(|runtime| runtime.is_object())) else {
+        return Ok(());
+    };
+    let view = super::agent_view::AgentView::new(request, routes.agents.get()).await;
+    view.require_account_choice(agent_id, runtime, also)
+}
+
 /// `routeProjects`; `None` when no route matches.
 pub async fn route_projects(
     request: &RouteRequest<'_>,
@@ -390,6 +406,7 @@ pub async fn route_projects(
         }
         "projects:create" => {
             if !admin && let Some(fields) = input.as_object_mut() {
+                routes.require_claim()?;
                 refuse_open_access(fields)?;
                 fields.entry("accessLevel").or_insert_with(|| json!("strict"));
                 let main = fields.get("mainFolder").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -443,6 +460,7 @@ pub async fn route_projects(
         }
         "projects:update-agent" => {
             projects.need(project_id_of(&input), ProjectLevel::Manage).await?;
+            require_runtime_account(request, routes, &input, None).await?;
             projects.call(channel, input).await?
         }
         "projects:list-chats" => {
@@ -468,7 +486,10 @@ pub async fn route_projects(
         }
         "projects:create-agent" => {
             projects.own(project_id_of(&input)).await?;
-            let detail = projects.call(channel, input).await?;
+            if !admin {
+                routes.require_claim()?;
+            }
+            let detail = app.project_call(channel, input, Some(member_id.to_string()), None).await.map_err(failed)?;
             claim(routes, member_id, &detail);
             detail
         }
@@ -496,6 +517,11 @@ pub async fn route_projects(
         "projects:set-chat-archived" | "projects:set-chat-pinned" | "projects:set-chat-runtime" => {
             projects.need_chat(&input, ProjectLevel::Chat).await?;
             projects.in_scope(&input)?;
+            if !admin && channel == "projects:set-chat-runtime" {
+                let chat = json!({ "agentId": input["agentId"], "taskId": input["taskId"] });
+                let stored = projects.call("projects:get-chat", chat).await?;
+                require_runtime_account(request, routes, &input, stored.get("runtime")).await?;
+            }
             projects.call(channel, input).await?
         }
         "projects:search-chats" => {
@@ -527,6 +553,7 @@ pub async fn route_projects(
             if let (Some(sharing), Some(project_id)) = (sharing, project_id.as_deref()) {
                 sharing.require_room_to_start(&projects.actor, project_id, capable).map_err(shared)?;
             }
+            require_runtime_account(request, routes, &input, None).await?;
             let chat = app.project_call(channel, input, None, member_sender(request.member)).await.map_err(failed)?;
             if let (Some(sharing), Some(project_id), false) = (sharing, project_id.as_deref(), admin) {
                 if let Some(task_id) = str_of(&chat, "taskId") {

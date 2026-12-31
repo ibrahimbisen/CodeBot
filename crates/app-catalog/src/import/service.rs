@@ -58,6 +58,7 @@ pub struct Caller {
     pub timezone: Option<String>,
     /// The import may change the skills that this computer has.
     pub revise_skills: bool,
+    pub member_id: Option<String>,
 }
 
 /// `ImportSkill` and the result of `renameSkill`.
@@ -72,6 +73,7 @@ struct Context {
     actor: Value,
     timezone: String,
     revise_skills: bool,
+    member_id: Option<String>,
     skills: HashMap<String, String>,
     renamed: HashMap<String, ImportSkill>,
 }
@@ -510,14 +512,14 @@ impl AgentImportService {
     pub async fn apply(&self, token: &str, keys: &[String], channel_keys: &[String]) -> Outcome<Value> {
         let staged = self.slots.take(token, LOCAL_IMPORT_OWNER)?;
         let actor = self.services.host().channel_actor().await.map_err(service_error)?;
-        self.import_staged(staged, keys, channel_keys, actor, None, true).await
+        self.import_staged(staged, keys, channel_keys, actor, None, true, None).await
     }
 
     /// `apply(input, caller)`: the same for a person of another computer.
     pub async fn apply_of(&self, token: &str, keys: &[String], channel_keys: &[String], caller: Caller) -> Outcome<Value> {
         let staged = self.slots.take(token, &caller.id)?;
         let actor = json!({ "id": caller.id, "name": caller.name });
-        self.import_staged(staged, keys, channel_keys, actor, caller.timezone, caller.revise_skills).await
+        self.import_staged(staged, keys, channel_keys, actor, caller.timezone, caller.revise_skills, caller.member_id).await
     }
 
     async fn import_staged(
@@ -528,12 +530,14 @@ impl AgentImportService {
         actor: Value,
         timezone: Option<String>,
         revise_skills: bool,
+        member_id: Option<String>,
     ) -> Outcome<Value> {
         let timezone = timezone.filter(|zone| codebot_catalog::agents::valid_timezone(zone));
         let mut context = Context {
             actor,
             timezone: timezone.unwrap_or_else(|| server_timezone(&self.user_data)),
             revise_skills,
+            member_id,
             skills: HashMap::new(),
             renamed: HashMap::new(),
         };
@@ -724,6 +728,9 @@ impl AgentImportService {
         profile.insert("description".to_owned(), json!(source.description));
         profile.insert("avatarSeed".to_owned(), json!(format!("{}-{}", source.key, uuid::Uuid::new_v4())));
         profile.insert("avatarHue".to_owned(), Value::Null);
+        if let Some(member_id) = &context.member_id {
+            profile.insert("memberId".to_owned(), json!(member_id));
+        }
         let agents = self.services.agents();
         let created = agents.create_agent_profile(Value::Object(profile)).await.map_err(service_error)?;
         let mut published: Vec<(String, u64)> = Vec::new();
@@ -818,6 +825,10 @@ impl AgentImportService {
             let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(cleanup)).await;
             staged_skill.map_err(failed)?;
         }
+        let mut options = json!({ "recordConversationEvent": false });
+        if let Some(member_id) = &context.member_id {
+            options["requesterIds"] = json!([member_id]);
+        }
         for routine in &source.routines {
             let input = json!({
                 "agentId": agent_id,
@@ -827,7 +838,7 @@ impl AgentImportService {
                 "timezone": routine_timezone(routine, &context.timezone),
                 "schedule": routine.schedule,
             });
-            if let Err(error) = agents.create_routine(input, json!({ "recordConversationEvent": false })).await {
+            if let Err(error) = agents.create_routine(input, options.clone()).await {
                 let reason = message(&service_error(error));
                 warnings.push(source_text(
                     "error.import.routineSkipped",

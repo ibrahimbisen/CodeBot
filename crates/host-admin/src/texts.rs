@@ -24,6 +24,7 @@ pub const PROVIDER_INSTANCES_UNSUPPORTED: &str = "This connection does not suppo
 pub const MODEL_VISIBILITY_UNSUPPORTED: &str = "The model list is not supported by this connection.";
 pub const MODEL_NAMES_UNSUPPORTED: &str = "This connection does not support model names.";
 pub const AGENT_ACCESS_UNSUPPORTED: &str = "Roles are not supported by this connection.";
+pub const AGENT_ACCESS_UNREADABLE: &str = "CodeBot cannot read who may use the agents of this server, so nothing was saved. Restore the file codebot-agent-access-v1.json from a backup, or restart CodeBot and try again.";
 pub const AGENT_ACCESS_STALE: &str = "Someone changed the roles. Open them again and make your change.";
 pub const SERVER_AUDIT_UNSUPPORTED: &str = "The audit log is not supported by this connection.";
 pub const HOST_PERSONALITY_UNSUPPORTED: &str = "The server personality is not supported by this connection.";
@@ -111,6 +112,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("error.team.modelNamesUnsupported", MODEL_NAMES_UNSUPPORTED),
     ("error.team.agentAccessUnsupported", AGENT_ACCESS_UNSUPPORTED),
     ("error.team.agentAccessStale", AGENT_ACCESS_STALE),
+    ("error.team.agentAccessUnreadable", AGENT_ACCESS_UNREADABLE),
     ("error.team.serverAuditUnsupported", SERVER_AUDIT_UNSUPPORTED),
     ("error.team.hostPersonalityUnsupported", HOST_PERSONALITY_UNSUPPORTED),
     ("error.team.hostKeyRotationUnsupported", HOST_KEY_ROTATION_UNSUPPORTED),

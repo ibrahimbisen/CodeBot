@@ -70,6 +70,7 @@ impl World for Computer {
         }
         let user_data = std::env::var_os("CODEBOT_USER_DATA");
         let line = launch_line(cfg!(target_os = "macos"), &self.program, user_data.as_deref());
+        // No console flag: this module is not compiled on Windows.
         let mut command = Command::new(&line[0]);
         command.args(&line[1..]).env("CODEBOT_RELAUNCHED", "1").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         std::os::unix::process::CommandExt::process_group(&mut command, 0);

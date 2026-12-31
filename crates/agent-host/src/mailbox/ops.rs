@@ -322,7 +322,7 @@ impl MailboxStore {
         {
             message.insert("senderMember".into(), member);
         }
-        if s(&input.sender, "kind") == "agent"
+        if matches!(s(&input.sender, "kind"), "agent" | "routine")
             && let Some(ids) = input.requester_ids.as_ref().filter(|ids| !ids.is_empty())
         {
             message.insert("requesterIds".into(), json!(ids));

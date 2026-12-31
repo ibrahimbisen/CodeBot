@@ -170,6 +170,10 @@ pub async fn enqueue_run_waiting(host: &Arc<AgentHost>, event: &Value, wait_id: 
     }
 }
 
+fn askers(host: &AgentHost, run: &Value) -> AgentResult<Vec<String>> {
+    routines(host, |store| store.askers(text(run, "routineId")))
+}
+
 async fn deliver(host: &Arc<AgentHost>, run: &Value, record: Option<&Value>, wait_id: Option<&str>) -> AgentResult<()> {
     let agent_id = text(run, "ownerId").to_owned();
     let routine_id = text(run, "routineId").to_owned();
@@ -201,6 +205,7 @@ async fn deliver(host: &Arc<AgentHost>, run: &Value, record: Option<&Value>, wai
         "text": text(run, "instruction"),
         "draftIds": [],
         "replyToMessageId": null,
+        "requesterIds": askers(host, run)?,
         "idempotencyKey": idempotency_key(run),
     });
     if let Some(task) = &task_id {
@@ -286,6 +291,7 @@ pub async fn enqueue_handoff(host: &Arc<AgentHost>, input: &Value) -> AgentResul
         "draftIds": [],
         "sourcePaths": input.get("sourcePaths").filter(|paths| paths.is_array()).cloned().unwrap_or_else(|| json!([])),
         "replyToMessageId": null,
+        "requesterIds": askers(host, &run)?,
         "idempotencyKey": text(input, "idempotencyKey"),
     });
     let receipt = host.mailbox().enqueue(EnqueueInput::from_value(&payload), Io::Spawn).await?;
@@ -331,6 +337,7 @@ async fn wake_in_request_chat(
             "text": text(run, "instruction"),
             "draftIds": [],
             "replyToMessageId": null,
+            "requesterIds": askers(host, run)?,
             "idempotencyKey": codebot_runtime::routine_scheduler::wait_wake_key(run_delivery_id, task_id),
         });
         if let Some(task) = task_id {

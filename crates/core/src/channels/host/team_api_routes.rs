@@ -1202,6 +1202,32 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                         })
                         .await
                 }
+                "agent:create-routine" | "agent:update-routine" | "agent:channel-routines:create" | "agent:channel-routines:update" => {
+                    use crate::agent_groups::routine_inputs::{self, Owner};
+                    use codebot_agent_host::{channel_routines, routine_crud};
+                    let creates = channel.ends_with("create-routine") || channel.ends_with(":create");
+                    let of_channel = channel.starts_with("agent:channel-routines:");
+                    let owner = if of_channel { Owner::Channel } else { Owner::Agent };
+                    let parsed = if creates { routine_inputs::create(&payload, owner) } else { routine_inputs::update(&payload, owner) };
+                    let parsed = parsed.map_err(ServiceFailure::Input)?;
+                    let askers = if privileged { Vec::new() } else { vec![member_id] };
+                    self.host
+                        .run(move |host| async move {
+                            let options = routine_crud::options_for(&host, Value::Null, askers);
+                            match (of_channel, creates) {
+                                (true, true) => channel_routines::create(&host, &parsed, &options),
+                                (true, false) => channel_routines::update(&host, &parsed, &options),
+                                (false, true) => routine_crud::create(&host, &parsed, &options),
+                                (false, false) => routine_crud::update(&host, &parsed, &options),
+                            }
+                        })
+                        .await
+                }
+                "agent:duplicate" => {
+                    let parsed = input(lifecycle::duplicate::parse(&payload))?;
+                    let request = lifecycle::duplicate::Request { member_id: (!privileged).then_some(member_id), ..parsed };
+                    self.host.run(move |host| async move { lifecycle::duplicate::duplicate_requested(&host, &request).await }).await
+                }
                 "agent:delete-conversation-message" => {
                     use codebot_agent_host::reads::message_deletion;
                     let parsed = input(message_deletion::parse(&payload))?;
@@ -1391,6 +1417,12 @@ impl codebot_host::api_routes::agents::TeamAgentApi for AgentRoutes {
                     // A chat of people answers only its people, from the moment they joined.
                     self.host
                         .run(move |host| async move { service::page_as(&host, &read.channel_id, read.before_sequence, Some(&member_id)) })
+                        .await
+                }
+                "made" => {
+                    let channel_id = payload.as_str().unwrap_or_default().to_string();
+                    self.host
+                        .run(move |host| async move { store::store(&host).made_by(&channel_id, &member_id).map(Value::Bool) })
                         .await
                 }
                 "message-authors" => {

@@ -8,12 +8,14 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use codebot_host::api_routes::ServiceFailure;
+use codebot_host::api_routes::admin_tools::TeamMcpOwners;
 use codebot_host::api_routes::agent_view::TeamAgents;
 use codebot_host::api_routes::agents::{AttachmentOwners, Caller, TeamAgentApi};
 use codebot_host::api_routes::app_calls::TeamAppCalls;
 use codebot_host::api_routes::browser::{ControlEnded, StartedView, TabAction, TabHolder, TeamBrowser, ViewEvent, ViewOptions};
 use codebot_host::api_routes::live_voice::TeamLiveVoice;
 use codebot_host::api_routes::voice_server::TeamVoiceServer;
+use codebot_host::api_routes::workflows::{TeamWorkflows, WorkflowFailure};
 use codebot_host::api_server::LoopbackTeamApi;
 use codebot_host::browser_view::TeamBrowserControl;
 use codebot_host::ports::{BoxFuture, IdleRemoteScreen, NoBrowser, NoMemberStores, TeamApi};
@@ -92,6 +94,9 @@ struct Chat {
     browser_choice: Mutex<Value>,
     /// The drafts of the saves that reached the channel service.
     saved: Mutex<Vec<Value>>,
+    commands: Mutex<Vec<Value>>,
+    calls: Mutex<Vec<(String, Value)>>,
+    maker: String,
 }
 
 fn channel(browser: &Value) -> Value {
@@ -120,8 +125,11 @@ fn provider_status() -> Value {
 }
 
 impl TeamAgentApi for Chat {
-    fn call<'a>(&'a self, channel: &'a str, _: Value) -> Answer<'a, Value> {
+    fn call<'a>(&'a self, channel: &'a str, payload: Value) -> Answer<'a, Value> {
+        self.calls.lock().unwrap().push((channel.to_string(), payload));
         let answer = match channel {
+            "agent:search-conversation-messages" => json!({ "results": [], "total": 0, "nextCursor": null }),
+            "agent:search-conversation-files" => json!({ "results": [], "nextCursor": null }),
             "agent:get-status" => provider_status(),
             "agent:get-usage" => json!({ "limits": [
                 { "id": "claude", "primary": { "usedPercent": 41, "windowDurationMins": 300, "resetsAt": null }, "secondary": null },
@@ -134,18 +142,24 @@ impl TeamAgentApi for Chat {
     fn call_as<'a>(&'a self, _: &'a str, _: Value, _: &'a Caller) -> Answer<'a, Value> {
         Box::pin(async { Ok(Value::Null) })
     }
-    fn channels<'a>(&'a self, op: &'a str, payload: Value, _: &'a Caller) -> Answer<'a, Value> {
+    fn channels<'a>(&'a self, op: &'a str, payload: Value, caller: &'a Caller) -> Answer<'a, Value> {
         let members = |ids: &[&str]| json!({ "members": ids.iter().map(|id| json!({ "agentId": id })).collect::<Vec<_>>() });
         let answer = match (op, payload.as_str()) {
             ("get", Some("channel-open")) => members(&[OPEN, CLOSED]),
             ("get", Some("channel-closed")) => members(&[CLOSED]),
+            ("get", Some("channel-empty")) => json!({ "members": [], "instructions": "Old" }),
+            ("made", Some("channel-empty")) => json!(caller.id == self.maker),
+            ("get", Some("channel-folders")) => json!({ "members": [{ "agentId": OPEN }], "folders": ["/w/shared"] }),
             ("get", Some("channel-browser")) => channel(&self.browser_choice.lock().unwrap()),
             ("list", _) => json!([channel(&self.browser_choice.lock().unwrap())]),
             ("command", _) => {
+                self.commands.lock().unwrap().push(payload.clone());
                 let draft = payload["draft"].clone();
                 let stored = self.browser_choice.lock().unwrap().clone();
                 let mut changed = channel(draft.get("browser").unwrap_or(&stored));
-                changed["members"] = draft["members"].clone();
+                if draft["members"].is_array() {
+                    changed["members"] = draft["members"].clone();
+                }
                 if let Some(isolated) = draft.get("isolated") {
                     changed["isolated"] = isolated.clone();
                 }
@@ -192,6 +206,26 @@ impl TeamAgentApi for Chat {
     fn accept_with_phone(&self, request_id: Value, _: bool, _: Value) -> Answer<'_, ()> {
         self.accepted.lock().unwrap().push(request_id);
         Box::pin(async { Ok(()) })
+    }
+}
+
+struct McpOwners;
+
+impl TeamMcpOwners for McpOwners {
+    fn level(&self, mcp_server_id: &str, _: &str) -> String {
+        if mcp_server_id == "mcp-own" { "manage" } else { "none" }.into()
+    }
+    fn add<'a>(&'a self, _: &'a str, _: &'a str) -> Answer<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn remove<'a>(&'a self, _: &'a str) -> Answer<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn sign_in_key(&self, url: &str) -> String {
+        url.to_string()
+    }
+    fn public_address<'a>(&'a self, _: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async { true })
     }
 }
 
@@ -411,6 +445,9 @@ async fn setup() -> Setup {
         accepted: Mutex::default(),
         browser_choice: Mutex::new(json!({ "kind": "members" })),
         saved: Mutex::default(),
+        commands: Mutex::default(),
+        calls: Mutex::default(),
+        maker: ids["viewer"].clone(),
     });
     let app = Arc::new(App::default());
     let browser = Arc::new(Browser::default());
@@ -421,6 +458,7 @@ async fn setup() -> Setup {
         routes.set_agents(set_agents);
         routes.set_chat_agents(set_chat);
         routes.set_app(set_app);
+        routes.set_mcp_owners(Arc::new(McpOwners));
         routes.set_browser(set_browser);
     });
     let port = api.start().await.expect("start").expect("a port");
@@ -571,6 +609,94 @@ async fn the_browser_of_a_channel_goes_only_to_an_agent_with_the_chat_level() {
     let mut new_channel = save(&both, member(CLOSED));
     new_channel["channelId"] = json!("channel-new");
     assert_eq!(command(new_channel).await, [200, 200, 200, 403, 404]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_channel_with_folders_takes_new_agents_only_from_an_admin() {
+    let setup = setup().await;
+    let command = |channel: &str, members: &[&str]| {
+        let mut body = save(members, Value::Null);
+        body["channelId"] = json!(channel);
+        body
+    };
+    let (status, answer) = setup.send("chatter", "POST", "/v1/channels/commands", Some(command("channel-folders", &[OPEN, CLOSED]))).await;
+    assert_eq!(status, 403, "{answer}");
+    assert!(setup.chat.saved.lock().unwrap().is_empty());
+    for who in ["owner", "admin"] {
+        let (status, answer) = setup.send(who, "POST", "/v1/channels/commands", Some(command("channel-folders", &[OPEN, CLOSED]))).await;
+        assert_eq!(status, 200, "{who}: {answer}");
+    }
+    assert_eq!(setup.statuses("POST", "/v1/channels/commands", Some(command("channel-folders", &[OPEN]))).await, [200; 5]);
+    let (status, answer) = setup.send("chatter", "POST", "/v1/channels/commands", Some(command("channel-new", &[OPEN, CLOSED]))).await;
+    assert_eq!(status, 200, "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_channel_change_needs_the_level_of_its_agents() {
+    let setup = setup().await;
+    let task = |kind: &str| json!({ "type": kind, "operationId": "op", "channelId": "channel-closed", "taskId": "t", "recipientAgentId": null });
+    let mut rename = save(&[CLOSED], Value::Null);
+    rename["channelId"] = json!("channel-closed");
+    let send = json!({ "type": "send", "operationId": "op", "channelId": "channel-closed", "text": "Hello", "recipientAgentId": null, "replyToMessageId": null, "attachmentDraftIds": [] });
+    for body in [send, rename, task("stop"), task("resume"), task("cancel")] {
+        assert_eq!(setup.statuses("POST", "/v1/channels/commands", Some(body.clone())).await, [200, 200, 200, 403, 404], "{body}");
+    }
+    let statuses = |path: &'static str, channel: &str| {
+        let body = json!({ "channelId": channel, "memoryId": "m", "text": "x", "routineId": "r", "name": "x", "instruction": "x", "active": true, "timezone": "UTC", "schedule": { "kind": "daily", "time": "09:00" } });
+        setup.statuses("POST", path, Some(body))
+    };
+    for path in ["/v1/channels/memories/create", "/v1/channels/memories/update", "/v1/channels/memories/delete", "/v1/channels/memories/clear"] {
+        assert_eq!(statuses(path, "channel-closed").await[2..], [403, 403, 404], "{path}");
+        for (channel, may) in [
+            ("channel-open", [true, true, false, false, false]),
+            ("channel-folders", [true; 5]),
+            ("channel-empty", [true, true, false, true, false]),
+        ] {
+            let got = statuses(path, channel).await;
+            assert_eq!(got.map(|status| status != 403), may, "{path} {channel}: {got:?}");
+        }
+    }
+    for path in ["/v1/channels/routines/create", "/v1/channels/routines/update", "/v1/channels/routines/delete", "/v1/channels/routines/test"] {
+        let got = statuses(path, "channel-open").await;
+        assert_eq!(got[2..], [403, 403, 403], "{path}");
+        assert!(got[..2].iter().all(|status| *status != 403), "{path}: {got:?}");
+        assert!(statuses(path, "channel-folders").await.iter().all(|status| *status != 403), "{path}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_instructions_of_a_channel_need_the_right_to_change_all_of_its_agents() {
+    let setup = setup().await;
+    let change = |channel: &str, members: &[&str], instructions: &str| {
+        let mut body = save(members, Value::Null);
+        body["channelId"] = json!(channel);
+        body["draft"]["instructions"] = json!(instructions);
+        body
+    };
+    for (channel, members, instructions, may) in [
+        ("channel-browser", &[OPEN, CLOSED][..], "New", [200, 200, 403, 403, 403]),
+        ("channel-browser", &[OPEN, CLOSED][..], "", [200; 5]),
+        ("channel-folders", &[OPEN][..], "New", [200; 5]),
+        ("channel-empty", &[][..], "New", [200, 200, 403, 200, 403]),
+        ("channel-empty", &[][..], "Old", [200, 200, 403, 200, 403]),
+        ("channel-new", &[OPEN][..], "New", [200; 5]),
+    ] {
+        let got = setup.statuses("POST", "/v1/channels/commands", Some(change(channel, members, instructions))).await;
+        assert_eq!(got, may, "{channel} {instructions}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_agents_that_a_member_may_not_chat_with_stay_closed_in_a_channel() {
+    let setup = setup().await;
+    let send = json!({ "type": "send", "operationId": "op", "channelId": "channel-open", "text": "Hello", "recipientAgentId": null, "replyToMessageId": null, "attachmentDraftIds": [], "closedAgentIds": [OPEN] });
+    for (who, closed) in [("owner", Value::Null), ("admin", Value::Null), ("chatter", Value::Null), ("viewer", json!([CLOSED])), ("outsider", json!([CLOSED]))] {
+        setup.chat.commands.lock().unwrap().clear();
+        let (status, answer) = setup.send(who, "POST", "/v1/channels/commands", Some(send.clone())).await;
+        assert_eq!(status, 200, "{who}: {answer}");
+        let command = setup.chat.commands.lock().unwrap().pop().expect("a command");
+        assert_eq!(command["closedAgentIds"], closed, "{who}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -987,6 +1113,54 @@ async fn a_member_gets_no_storage_totals_and_no_usage_limits_of_the_owner() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_searches_and_the_usage_report_ask_only_for_the_agents_that_the_person_sees() {
+    let setup = setup().await;
+    let every = |who: &str| if who == "outsider" { json!([OPEN]) } else { json!([OPEN, CLOSED]) };
+    let sorted = |value: &Value| {
+        let mut ids: Vec<String> = value.as_array().expect("a list").iter().filter_map(|id| id.as_str().map(str::to_string)).collect();
+        ids.sort();
+        ids
+    };
+    for who in PEOPLE {
+        for (method, path, body, channel) in [
+            ("GET", "/v1/messages/search?q=word", None, "agent:search-conversation-messages"),
+            ("POST", "/v1/messages/search-threads", Some(json!({ "query": "word", "agentId": null, "cursor": null, "limit": 10 })), "agent:search-conversation-messages"),
+            ("POST", "/v1/conversation-files/search", Some(json!({ "query": "word", "cursor": null, "limit": 10 })), "agent:search-conversation-files"),
+        ] {
+            setup.chat.calls.lock().unwrap().clear();
+            let (status, answer) = setup.send(who, method, path, body).await;
+            assert_eq!(status, 200, "{who} {path}: {answer}");
+            let calls = setup.chat.calls.lock().unwrap().clone();
+            let input = calls.iter().find(|(name, _)| name == channel).map(|(_, input)| input.clone()).expect("a search");
+            assert_eq!(input.get("agentIds"), (who == "outsider").then(|| json!([OPEN])).as_ref(), "{who} {path}");
+        }
+        setup.chat.calls.lock().unwrap().clear();
+        let range = "startDate=2026-11-16&endDate=2026-11-18&timeZone=UTC";
+        setup.send(who, "GET", &format!("/v1/analytics?{range}"), None).await;
+        let calls = setup.chat.calls.lock().unwrap().clone();
+        let input = calls.iter().find(|(name, _)| name == "host:get-analytics").map(|(_, input)| input.clone()).expect("a report");
+        let admin = matches!(who, "owner" | "admin");
+        assert_eq!(input.get("agentIds").is_none(), admin, "{who}: {input}");
+        if !admin {
+            assert_eq!(sorted(&input["agentIds"]), sorted(&every(who)), "{who}");
+        }
+        let (status, _) = setup.send(who, "GET", &format!("/v1/analytics?agentId=codebot:workflows&{range}"), None).await;
+        assert!(admin || status == 404, "{who}: {status}");
+        let (status, _) = setup.send(who, "GET", &format!("/v1/analytics?agentId={CLOSED}&{range}"), None).await;
+        assert_eq!(status == 404, who == "outsider", "{who}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_reads_the_sign_in_app_only_of_an_own_mcp_server() {
+    let setup = setup().await;
+    let refused = |statuses: [u16; 5]| statuses.map(|status| status == 403);
+    let read = |id: &str| setup.statuses("POST", "/v1/admin/mcp-servers/sign-in-app", Some(json!({ "mcpServerId": id })));
+    assert_eq!(refused(read("mcp-other").await), [false, false, true, true, true]);
+    assert_eq!(refused(read("mcp-own").await), [false; 5]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_host_does_not_wait_for_itself_when_an_agent_asks_for_the_level_of_a_person() {
     let setup = setup().await;
     let service = HostService::new(HostConfig {
@@ -1152,4 +1326,69 @@ async fn only_an_owner_or_an_admin_uses_the_voice_server_of_this_computer() {
     assert_eq!(setup.send("owner", "POST", "/v1/voice-server/speak", Some(speak)).await, (200, "RIFF".to_string()));
     assert_eq!(setup.send("owner", "POST", "/v1/voice-server/speak", Some(json!({ "text": " " }))).await.0, 400);
     assert_eq!(*voice.0.lock().unwrap(), ["transcribe 2 tr", "speak Good morning"]);
+}
+
+struct OldRuns;
+
+impl OldRuns {
+    fn run(id: &str, step_agent: Option<&str>) -> Value {
+        json!({ "run": { "id": id, "workflowId": "flow", "error": null },
+            "steps": [{ "id": format!("step-{id}"), "agentId": step_agent, "output": format!("answer of {id}"), "error": null }] })
+    }
+}
+
+#[async_trait]
+impl TeamWorkflows for OldRuns {
+    fn parse(&self, _: &str, payload: &Value) -> Result<Value, WorkflowFailure> {
+        Ok(payload.clone())
+    }
+    async fn call(&self, channel: &str, payload: Value) -> Result<Value, WorkflowFailure> {
+        Ok(match channel {
+            "workflows:get" => json!({ "graph": { "nodes": [], "edges": [], "strokes": [] } }),
+            "workflows:runs" => json!({
+                "runs": [Self::run("now", None), Self::run("graph", None), Self::run("step", Some(CLOSED))],
+                "soloSteps": [{ "id": "solo-open", "agentId": OPEN }, { "id": "solo-closed", "agentId": CLOSED }],
+                "nextBefore": "older",
+            }),
+            "workflows:run" => {
+                let id = payload.as_str().unwrap_or_default();
+                Self::run(id, (id == "step").then_some(CLOSED))
+            }
+            _ => Value::Null,
+        })
+    }
+    async fn list_with_graphs(&self) -> Result<Vec<Value>, WorkflowFailure> {
+        Ok(Vec::new())
+    }
+    async fn workflow_of(&self, run_id: Option<&str>, _: Option<&str>) -> Result<Option<Value>, WorkflowFailure> {
+        let agents = if run_id == Some("graph") { json!([CLOSED]) } else { json!([]) };
+        Ok(run_id.map(|_| json!({ "workflowId": "flow", "agentIds": agents })))
+    }
+    fn has_github(&self) -> bool {
+        false
+    }
+    async fn export_source(&self, _: &Value) -> Option<Result<Value, WorkflowFailure>> {
+        None
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_earlier_runs_of_a_workflow_follow_the_agents_that_the_person_sees() {
+    let setup = setup().await;
+    setup.api.install_routes(|routes| routes.set_workflows(Arc::new(OldRuns)));
+    for who in PEOPLE {
+        let sees_all = who != "outsider";
+        let (status, answer) = setup.send(who, "POST", "/v1/workflows/runs", Some(json!({ "workflowId": "flow", "limit": 10 }))).await;
+        assert_eq!(status, 200, "{who}: {answer}");
+        let page: Value = serde_json::from_str(&answer).expect("a page");
+        let runs: Vec<&str> = page["runs"].as_array().unwrap().iter().filter_map(|run| run["run"]["id"].as_str()).collect();
+        assert_eq!(runs, if sees_all { vec!["now", "graph", "step"] } else { vec!["now"] }, "{who}");
+        assert_eq!(page["soloSteps"].as_array().unwrap().len(), if sees_all { 2 } else { 1 }, "{who}");
+        assert_eq!(page["nextBefore"], "older");
+        for (id, open) in [("now", true), ("graph", sees_all), ("step", sees_all)] {
+            let (status, answer) = setup.send(who, "POST", "/v1/workflows/run", Some(json!({ "runId": id }))).await;
+            assert_eq!(status, if open { 200 } else { 404 }, "{who} {id}: {answer}");
+            assert_eq!(answer.contains("answer of"), open, "{who} {id}");
+        }
+    }
 }
