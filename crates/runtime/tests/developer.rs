@@ -95,7 +95,7 @@ fn the_instructions_name_only_the_tools_of_the_agent() {
     let refused = ["send_feedback", "save_api_key", "organize_library", "set_backdrop", "list_tables", "dev_server_start", "dev_server_list",
         "dev_server_logs", "project_scripts", "create_webhook_routine", "set_commit_co_author", "revise_skill", "send_to_channel"];
     let on = ["routines", "channels", "marketplace", "chatApps"].map(|feature| (feature.to_string(), true));
-    gates.push(Gate { features: on.into(), browser: true, hidden: refused.map(str::to_string).into() });
+    gates.push(Gate { features: on.into(), browser: true, hidden: refused.map(str::to_string).into(), ..Gate::default() });
     for mut gate in gates {
         if gate.features.get("routines") != Some(&true) {
             gate.hidden.insert("await_event".into());
