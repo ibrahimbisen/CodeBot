@@ -1,4 +1,4 @@
-import { Button, Columns2, Eraser, IconButton, Plus, SquareTerminal, Trash2, X } from "@codebot/ui";
+import { Badge, Button, Columns2, Eraser, IconButton, Plus, SquareTerminal, Trash2, X } from "@codebot/ui";
 import { PanelResizer } from "@codebot/ui/components/PanelResizer";
 import { onCloseTab } from "@codebot/ui/features/window/close-tab";
 import { useText } from "@codebot/ui/text";
@@ -36,6 +36,7 @@ export function TerminalPanel(props: { scope: string; cwd: string | null }) {
   });
   setRemoteTerminalTexts({
     gap: t("panel.terminal.outputDropped"),
+    refused: t("panel.terminal.inputRefused"),
     closed: t("panel.terminal.endedOnServer"),
     forbidden: t("panel.terminal.accessEnded"),
   });
@@ -237,6 +238,11 @@ function TerminalPaneView(props: { pane: string; active: boolean; onActivate: ()
       onPointerDown={props.onActivate}
     >
       <div class="terminal-pane-body" ref={container} />
+      <div class="terminal-pane-link" role="status">
+        <Show when={terminalPane(props.pane)?.lost}>
+          <Badge variant="secondary">{t("panel.terminal.reconnecting")}</Badge>
+        </Show>
+      </div>
     </section>
   );
 }

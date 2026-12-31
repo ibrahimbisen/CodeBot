@@ -49,6 +49,8 @@ export const messages = defineMessages("panel", {
   "panel.terminal.empty": "No terminal is open.",
   "panel.terminal.outputDropped": "Older output is not shown: the server keeps only the newest part.",
   "panel.terminal.endedOnServer": "This terminal ended on the server. Open a new one.",
+  "panel.terminal.reconnecting": "Reconnecting…",
+  "panel.terminal.inputRefused": "The pasted text is too long. It was not sent.",
   "panel.terminal.accessEnded": "You can no longer use terminals on this server.",
   "panel.devServers.label": "Dev servers and project scripts",
   "panel.devServers.runScript": "Run {name}",

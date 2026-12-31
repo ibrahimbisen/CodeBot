@@ -14,6 +14,7 @@ type TerminalPort = CodeBotDesktopApi["terminal"];
 
 interface RemoteTerminalTexts {
   gap: string;
+  refused: string;
   closed: string;
   forbidden: string;
 }
@@ -21,11 +22,22 @@ interface RemoteTerminalTexts {
 const DIM = "\u001b[2m";
 const RESET = "\u001b[0m";
 
+interface RemoteTerminalLink {
+  id: string;
+  lost: boolean;
+}
+
+const linkListeners = new Set<(link: RemoteTerminalLink) => void>();
 const ports = new Map<string, TerminalPort>();
-let texts: RemoteTerminalTexts = { gap: "", closed: "", forbidden: "" };
+let texts: RemoteTerminalTexts = { gap: "", refused: "", closed: "", forbidden: "" };
 
 export function setRemoteTerminalTexts(next: RemoteTerminalTexts): void {
   texts = next;
+}
+
+export function onRemoteTerminalLink(listener: (link: RemoteTerminalLink) => void): () => void {
+  linkListeners.add(listener);
+  return () => linkListeners.delete(listener);
 }
 
 function requestFailure(error: unknown) {
@@ -76,6 +88,11 @@ function createPort(calls: RemoteTerminalCalls): TerminalPort {
         failure: requestFailure,
         onData: (data) => later(() => send(data)),
         onGap: () => later(() => note(texts.gap)),
+        onRefused: () => later(() => note(texts.refused)),
+        onLost: (lost) =>
+          later(() => {
+            for (const listener of [...linkListeners]) listener({ id, lost });
+          }),
         onEnd: (end: RemoteTerminalEnd) =>
           later(() => {
             clients.delete(id);
@@ -93,7 +110,9 @@ function createPort(calls: RemoteTerminalCalls): TerminalPort {
 
   return {
     open,
-    write: async ({ id, data }) => clients.get(id)?.write(data),
+    write: async ({ id, data }) => {
+      clients.get(id)?.write(data);
+    },
     shown: async ({ id, length }) => clients.get(id)?.shown(length),
     resize: async ({ id, cols, rows }) => clients.get(id)?.resize(cols, rows),
     kill: async ({ id }) => {

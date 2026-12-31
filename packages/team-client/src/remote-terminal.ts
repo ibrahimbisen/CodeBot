@@ -34,13 +34,15 @@ export interface RemoteTerminalOptions {
   onGap: () => void;
   onEnd: (end: RemoteTerminalEnd) => void;
   onLost?: (lost: boolean) => void;
+  onRefused?: () => void;
   wait?: (ms: number) => Promise<void>;
+  answerMs?: number;
   createKey?: () => string;
 }
 
 export interface RemoteTerminalClient {
   readonly terminal: RemoteTerminal;
-  write(data: string): void;
+  write(data: string): boolean;
   resize(cols: number, rows: number): void;
   shown(length: number): void;
   detach(): void;
@@ -51,6 +53,7 @@ const OPEN_TRIES = 5;
 const CLOSE_TRIES = 8;
 const FIRST_PAUSE = 500;
 const LONGEST_PAUSE = 4_000;
+const ANSWER_MS = 4_000;
 const MAX_TYPED = 1024 * 1024;
 const MAX_UNSHOWN = 512 * 1024;
 
@@ -111,6 +114,8 @@ function follow(
   let unshown = 0;
   let room: (() => void) | null = null;
   let lost = false;
+  let full = false;
+  const answerMs = options.answerMs ?? ANSWER_MS;
 
   const setLost = (next: boolean) => {
     if (lost === next || stopped) return;
@@ -129,10 +134,15 @@ function follow(
     stop();
     options.onEnd({ reason, code });
   };
-  async function until<Answer>(request: () => Promise<Answer>, settled?: () => Answer | null): Promise<Answer | null> {
+  async function until<Answer>(
+    request: () => Promise<Answer>,
+    settled?: () => Answer | null,
+    longest = answerMs,
+  ): Promise<Answer | null> {
     for (let tries = 0; !stopped; tries += 1) {
       const known = settled?.();
       if (known) return known;
+      const silent = setTimeout(() => setLost(true), longest);
       try {
         const answer = await request();
         setLost(false);
@@ -144,7 +154,10 @@ function follow(
           return null;
         }
         setLost(true);
+        clearTimeout(silent);
         await wait(pauseAfter(tries));
+      } finally {
+        clearTimeout(silent);
       }
     }
     return null;
@@ -161,7 +174,7 @@ function follow(
         room = null;
         continue;
       }
-      const output = await until(() => calls.read({ id, after, waitMs }));
+      const output = await until(() => calls.read({ id, after, waitMs }), undefined, waitMs + answerMs);
       if (!output || stopped) return;
       waitMs = REMOTE_TERMINAL_LIMITS.waitMs;
       if (output.from > after) options.onGap();
@@ -191,6 +204,7 @@ function follow(
       written = Math.max(written, sequence);
     }
     writing = false;
+    if (typed === "") full = false;
   }
 
   async function sendSize(): Promise<void> {
@@ -212,9 +226,15 @@ function follow(
   return {
     terminal,
     write(data) {
-      if (stopped || data === "" || typed.length + data.length > MAX_TYPED) return;
+      if (stopped || lost || full) return false;
+      if (typed.length + data.length > MAX_TYPED) {
+        full = typed !== "" || writing;
+        options.onRefused?.();
+        return false;
+      }
       typed += data;
       void send();
+      return true;
     },
     resize(cols, rows) {
       if (stopped) return;

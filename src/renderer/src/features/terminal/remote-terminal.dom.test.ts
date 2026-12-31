@@ -79,14 +79,16 @@ it("runs the terminal of another server there and not on this computer", async (
 
   broken = true;
   await vi.waitFor(() => expect(failedReads).toBeGreaterThan(0));
-  flush();
-  expect(terminalPane(pane)?.status).toBe("running");
+  await vi.waitFor(() => {
+    flush();
+    expect(terminalPane(pane)).toMatchObject({ status: "running", lost: true });
+  });
   broken = false;
   exitCode = 0;
   await vi.waitFor(
     () => {
       flush();
-      expect(terminalPane(pane)?.status).toBe("exited");
+      expect(terminalPane(pane)).toMatchObject({ status: "exited", lost: false });
     },
     { timeout: 4_000 },
   );

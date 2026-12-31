@@ -3,7 +3,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { type ITheme, Terminal } from "@xterm/xterm";
 import { createStore } from "solid-js";
 import { matchesShortcut, shortcutEnvironment } from "../../keyboard-shortcut-preference";
-import { remoteTerminalPort } from "./remote-terminal-port";
+import { onRemoteTerminalLink, remoteTerminalPort } from "./remote-terminal-port";
 import { clipboardKey, connectClipboard } from "./terminal-clipboard";
 
 export const MAX_SPLIT_PANES = 4;
@@ -21,6 +21,7 @@ interface TerminalPaneState {
   number: number;
   shell: string;
   status: TerminalPaneStatus;
+  lost: boolean;
 }
 
 export interface TerminalTabState {
@@ -102,6 +103,15 @@ function connect(scope: string): TerminalPort | null {
   void port.reset().catch(() => undefined);
   return port;
 }
+
+onRemoteTerminalLink(({ id, lost }) => {
+  const key = paneOfSession.get(id);
+  if (!key) return;
+  setPanes((state) => {
+    const pane = state[key];
+    if (pane) pane.lost = lost;
+  });
+});
 
 // A program can write faster than the terminal shows: it waits until the page says how much is on the screen.
 function show(runtime: PaneRuntime, id: string, data: string): void {
@@ -386,7 +396,7 @@ function newPane(scope: string, cwd: string | null, input: string | null = null)
   const key = `pane-${crypto.randomUUID()}`;
   runtimes.set(key, createRuntime(scope, cwd, input));
   setPanes((state) => {
-    state[key] = { key, number: numbers, shell: "", status: "starting" };
+    state[key] = { key, number: numbers, shell: "", status: "starting", lost: false };
   });
   return key;
 }

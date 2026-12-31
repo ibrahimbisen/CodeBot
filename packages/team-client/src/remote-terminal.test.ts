@@ -86,9 +86,10 @@ afterEach(() => {
 });
 
 function screen(host: Host) {
-  const seen: { text: string; gaps: number; ends: RemoteTerminalEnd[]; lost: boolean[] } = {
+  const seen: { text: string; gaps: number; refused: number; ends: RemoteTerminalEnd[]; lost: boolean[] } = {
     text: "",
     gaps: 0,
+    refused: 0,
     ends: [],
     lost: [],
   };
@@ -105,6 +106,9 @@ function screen(host: Host) {
     },
     onEnd: (end: RemoteTerminalEnd) => seen.ends.push(end),
     onLost: (lost: boolean) => seen.lost.push(lost),
+    onRefused: () => {
+      seen.refused += 1;
+    },
     wait: tick,
   };
   const keep = (next: RemoteTerminalClient) => {
@@ -141,21 +145,78 @@ describe("a terminal of another server", () => {
 
   it("sends typed text once and in order when the answers get lost", async () => {
     const host = new Host();
-    const { open } = screen(host);
+    const { seen, open } = screen(host);
     const client = await open();
     host.cutAnswers = 3;
     client.write("rm one");
     client.write("\r");
     await vi.waitFor(() => expect(host.typed.join("")).toBe("rm one\r"));
+    await vi.waitFor(() => expect(seen.lost.at(-1)).toBe(false));
     host.cut = true;
-    client.write("ls");
-    await tick();
-    client.write(" -la\r");
-    await tick();
+    expect(client.write("ls")).toBe(true);
+    expect(client.write(" -la\r")).toBe(true);
+    await vi.waitFor(() => expect(seen.lost.at(-1)).toBe(true));
     host.cut = false;
     await vi.waitFor(() => expect(host.typed.join("")).toBe("rm one\rls -la\r"));
     await tick();
     expect(host.typed.join("")).toBe("rm one\rls -la\r");
+  });
+
+  it("takes no new text until the connection is back", async () => {
+    const host = new Host();
+    const { seen, open } = screen(host);
+    const client = await open();
+    host.cut = true;
+    await vi.waitFor(() => expect(seen.lost).toEqual([true]));
+    expect(client.write("rm -r build\r")).toBe(false);
+    host.cut = false;
+    await vi.waitFor(() => expect(seen.lost.at(-1)).toBe(false));
+    expect(client.write("ls\r")).toBe(true);
+    await vi.waitFor(() => expect(host.typed).toEqual(["ls\r"]));
+    expect(seen.refused).toBe(0);
+  });
+
+  it("says that the connection is lost when an answer does not come", async () => {
+    const host = new Host();
+    const { seen, options } = screen(host);
+    const write = host.write;
+    let answer: () => void = () => undefined;
+    host.write = async (input) => {
+      const written = await write(input);
+      await new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      return written;
+    };
+    host.read = () => new Promise(() => undefined);
+    const client = attachRemoteTerminal(
+      { ...options, answerMs: 20 },
+      { id: "terminal-1", shell: "zsh", cwd: "/", startedAt: 1, running: true },
+    );
+    clients.push(client);
+    await vi.waitFor(() => expect(seen.lost).toEqual([true]));
+    expect(client.write("x")).toBe(false);
+    const opened = await openRemoteTerminal({ ...options, answerMs: 200 }, { cwd: null, cols: 80, rows: 24 });
+    clients.push(opened);
+    expect(opened.write("y")).toBe(true);
+    await vi.waitFor(() => expect(seen.lost).toEqual([true, true]));
+    expect(opened.write("z")).toBe(false);
+    answer();
+    await vi.waitFor(() => expect(seen.lost.at(-1)).toBe(false));
+    expect(host.typed).toEqual(["y"]);
+  });
+
+  it("does not run the start of a paste that is too long", async () => {
+    const host = new Host();
+    const { seen, open } = screen(host);
+    const client = await open();
+    expect(client.write("echo ")).toBe(true);
+    expect(client.write("a".repeat(1024 * 1024))).toBe(false);
+    expect(client.write("\r")).toBe(false);
+    expect(seen.refused).toBe(1);
+    await vi.waitFor(() => expect(host.typed).toEqual(["echo "]));
+    await vi.waitFor(() => expect(client.write("ok")).toBe(true));
+    await vi.waitFor(() => expect(host.typed).toEqual(["echo ", "ok"]));
   });
 
   it("splits a long paste and keeps each character whole", async () => {
