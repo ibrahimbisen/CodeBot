@@ -68,6 +68,15 @@ impl AcpEvent {
     }
 }
 
+pub const NOT_RUNNING: &str = "ACP client is not running.";
+
+pub fn with_detail(message: &str, detail: Option<&str>) -> String {
+    match detail.map(str::trim).filter(|detail| !detail.is_empty()) {
+        Some(detail) => format!("{message} {detail}"),
+        None => message.to_string(),
+    }
+}
+
 struct Session {
     generation: u64,
     peer: RpcPeer,
@@ -83,6 +92,7 @@ struct State {
     session: Option<Session>,
     generation: u64,
     stopping: bool,
+    ended: Option<String>,
 }
 
 struct Inner {
@@ -185,7 +195,7 @@ impl AcpClient {
         let Some((generation, barrier, old)) = self.begin(peer.clone(), Some(process.clone()), again) else {
             peer.abort(RpcError::Closed("ACP process stopped.".into()));
             tokio::spawn(async move { process.stop().await });
-            return Err(ClientError::NotRunning("ACP client is not running.".into()));
+            return Err(self.not_running());
         };
         let reading = self.pump(generation, incoming, barrier);
         let events = self.inner.events.clone();
@@ -197,10 +207,11 @@ impl AcpClient {
                 let _ = events.send(AcpEvent::Diagnostic(message));
             },
             move |info| {
+                let ended = with_detail(&info.message, info.detail.as_deref());
                 let detail = if info.signal.is_some() || info.code == Some(0) { None } else { info.detail.clone() };
                 tokio::spawn(async move {
                     let _ = tokio::time::timeout(LAST_OUTPUT_WAIT, reading).await;
-                    client.fail(generation, RpcError::ProcessExit { message: info.message, detail });
+                    client.fail(generation, RpcError::ProcessExit { message: info.message, detail }, ended);
                 });
             },
         );
@@ -225,6 +236,7 @@ impl AcpClient {
             return None;
         }
         state.stopping = false;
+        state.ended = None;
         state.generation += 1;
         let generation = state.generation;
         let (barrier_tx, barrier_rx) = mpsc::unbounded_channel();
@@ -287,7 +299,7 @@ impl AcpClient {
             Incoming::Request { id, method, params } => AcpEvent::Request { id, method, params },
             Incoming::Closed(reason) => {
                 if reason != "closed" || self.process_of(generation).is_none() {
-                    self.fail(generation, RpcError::Closed(reason));
+                    self.fail(generation, RpcError::Closed(reason.clone()), reason);
                 }
                 return false;
             }
@@ -308,12 +320,13 @@ impl AcpClient {
         state.session.as_ref().filter(|session| session.generation == generation).and_then(|session| session.process.clone())
     }
 
-    fn fail(&self, generation: u64, error: RpcError) {
+    fn fail(&self, generation: u64, error: RpcError, ended: String) {
         let (session, announce) = {
             let mut state = self.inner.state.lock().unwrap();
             if state.session.as_ref().map(|session| session.generation) != Some(generation) {
                 return;
             }
+            state.ended = Some(ended);
             (state.session.take(), !state.stopping)
         };
         let Some(session) = session else { return };
@@ -350,11 +363,20 @@ impl AcpClient {
         self.peer().is_ok()
     }
 
+    pub fn require_running(&self) -> Result<(), ClientError> {
+        self.peer().map(drop)
+    }
+
     fn peer(&self) -> Result<RpcPeer, ClientError> {
-        match &self.inner.state.lock().unwrap().session {
-            Some(session) if !session.peer.is_closed() => Ok(session.peer.clone()),
-            _ => Err(ClientError::NotRunning("ACP client is not running.".into())),
-        }
+        let running = self.inner.state.lock().unwrap().session.as_ref().filter(|session| !session.peer.is_closed()).map(|session| session.peer.clone());
+        running.ok_or_else(|| self.not_running())
+    }
+
+    fn not_running(&self) -> ClientError {
+        let state = self.inner.state.lock().unwrap();
+        let closing = || state.session.as_ref().and_then(|session| session.peer.closed_reason()).map(|reason| reason.to_string());
+        let ended = state.ended.clone().or_else(closing);
+        ClientError::NotRunning(with_detail(NOT_RUNNING, ended.as_deref()))
     }
 
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, ClientError> {

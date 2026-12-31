@@ -1343,9 +1343,7 @@ impl AcpFacade {
     /// `readUsageText`: ask the agent `prompt` in a private session (not a thread of the app) and return its
     /// answer text, trimmed; `None` while signed out or when the agent said nothing. The app redacts the text.
     pub async fn read_usage_text(&self, prompt: &str) -> Result<Option<String>, ClientError> {
-        if !self.inner.client.is_running() {
-            return Err(ClientError::NotRunning("ACP client is not running.".into()));
-        }
+        self.inner.client.require_running()?;
         self.initialize().await?;
         if !self.is_signed_in() {
             return Ok(None);
@@ -2335,9 +2333,7 @@ impl AcpFacade {
     /// [`Self::request`] with the app's time limit for the request (`timeoutMs`). `codebotAgentEnvironment` in the
     /// params replaces the agent environment of the Kimi readers.
     pub async fn request_with_timeout(&self, method: &str, params: &Value, timeout: Option<Duration>) -> Result<Value, ClientError> {
-        if !self.inner.client.is_running() {
-            return Err(ClientError::NotRunning("ACP client is not running.".into()));
-        }
+        self.inner.client.require_running()?;
         if let (Some(kimi), Some(env)) = (&self.inner.options.kimi, params.get("codebotAgentEnvironment").and_then(Value::as_object)) {
             kimi.set_agent_env(env.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect());
         }
