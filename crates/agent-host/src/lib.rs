@@ -103,6 +103,9 @@ pub mod startup;
 pub mod status;
 pub mod step_details;
 pub mod store;
+#[cfg(all(test, unix))]
+#[path = "../../bridge/tests/support/executable.rs"]
+mod test_executable;
 pub mod texts;
 pub mod threads;
 pub mod tools;

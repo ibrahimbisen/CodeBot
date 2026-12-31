@@ -3,6 +3,7 @@ import {
   Alert,
   AlertDescription,
   Button,
+  ConfirmDialog,
   Dialog,
   Heading,
   IconButton,
@@ -16,7 +17,7 @@ import {
 } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
-import { createSignal, createStore, For, Show } from "solid-js";
+import { createSignal, createStore, For, Show, untrack } from "solid-js";
 import { saveProjectScripts } from "./dev-servers-store";
 
 interface ScriptDraft {
@@ -54,6 +55,14 @@ function slug(name: string): string {
   return value === "" ? "script" : value;
 }
 
+function isHalfFilled(row: ScriptDraft): boolean {
+  return (row.name.trim() === "") !== (row.command.trim() === "");
+}
+
+function wasCleared(row: ScriptDraft): boolean {
+  return row.id !== "" && row.name.trim() === "" && row.command.trim() === "";
+}
+
 function scriptsOf(draft: ScriptsDraft): ProjectScripts {
   const kept = draft.rows.filter((row) => row.name.trim() !== "" && row.command.trim() !== "");
   const taken = new Set(kept.map((row) => row.id).filter((id) => id !== ""));
@@ -89,6 +98,15 @@ export function ProjectScriptsDialog(props: {
   const [draft, setDraft] = createStore<ScriptsDraft>(draftOf(props.scripts));
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal<unknown>(null);
+  const [incomplete, setIncomplete] = createSignal(false);
+  const [discarding, setDiscarding] = createSignal(false);
+  const opened = untrack(() => JSON.stringify(draft));
+
+  const requestClose = () => {
+    if (saving()) return;
+    if (JSON.stringify(draft) === opened) props.onClose();
+    else setDiscarding(true);
+  };
 
   const addRow = () =>
     setDraft((state) => {
@@ -96,6 +114,9 @@ export function ProjectScriptsDialog(props: {
     });
 
   const save = async () => {
+    const missing = draft.rows.some((row) => isHalfFilled(row) || wasCleared(row));
+    setIncomplete(missing);
+    if (missing) return;
     setSaving(true);
     setError(null);
     try {
@@ -109,7 +130,7 @@ export function ProjectScriptsDialog(props: {
   };
 
   return (
-    <Dialog.Root open onOpenChange={(next) => !next && !saving() && props.onClose()}>
+    <Dialog.Root open onOpenChange={(next) => !next && requestClose()}>
       <Dialog.Portal>
         <Dialog.Overlay class="custom-provider-backdrop">
           <Dialog.Content as="section" class="custom-provider-dialog project-scripts-dialog">
@@ -131,7 +152,7 @@ export function ProjectScriptsDialog(props: {
                 label={t("common.close")}
                 variant="ghost"
                 disabled={saving()}
-                onClick={props.onClose}
+                onClick={requestClose}
               >
                 <X />
               </IconButton>
@@ -250,6 +271,11 @@ export function ProjectScriptsDialog(props: {
                   }
                 />
               </div>
+              <Show when={incomplete()}>
+                <Alert tone="danger">
+                  <AlertDescription>{t("panel.projectScripts.incomplete")}</AlertDescription>
+                </Alert>
+              </Show>
               <Show when={error()}>
                 <Alert tone="danger">
                   <AlertDescription>{errorMessage(error(), t("panel.projectScripts.failed"))}</AlertDescription>
@@ -269,6 +295,14 @@ export function ProjectScriptsDialog(props: {
                 </Button>
               </footer>
             </form>
+            <ConfirmDialog
+              open={discarding()}
+              title={t("common.discardTitle")}
+              description={t("common.discardDescription")}
+              confirmLabel={t("common.discardConfirm")}
+              onCancel={() => setDiscarding(false)}
+              onConfirm={props.onClose}
+            />
           </Dialog.Content>
         </Dialog.Overlay>
       </Dialog.Portal>

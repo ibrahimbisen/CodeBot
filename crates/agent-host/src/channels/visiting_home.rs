@@ -236,7 +236,10 @@ pub async fn act(host: &Arc<AgentHost>, server_id: &str, channel_id: &str, wish:
                 }
                 found
             })?;
-            let answer = call(host, server_id, channel_id, visiting::Action::Remove { agent_id: agent_id.clone() }).await?;
+            let answer = match call(host, server_id, channel_id, visiting::Action::Remove { agent_id: agent_id.clone() }).await {
+                Ok(answer) => answer,
+                Err(error) => without(host, server_id, channel_id, &agent_id, error).await?,
+            };
             if mine {
                 forget(host, &agent_id);
             }
@@ -263,6 +266,16 @@ pub async fn act(host: &Arc<AgentHost>, server_id: &str, channel_id: &str, wish:
         }
     };
     with_mine(host, server_id, answer)
+}
+
+async fn without(host: &Arc<AgentHost>, server_id: &str, channel_id: &str, agent_id: &str, error: AgentError) -> AgentResult<Value> {
+    if !error.reference.as_deref().is_some_and(|reference| reference.starts_with("http/")) {
+        return Err(error);
+    }
+    match call(host, server_id, channel_id, visiting::Action::List).await {
+        Ok(list) if list["agents"].as_array().is_some_and(|agents| agents.iter().all(|agent| agent["agentId"] != agent_id)) => Ok(list),
+        _ => Err(error),
+    }
 }
 
 fn with_mine(host: &AgentHost, server_id: &str, mut answer: Value) -> AgentResult<Value> {

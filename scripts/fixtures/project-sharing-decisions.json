@@ -590,6 +590,7 @@
     "/v1/host/browser-switch": "none",
     "/v1/host/browser-tab-limit": "none",
     "/v1/host/machine/load": "none",
+    "/v1/host/machine/usage": "walk",
     "/v1/host/personality": "none",
     "/v1/host/release/check": "admin",
     "/v1/host/release/status": "admin",

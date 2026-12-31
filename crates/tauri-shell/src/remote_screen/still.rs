@@ -85,7 +85,7 @@ mod tests {
     fn a_still_picture_gets_some_sharp_frames_and_then_no_more() {
         let still = Still::default();
         still.moved();
-        let start = Instant::now();
+        let start = *still.moved.lock().unwrap();
         assert!(!still.due(start + Duration::from_millis(100)), "a picture that just moved is not still");
         assert!(still.due(start + Duration::from_millis(300)));
         assert!(!still.due(start + Duration::from_millis(310)), "the next sharp frame waits");
@@ -97,7 +97,8 @@ mod tests {
         }
         assert_eq!(frames, SHARP_FRAMES);
         still.moved();
-        assert!(!still.due(Instant::now()));
-        assert!(still.due(Instant::now() + Duration::from_secs(1)), "a new move starts the count again");
+        let again = *still.moved.lock().unwrap();
+        assert!(!still.due(again));
+        assert!(still.due(again + Duration::from_secs(1)), "a new move starts the count again");
     }
 }

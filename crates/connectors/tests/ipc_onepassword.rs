@@ -1,3 +1,6 @@
+#[cfg(unix)]
+#[path = "../../bridge/tests/support/executable.rs"]
+mod executable;
 mod common;
 
 use codebot_bridge::server::Registry;
@@ -31,12 +34,10 @@ esac
 
 fn write_mock(folder: &Path) -> PathBuf {
     let path = folder.join("op");
-    std::fs::write(&path, MOCK_OP).unwrap();
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    executable::write(&path, MOCK_OP);
+    #[cfg(not(unix))]
+    std::fs::write(&path, MOCK_OP).unwrap();
     std::fs::write(
         folder.join("accounts.json"),
         r#"[{"account_uuid":"acc-1","email":"a@x.test","url":"my.1password.com"},{"account_uuid":"acc-2"}]"#,

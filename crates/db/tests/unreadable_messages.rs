@@ -140,7 +140,10 @@ fn the_other_reads_leave_the_message_out() {
         queries::search_messages_of_agents(conn, "text of", None, Some(&agents), None, 1, false).unwrap()
     };
     assert_eq!(of(&["a1", "a2"])["total"], queries::search_conversation_messages(conn, "text of", None, None, 1, false).unwrap()["total"]);
-    assert_eq!(of(&["a2"]), json!({ "results": [], "total": 0, "nextCursor": null }));
+    let second = of(&["a2"]);
+    assert_eq!((&second["total"], &second["results"][0]["agentId"]), (&json!(6), &json!("a2")));
+    assert_eq!(of(&["a1"])["total"], queries::search_conversation_messages(conn, "text of", Some("a1"), None, 1, false).unwrap()["total"]);
+    assert_eq!(of(&["a3"]), json!({ "results": [], "total": 0, "nextCursor": null }));
     assert_eq!(of(&[]), json!({ "results": [], "total": 0, "nextCursor": null }));
     let files = queries::search_files_of_agents(conn, "", Some(&["a2".to_string()]), None, 1).unwrap();
     assert_eq!(files, json!({ "results": [], "nextCursor": null }));

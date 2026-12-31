@@ -396,8 +396,8 @@ pub trait ToolEnv {
     fn remote_person(&self, person_id: &str) -> Res<bool> {
         gap("channels.hooks.remotePerson")
     }
-    fn limited_person(&self, person_id: &str) -> Res<bool> {
-        self.remote_person(person_id)
+    fn limited_person(&self, _person_id: &str) -> Res<bool> {
+        Ok(true)
     }
     /// `channels.hooks.agents()`.
     fn channel_agents(&self) -> Res<Vec<Value>> {

@@ -85,6 +85,7 @@ export const messages = defineMessages("panel", {
   "panel.projectScripts.save": "Save",
   "panel.projectScripts.saving": "Saving",
   "panel.projectScripts.failed": "The scripts could not be saved.",
+  "panel.projectScripts.incomplete": "Each script needs a name and a command. Remove a row that you do not need.",
   "panel.projectScripts.empty": "No scripts yet. Add Setup, Dev, Test or Build.",
   "panel.projectScripts.setupQuestion.title": "Run the setup script of this project?",
   "panel.projectScripts.setupQuestion.description":

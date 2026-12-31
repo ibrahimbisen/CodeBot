@@ -928,6 +928,9 @@ mod sharing {
             let hidden = self.hidden.contains(&(person_id, agent_id));
             Ok(if hidden { "none" } else { "chat" }.to_string())
         }
+        fn answers_messaging_request(&self, _agent_id: &str, _turn_id: &str) -> Res<bool> {
+            Ok(false)
+        }
         fn agent_member(&self, agent_id: &str) -> Res<Option<String>> {
             Ok(self.member_agents.iter().find(|(agent, _)| *agent == agent_id).map(|(_, member)| (*member).to_string()))
         }

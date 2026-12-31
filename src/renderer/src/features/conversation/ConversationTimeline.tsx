@@ -1674,6 +1674,7 @@ export function ConversationTimeline() {
                                 <Show when={pending()}>
                                   <PendingSendStatus
                                     state={pendingState()}
+                                    blocked={pendingSend()?.blocked ?? false}
                                     updateRequired={Boolean(providerUpdateRequired())}
                                     error={pendingSend()?.error ?? null}
                                     errorReference={pendingSend()?.errorReference ?? null}

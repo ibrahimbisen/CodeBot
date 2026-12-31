@@ -1,9 +1,10 @@
 #![cfg(unix)]
 
+#[path = "../../bridge/tests/support/executable.rs"]
+mod executable;
 use async_trait::async_trait;
 use codebot_claude::agent::{AgentEvent, ClaudeAgentClient, ClaudeCli, ClaudeHost, CliSource, IdleRelease};
 use serde_json::{Value, json};
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -64,8 +65,7 @@ async fn releases_an_idle_process_and_keeps_one_with_background_work() {
     std::fs::create_dir_all(home.join(".claude")).expect("home");
     let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../e2e/fixtures/fake-claude.cjs");
     let launcher = folder.path().join("claude");
-    std::fs::write(&launcher, format!("#!/bin/sh\nexec node \"{}\" \"$@\"\n", fake.display())).expect("launcher");
-    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    executable::write(&launcher, format!("#!/bin/sh\nexec node \"{}\" \"$@\"\n", fake.display()));
     let cli = ClaudeCli { executable: launcher.to_string_lossy().into_owned(), version: "2.1.263".into(), source: CliSource::System, ..ClaudeCli::default() };
     let (client, mut events) = ClaudeAgentClient::new(std::sync::Arc::new(Host { home }), cli);
     let quick = Duration::from_millis(300);

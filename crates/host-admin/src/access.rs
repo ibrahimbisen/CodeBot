@@ -291,7 +291,7 @@ pub fn snapshot(levels: &Levels, member_id: &str, member_role: &str, shown: &[St
 fn merge_shown(stored: &Map<String, Value>, sent: &Map<String, Value>, shown: &[String], existing: &[String]) -> Map<String, Value> {
     let mut merged: Map<String, Value> = stored
         .iter()
-        .filter(|(agent, _)| !shown.contains(agent) && existing.contains(agent))
+        .filter(|(agent, _)| !shown.contains(agent) && (existing.is_empty() || existing.contains(agent)))
         .map(|(agent, level)| (agent.clone(), level.clone()))
         .collect();
     for (agent, level) in sent {
@@ -353,7 +353,7 @@ pub struct AgentAccessStore {
 fn decode_owners(value: Option<&Value>) -> Option<Option<Map<String, Value>>> {
     match value {
         None | Some(Value::Null) => Some(None),
-        Some(Value::Object(owners)) => owners.values().all(Value::is_string).then(|| Some(owners.clone())),
+        Some(Value::Object(owners)) => Some(Some(owners.clone())),
         Some(_) => None,
     }
 }
@@ -457,8 +457,11 @@ impl AgentAccessStore {
             } else {
                 loaded.servers.iter().find(|(id, _)| id == server_id).and_then(|(_, state)| state.owners.as_ref())
             };
-            let owner = owners.and_then(|owners| owners.get(agent_id)).and_then(Value::as_str).filter(|id| !id.is_empty());
-            owner.map_or(AgentOwner::Server, |id| AgentOwner::Member(id.to_owned()))
+            match owners.and_then(|owners| owners.get(agent_id)) {
+                Some(Value::String(id)) if !id.is_empty() => AgentOwner::Member(id.clone()),
+                None | Some(Value::String(_)) => AgentOwner::Server,
+                Some(_) => AgentOwner::Unknown,
+            }
         })
     }
 
@@ -492,8 +495,9 @@ impl AgentAccessStore {
                 return (Self::current(loaded, server_id), None, loaded.servers.clone());
             }
             let owners = loaded.owners.clone().filter(|_| !loaded.unreadable);
+            let known = |owners: &Map<String, Value>| Some(owners.clone()).filter(|owners| !owners.is_empty());
             let servers: Servers =
-                owners.iter().flatten().map(|(id, owners)| (id.clone(), State { owners: Some(owners.clone()), ..State::default() })).collect();
+                owners.iter().flatten().map(|(id, owners)| (id.clone(), State { owners: known(owners), ..State::default() })).collect();
             let current = servers.iter().find(|(id, _)| id == server_id).map(|(_, state)| state.clone()).unwrap_or_default();
             (current, Some(owners.is_some()), servers)
         });
@@ -1000,9 +1004,9 @@ impl HostAdmin {
         self.services().host().team_server_id().await.filter(|id| !id.is_empty()).ok_or_else(|| Failure::text(texts::AGENT_ACCESS_UNSUPPORTED))
     }
 
-    async fn local_agent_ids(&self) -> Vec<String> {
-        let agents = self.services().agents().list_agents().await.unwrap_or_default();
-        agents.iter().filter_map(|agent| agent.get("id").and_then(Value::as_str).map(str::to_owned)).collect()
+    async fn local_agent_ids(&self) -> Outcome<Vec<String>> {
+        let agents = self.services().agents().list_agents().await?;
+        Ok(agents.iter().filter_map(|agent| agent.get("id").and_then(Value::as_str).map(str::to_owned)).collect())
     }
 
     /// `localOwner()`: the owner of the team, else none.
@@ -1059,7 +1063,7 @@ impl HostAdmin {
                         .await;
                 }
                 let local_id = self.local_access_server_id().await?;
-                let shown = self.local_agent_ids().await;
+                let shown = self.local_agent_ids().await?;
                 let access = Arc::clone(&self.access);
                 let levels = blocking(move || Ok(access.levels(&local_id))).await?;
                 Ok(snapshot(&levels, owner_id, owner_role, &shown))
@@ -1071,7 +1075,7 @@ impl HostAdmin {
                         .await;
                 }
                 let local_id = self.local_access_server_id().await?;
-                let shown = self.local_agent_ids().await;
+                let shown = self.local_agent_ids().await?;
                 let actor = self.local_owner().await;
                 match self.set_agent_access(&local_id, change, shown.clone(), shown.clone(), actor).await {
                     Ok(_) => {}
@@ -1175,6 +1179,22 @@ mod tests {
     }
 
     #[test]
+    fn one_damaged_owner_closes_only_that_agent_and_stays_in_the_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join(AGENT_ACCESS_FILE);
+        std::fs::write(&file, r#"{"version":1,"servers":{"s":{"revision":2,"everyone":{},"roles":[],"owners":{"mine":"m","lost":7}}}}"#).unwrap();
+        let store = AgentAccessStore::new(folder.path());
+        store.set("s", &roles(2), &["a".to_owned()], &["a".to_owned()]).unwrap();
+        store.claim_agents("s", &["lost".to_owned()], "m").unwrap();
+        for store in [store, AgentAccessStore::new(folder.path())] {
+            assert!(matches!(store.levels("s"), Levels::Open(state) if state.revision == 3));
+            assert_eq!(store.owner("s", "mine"), AgentOwner::Member("m".into()));
+            assert_eq!(store.owner("s", "lost"), AgentOwner::Unknown);
+            assert_eq!(store.owner("s", "a"), AgentOwner::Server);
+        }
+    }
+
+    #[test]
     fn a_damaged_file_without_a_copy_names_no_owner_and_is_not_replaced() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join(AGENT_ACCESS_FILE);
@@ -1201,6 +1221,20 @@ mod tests {
         std::fs::rename(&away, &file).unwrap();
         assert!(matches!(store.levels("s"), Levels::Open(_)));
         assert_eq!(store.owner("s", "mine"), AgentOwner::Member("m".into()));
+    }
+
+    #[test]
+    fn a_save_without_a_list_of_agents_keeps_the_levels() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = AgentAccessStore::new(folder.path());
+        let shown = vec!["a".to_owned()];
+        let first = parse_change(&json!({ "revision": 0, "everyone": { "a": "chat" }, "roles": [role("r", "Old", json!({ "a": "manage" }), &[])] })).unwrap();
+        store.set("s", &first, &shown, &shown).unwrap();
+        let renamed = parse_change(&json!({ "revision": 1, "everyone": {}, "roles": [role("r", "New", json!({}), &[])] })).unwrap();
+        let (_, saved) = store.set("s", &renamed, &[], &[]).unwrap();
+        assert_eq!(Value::Object(saved.everyone.clone()).to_string(), r#"{"a":"chat"}"#);
+        assert_eq!(saved.roles[0].name, "New");
+        assert_eq!(Value::Object(saved.roles[0].agents.clone()).to_string(), r#"{"a":"manage"}"#);
     }
 
     #[test]
