@@ -110,6 +110,19 @@ fn phone_velm_requests_decode() {
 }
 
 #[test]
+fn the_use_of_a_computer_decodes_without_unknown_fields() {
+    use serde_json::json;
+    let codec = route_codec("/v1/host/machine/usage").expect("a codec");
+    let part = json!({ "kind": "agent", "share": 10_000, "agents": [{ "id": "a", "name": "Ada", "avatarSeed": "s:1" }] });
+    let member = json!({ "cpu": { "parts": [part] }, "memory": null, "memoryTotalBytes": 16 });
+    let mut sent = member.clone();
+    sent["cpu"]["commands"] = json!(["secret"]);
+    assert_eq!(codec.decode_response(200, &sent).expect("an answer"), member);
+    sent["cpu"]["parts"][0]["kind"] = json!("robot");
+    assert!(codec.decode_response(200, &sent).is_err());
+}
+
+#[test]
 fn voice_server_requests_decode_without_an_address() {
     use serde_json::json;
     let speak = route_codec("/v1/voice-server/speak").expect("a codec");

@@ -15,6 +15,7 @@ import { attentionKey } from "../agents/agent-runtime-snapshot";
 import { useAgents } from "../agents/agents-context";
 import { createAttachmentDownloads } from "../conversation/attachment-downloads";
 import { EMPTY_DRAFT } from "../conversation/composer-draft";
+import { useConversationController } from "../conversation/conversation-controller-context";
 import { composerDraftKey } from "../conversation/conversation-keys";
 import type { ComposerDraft } from "../conversation/conversation-types";
 import { createVoiceStore, VOICE_LEVEL_COUNT, type VoiceStoreDeps } from "../conversation/stores/voice-store";
@@ -35,6 +36,7 @@ export function TasksPanel(props: TasksPanelProps) {
   const { agentsForNewWork, modelOptions } = useAgents();
   const { approvals, pendingPrompts, respondToApprovalRequest } = useTurns();
   const threads = useAgentTasks();
+  const { taskDrafts } = useConversationController();
   const tabs = useAgentThreads();
   const { selectAgent } = useNavigation();
   const platform = usePlatform();
@@ -69,6 +71,7 @@ export function TasksPanel(props: TasksPanelProps) {
   return (
     <TasksView
       {...props}
+      drafts={taskDrafts}
       source={desktopTasksSource()}
       failureText={props.serverId === LOCAL_SERVER_ID ? undefined : remoteAgentError}
       agents={agentsForNewWork()}
@@ -104,9 +107,11 @@ function createTasksVoice(controls: TasksVoiceControls): TasksVoiceAdapter {
   const [liveText, setLiveText] = createSignal("");
   const [modelProgress, setModelProgress] = createSignal<number | null>(null);
   let mounted = true;
-  const target = () => ({ agentId: VOICE_TARGET_AGENT_ID, serverId: controls.serverId() });
+  let recordingServer: string | undefined;
+  const voiceServer = () => recordingServer ?? controls.serverId();
+  const target = () => ({ agentId: VOICE_TARGET_AGENT_ID, serverId: voiceServer() });
   const key = () => composerDraftKey(target());
-  const draft = (): ComposerDraft => ({ ...EMPTY_DRAFT, text: controls.draft() });
+  const draft = (): ComposerDraft => ({ ...EMPTY_DRAFT, text: controls.draft(voiceServer()) });
   const resources: VoiceStoreDeps["resources"] = {
     voiceSubmitRequest: undefined,
     voiceDisposed: false,
@@ -130,7 +135,7 @@ function createTasksVoice(controls: TasksVoiceControls): TasksVoiceAdapter {
     props: {
       agent: { id: VOICE_TARGET_AGENT_ID },
       get server() {
-        return { id: controls.serverId() };
+        return { id: voiceServer() };
       },
     },
     resources,
@@ -144,7 +149,7 @@ function createTasksVoice(controls: TasksVoiceControls): TasksVoiceAdapter {
     setVoiceThreadKey: setTaskId,
     setVoiceLevels: setLevels,
     drafts: () => ({ [key()]: draft() }),
-    setDrafts: (update) => controls.setDraft(update({ [key()]: draft() })[key()]?.text ?? ""),
+    setDrafts: (update) => controls.setDraft(voiceServer(), update({ [key()]: draft() })[key()]?.text ?? ""),
     setConversationErrors: (update) => showError(update({})[key()] ?? null),
     setComposerError: showError,
     setComposerFocusRequest: () => controls.focus(),
@@ -153,18 +158,32 @@ function createTasksVoice(controls: TasksVoiceControls): TasksVoiceAdapter {
     viewIsMounted: () => mounted,
     hooks: {
       saveEdit: async () => false,
-      submit: async (override) => controls.start(override?.text ?? controls.draft()),
-      restoreTranscript: (_target, transcript) =>
-        controls.setDraft(appendVoiceTranscript(controls.draft(), transcript)),
+      submit: async (override) =>
+        voiceServer() === controls.serverId() && controls.start(override?.text ?? controls.draft(voiceServer())),
+      restoreTranscript: ({ serverId }, transcript) =>
+        controls.setDraft(serverId, appendVoiceTranscript(controls.draft(serverId), transcript)),
+    },
+    afterClose: {
+      keepTranscript: ({ serverId }, openTaskId, transcript) => {
+        if (openTaskId === undefined)
+          controls.setDraft(serverId, appendVoiceTranscript(controls.draft(serverId), transcript));
+        else controls.appendTaskTranscript(serverId, openTaskId, transcript);
+      },
+      reportError: (message) => actionToast.error(message),
     },
     thread: {
       openDraftKey: () => (taskId() === undefined ? undefined : (controls.openTaskId() ?? undefined)),
-      appendTranscript: controls.appendTaskTranscript,
+      appendTranscript: (id, text) => controls.appendTaskTranscript(voiceServer(), id, text),
       send: controls.sendTask,
       reportError: (message) => actionToast.error(message),
       reportLimit: () => actionToast.warning(currentText().t("composer.voice.limitReached")),
     },
   });
+  function startRecording(id?: string): void {
+    if (phase() !== "idle") return;
+    recordingServer = controls.serverId();
+    void store.startVoiceRecording(id);
+  }
   createEffect(
     () => ({ open: controls.openTaskId(), owner: taskId(), recording: phase() === "recording" }),
     ({ open, owner, recording }) => {
@@ -180,7 +199,7 @@ function createTasksVoice(controls: TasksVoiceControls): TasksVoiceAdapter {
     if (resources.voiceRecorder?.state === "recording") resources.voiceRecorder.stop();
     for (const track of resources.voiceStream?.getTracks() ?? []) track.stop();
     resources.voiceMeterStop?.();
-    store.cancelCloudStream();
+    if (!resources.voiceRecorder) store.cancelCloudStream();
   });
 
   return {
@@ -202,8 +221,8 @@ function createTasksVoice(controls: TasksVoiceControls): TasksVoiceAdapter {
     get taskId() {
       return taskId();
     },
-    onStart: () => void store.startVoiceRecording(),
-    startTask: (id) => void store.startVoiceRecording(id),
+    onStart: () => startRecording(),
+    startTask: startRecording,
     sendTask: store.stopVoiceRecordingAndSend,
     onCancel: store.cancelVoiceRecording,
     onFinish: store.stopVoiceRecording,

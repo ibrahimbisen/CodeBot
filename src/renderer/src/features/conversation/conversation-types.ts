@@ -288,7 +288,7 @@ export interface ConversationProps {
 }
 
 export type SendMessageResult =
-  | { messageId: string }
+  | { messageId: string | null }
   | { error: string; reference?: string | null; interrupted?: boolean };
 
 export interface ComposerDraft {

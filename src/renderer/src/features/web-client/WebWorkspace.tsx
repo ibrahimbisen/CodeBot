@@ -346,6 +346,7 @@ import type { HostProviderInstanceCalls } from "../settings/provider-instances";
 import type { HostModelVisibilityCalls } from "../settings/provider-model-visibility";
 import type { HostPromptCacheTtlCalls } from "../settings/provider-prompt-cache";
 import { createSidebarAlertCards, SidebarAlertCards } from "../sidebar/SidebarAlertCards";
+import { createTaskDrafts } from "../tasks/task-drafts";
 import { isReaderAuthor } from "../team/reader-identity";
 import type { ServerVaultOptions } from "../vault/ServerVaultPanel";
 import { createVaultStore } from "../vault/stores/vault-store";
@@ -1242,6 +1243,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     return "agents";
   });
   const pageCovered = () => page() !== "agents";
+  const taskDrafts = createTaskDrafts();
   const tasksOpen = () => page() === "tasks";
   function showAgents() {
     setAccountSettingsOpen(false);
@@ -3669,6 +3671,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
                   {(target) => (
                     <Loading fallback={<WindowPageLoading />}>
                       <TasksView
+                        drafts={taskDrafts}
                         serverId={target().id}
                         hostName={target().name}
                         onBack={closeHostPage}

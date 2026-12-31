@@ -4,6 +4,7 @@ import { onCleanup } from "solid-js";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { TasksView } from "../src/features/tasks/TasksView";
+import { createTaskDrafts } from "../src/features/tasks/task-drafts";
 import { desktopTasksSource } from "../src/features/tasks/tasks-port";
 import { PlatformProvider } from "../src/platform";
 import { requireFixture, STORY_AGENTS } from "./fixtures";
@@ -205,6 +206,7 @@ function TasksPageStory(props: {
     <PlatformProvider>
       <div style={{ height: "100vh" }}>
         <TasksView
+          drafts={createTaskDrafts()}
           serverId="local"
           hostName="This computer"
           onBack={fn()}

@@ -5,6 +5,7 @@ import {
   type ProjectAgent,
   type ProjectDetail,
   type ProjectRuntime,
+  type ProjectSummary,
 } from "@codebot/contracts/ipc";
 import { PROJECT_SHARING_CAPABILITY } from "@codebot/contracts/team-protocol/project-sharing-v1";
 import { PROJECT_PROVIDER_USE_CAPABILITY } from "@codebot/contracts/team-protocol/projects-v1";
@@ -29,7 +30,7 @@ import {
   X,
 } from "@codebot/ui";
 import { useText } from "@codebot/ui/text";
-import { createEffect, createSignal, For, onSettled, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, createStore, For, onSettled, Show, snapshot } from "solid-js";
 import { useAgents } from "../agents/agents-context";
 import { useServers } from "../servers/servers-context";
 import { serverAdminPort } from "../servers/servers-port";
@@ -45,10 +46,62 @@ import { useProjects } from "./projects-context";
 const SECTIONS = ["general", "folders", "agents", "people", "providers", "danger"] as const;
 type Section = (typeof SECTIONS)[number];
 
+interface GeneralForm {
+  name: string;
+  color: AvatarColor | null;
+  level: ProjectAccessLevel;
+  runtime: ProjectRuntime | null;
+  instructions: string;
+  replyRule: string | null;
+}
+
+interface AgentForm {
+  name: string;
+  role: string;
+  instructions: string;
+  runtime: ProjectRuntime | null;
+}
+
+interface AgentEdit {
+  agent: ProjectAgent | null;
+  form: AgentForm;
+}
+
+interface SettingsDrafts {
+  general: GeneralForm | null;
+  agent: AgentEdit | null;
+}
+
+function generalFormOf(project: ProjectSummary | undefined): GeneralForm {
+  return {
+    name: project?.name ?? "",
+    color: project?.color ?? null,
+    level: project?.accessLevel ?? "normal",
+    runtime: project?.defaultRuntime ?? null,
+    instructions: project?.instructions ?? "",
+    replyRule: project?.replyRule ?? null,
+  };
+}
+
+function agentFormOf(agent: ProjectAgent | null): AgentForm {
+  return {
+    name: agent?.name ?? "",
+    role: agent?.role ?? "",
+    instructions: agent?.instructions ?? "",
+    runtime: agent?.runtime ?? null,
+  };
+}
+
+function sameForm(left: GeneralForm | AgentForm, right: GeneralForm | AgentForm): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
 export function ProjectSettingsDialog(props: { projectId: string; onClose: () => void }) {
   const { t, errorMessage } = useText();
   const projects = useProjects();
   const [section, setSection] = createSignal<Section>("general");
+  const [drafts, setDrafts] = createStore<SettingsDrafts>({ general: null, agent: null });
+  const [discarding, setDiscarding] = createSignal(false);
   const project = () => projects.project(props.projectId);
   const detail = () => projects.detailOf(props.projectId);
   const { activeServer, activeServerId, activeServerSupportsCapability, hostStatus } = useServers();
@@ -80,9 +133,22 @@ export function ProjectSettingsDialog(props: { projectId: string; onClose: () =>
   });
   onSettled(() => () => stopSharing?.());
 
-  function requestClose(): void {
+  function unsaved(): boolean {
+    const { general, agent } = drafts;
+    return (
+      (general !== null && !sameForm(general, generalFormOf(project()))) ||
+      (agent !== null && !sameForm(agent.form, agentFormOf(agent.agent)))
+    );
+  }
+
+  function closeUnlessSharingAsks(): void {
     if (peopleServed() && sharing.dirty()) sharing.askDiscard();
     else props.onClose();
+  }
+
+  function requestClose(): void {
+    if (unsaved()) setDiscarding(true);
+    else closeUnlessSharingAsks();
   }
 
   createEffect(
@@ -135,7 +201,16 @@ export function ProjectSettingsDialog(props: { projectId: string; onClose: () =>
                     </Show>
                   </Tabs.List>
                   <Tabs.Content value="general" class="project-settings-panel">
-                    <GeneralSection projectId={current().id} owner={isOwner()} />
+                    <GeneralSection
+                      projectId={current().id}
+                      owner={isOwner()}
+                      draft={drafts.general}
+                      onDraft={(general) =>
+                        setDrafts((state) => {
+                          state.general = general;
+                        })
+                      }
+                    />
                   </Tabs.Content>
                   <Show when={isOwner()}>
                     <Tabs.Content value="folders" class="project-settings-panel">
@@ -143,7 +218,17 @@ export function ProjectSettingsDialog(props: { projectId: string; onClose: () =>
                     </Tabs.Content>
                   </Show>
                   <Tabs.Content value="agents" class="project-settings-panel">
-                    <AgentsSection projectId={current().id} detail={detail()} owner={isOwner()} />
+                    <AgentsSection
+                      projectId={current().id}
+                      detail={detail()}
+                      owner={isOwner()}
+                      edit={drafts.agent}
+                      onEdit={(agent) =>
+                        setDrafts((state) => {
+                          state.agent = agent;
+                        })
+                      }
+                    />
                   </Tabs.Content>
                   <Show when={peopleServed()}>
                     <Tabs.Content value="people" class="project-settings-panel">
@@ -164,7 +249,7 @@ export function ProjectSettingsDialog(props: { projectId: string; onClose: () =>
                   </Show>
                   <Show when={isOwner()}>
                     <Tabs.Content value="danger" class="project-settings-panel">
-                      <DangerSection projectId={current().id} onClose={props.onClose} />
+                      <DangerSection projectId={current().id} onArchived={requestClose} onClose={props.onClose} />
                     </Tabs.Content>
                   </Show>
                 </Tabs.Root>
@@ -180,6 +265,17 @@ export function ProjectSettingsDialog(props: { projectId: string; onClose: () =>
             <Show when={peopleServed()}>
               <SharingDialogs controller={sharing} onOpenFolderLock={() => setSection("general")} />
             </Show>
+            <ConfirmDialog
+              open={discarding()}
+              title={t("common.discardTitle")}
+              description={t("common.discardDescription")}
+              confirmLabel={t("common.discardConfirm")}
+              onCancel={() => setDiscarding(false)}
+              onConfirm={() => {
+                setDiscarding(false);
+                closeUnlessSharingAsks();
+              }}
+            />
           </Dialog.Content>
         </Dialog.Overlay>
       </Dialog.Portal>
@@ -204,41 +300,47 @@ function ErrorLine(props: { message: string | null }) {
   );
 }
 
-function GeneralSection(props: { projectId: string; owner: boolean }) {
+function GeneralSection(props: {
+  projectId: string;
+  owner: boolean;
+  draft: GeneralForm | null;
+  onDraft: (draft: GeneralForm | null) => void;
+}) {
   const { t, errorMessage } = useText();
   const projects = useProjects();
   const current = () => projects.project(props.projectId);
-  const initial = untrack(current);
-  const [name, setName] = createSignal(initial?.name ?? "");
-  const [color, setColor] = createSignal<AvatarColor | null>(initial?.color ?? null);
-  const [level, setLevel] = createSignal<ProjectAccessLevel>(initial?.accessLevel ?? "normal");
-  const [runtime, setRuntime] = createSignal<ProjectRuntime | null>(initial?.defaultRuntime ?? null);
-  const [instructions, setInstructions] = createSignal(initial?.instructions ?? "");
-  const [replyRule, setReplyRule] = createSignal<string | null>(initial?.replyRule ?? null);
+  const form = createMemo(() => props.draft ?? generalFormOf(current()));
   const [busy, setBusy] = createSignal(false);
   const [saved, setSaved] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const agents = useAgents();
   const shownRuntime = (): ProjectRuntime =>
-    runtime() ??
+    form().runtime ??
     current()?.defaultRuntime ??
     runtimeOfProfile(agents.agentList().find((agent) => agent.id === current()?.agentIds[0]));
 
+  function change(patch: Partial<GeneralForm>): void {
+    props.onDraft({ ...snapshot(form()), ...patch });
+    setSaved(false);
+  }
+
   async function save(): Promise<void> {
-    if (busy() || !name().trim()) return;
+    const sent = snapshot(form());
+    if (busy() || !sent.name.trim()) return;
     setBusy(true);
     setError(null);
     setSaved(false);
     try {
       await projects.updateProject({
         projectId: props.projectId,
-        name: name().trim(),
-        color: color(),
-        ...(props.owner ? { accessLevel: level() } : {}),
-        defaultRuntime: runtime(),
-        instructions: instructions(),
-        replyRule: replyRule(),
+        name: sent.name.trim(),
+        color: sent.color,
+        ...(props.owner ? { accessLevel: sent.level } : {}),
+        defaultRuntime: sent.runtime,
+        instructions: sent.instructions,
+        replyRule: sent.replyRule,
       });
+      if (props.draft && sameForm(props.draft, sent)) props.onDraft(null);
       setSaved(true);
     } catch (cause) {
       setError(errorMessage(cause, t("project.settings.failed")));
@@ -259,33 +361,18 @@ function GeneralSection(props: { projectId: string; owner: boolean }) {
         <Input
           id="project-settings-name"
           autocomplete="off"
-          value={name()}
+          value={form().name}
           maxlength={PROJECT_LIMITS.name}
-          onValueChange={(value) => {
-            setName(value);
-            setSaved(false);
-          }}
+          onValueChange={(name) => change({ name })}
         />
       </Field>
       <Show when={props.owner}>
         <Field label={t("project.field.access")} description={t("project.field.accessNote")}>
-          <AccessLevelPicker
-            value={level()}
-            onChange={(value) => {
-              setLevel(value);
-              setSaved(false);
-            }}
-          />
+          <AccessLevelPicker value={form().level} onChange={(level) => change({ level })} />
         </Field>
       </Show>
       <Field label={t("project.field.color")}>
-        <ProjectColorPicker
-          value={color()}
-          onChange={(value) => {
-            setColor(value);
-            setSaved(false);
-          }}
-        />
+        <ProjectColorPicker value={form().color} onChange={(color) => change({ color })} />
       </Field>
       <Field label={t("project.field.model")} description={t("project.field.modelHint")}>
         <ProjectModelPicker
@@ -293,11 +380,8 @@ function GeneralSection(props: { projectId: string; owner: boolean }) {
           variant="field"
           runtime={shownRuntime()}
           label={t("project.field.model")}
-          confirmName={name().trim() || t("project.field.model")}
-          onChange={(value) => {
-            setRuntime(value);
-            setSaved(false);
-          }}
+          confirmName={form().name.trim() || t("project.field.model")}
+          onChange={(runtime) => change({ runtime })}
         />
       </Field>
       <Field
@@ -308,12 +392,9 @@ function GeneralSection(props: { projectId: string; owner: boolean }) {
         <Textarea
           id="project-settings-instructions"
           rows={4}
-          value={instructions()}
+          value={form().instructions}
           maxlength={PROJECT_LIMITS.instructions}
-          onValueChange={(value) => {
-            setInstructions(value);
-            setSaved(false);
-          }}
+          onValueChange={(instructions) => change({ instructions })}
         />
       </Field>
       <Show when={projectSlots.settingsReplyRule}>
@@ -322,19 +403,16 @@ function GeneralSection(props: { projectId: string; owner: boolean }) {
           return entry
             ? slot()({
                 project: entry,
-                value: replyRule(),
+                value: form().replyRule,
                 disabled: busy(),
-                onChange: (value) => {
-                  setReplyRule(value);
-                  setSaved(false);
-                },
+                onChange: (value) => change({ replyRule: value }),
               })
             : null;
         }}
       </Show>
       <ErrorLine message={error()} />
       <div class="project-settings-save">
-        <Button type="submit" variant="default" loading={busy()} disabled={busy() || !name().trim()}>
+        <Button type="submit" variant="default" loading={busy()} disabled={busy() || !form().name.trim()}>
           {t("project.settings.save")}
         </Button>
         <Show when={saved()}>
@@ -430,19 +508,27 @@ function FoldersSection(props: { projectId: string; detail: ProjectDetail | unde
   );
 }
 
-function AgentsSection(props: { projectId: string; detail: ProjectDetail | undefined; owner: boolean }) {
+function AgentsSection(props: {
+  projectId: string;
+  detail: ProjectDetail | undefined;
+  owner: boolean;
+  edit: AgentEdit | null;
+  onEdit: (edit: AgentEdit | null) => void;
+}) {
   const { t, errorMessage } = useText();
   const projects = useProjects();
-  const [editing, setEditing] = createSignal<ProjectAgent | null>(null);
-  const [adding, setAdding] = createSignal(false);
   const [removing, setRemoving] = createSignal<ProjectAgent | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const agents = () => props.detail?.agents ?? [];
+  const open = (agent: ProjectAgent | null) => {
+    const opened = agent && snapshot(agent);
+    props.onEdit({ agent: opened, form: agentFormOf(opened) });
+  };
 
   return (
     <div class="project-dialog-form">
       <Show
-        when={adding() || editing() !== null}
+        when={props.edit}
         fallback={
           <>
             <ul class="project-agent-list">
@@ -457,7 +543,7 @@ function AgentsSection(props: { projectId: string; detail: ProjectDetail | undef
                       label={t("project.agent.edit", { name: agent.name })}
                       size="icon-sm"
                       variant="ghost"
-                      onClick={() => setEditing(agent)}
+                      onClick={() => open(agent)}
                     >
                       <Pencil />
                     </IconButton>
@@ -479,7 +565,7 @@ function AgentsSection(props: { projectId: string; detail: ProjectDetail | undef
             </ul>
             <Show when={props.owner}>
               <div>
-                <Button type="button" variant="secondary" onClick={() => setAdding(true)}>
+                <Button type="button" variant="secondary" onClick={() => open(null)}>
                   <Plus />
                   {t("project.agent.add")}
                 </Button>
@@ -488,14 +574,15 @@ function AgentsSection(props: { projectId: string; detail: ProjectDetail | undef
           </>
         }
       >
-        <AgentForm
-          projectId={props.projectId}
-          agent={editing()}
-          onDone={() => {
-            setEditing(null);
-            setAdding(false);
-          }}
-        />
+        {(edit) => (
+          <AgentFields
+            projectId={props.projectId}
+            agent={edit().agent}
+            form={edit().form}
+            onForm={(form) => props.onEdit({ agent: snapshot(edit().agent), form })}
+            onDone={() => props.onEdit(null)}
+          />
+        )}
       </Show>
       <ErrorLine message={error()} />
       <ConfirmDialog
@@ -519,18 +606,21 @@ function AgentsSection(props: { projectId: string; detail: ProjectDetail | undef
   );
 }
 
-function AgentForm(props: { projectId: string; agent: ProjectAgent | null; onDone: () => void }) {
+function AgentFields(props: {
+  projectId: string;
+  agent: ProjectAgent | null;
+  form: AgentForm;
+  onForm: (form: AgentForm) => void;
+  onDone: () => void;
+}) {
   const { t, errorMessage } = useText();
   const projects = useProjects();
-  const [name, setName] = createSignal(props.agent?.name ?? "");
-  const [role, setRole] = createSignal(props.agent?.role ?? "");
-  const [instructions, setInstructions] = createSignal(props.agent?.instructions ?? "");
-  const [runtime, setRuntime] = createSignal<ProjectRuntime | null>(props.agent?.runtime ?? null);
+  const change = (patch: Partial<AgentForm>) => props.onForm({ ...snapshot(props.form), ...patch });
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const agents = useAgents();
   const shownRuntime = (): ProjectRuntime =>
-    runtime() ??
+    props.form.runtime ??
     projects.project(props.projectId)?.defaultRuntime ??
     runtimeOfProfile(
       agents
@@ -539,25 +629,25 @@ function AgentForm(props: { projectId: string; agent: ProjectAgent | null; onDon
     );
 
   async function save(): Promise<void> {
-    if (busy() || !role().trim()) return;
+    const { name, role, instructions, runtime: chosen } = snapshot(props.form);
+    if (busy() || !role.trim()) return;
     setBusy(true);
     setError(null);
     try {
-      const chosen = runtime();
       if (props.agent)
         await projects.updateAgent({
           projectId: props.projectId,
           agentId: props.agent.id,
-          name: name(),
-          role: role(),
-          instructions: instructions(),
+          name,
+          role,
+          instructions,
           ...(chosen ? { runtime: chosen } : {}),
         });
       else
         await projects.createAgent(props.projectId, {
-          name: name(),
-          role: role(),
-          instructions: instructions(),
+          name,
+          role,
+          instructions,
           runtime: chosen,
         });
       props.onDone();
@@ -579,18 +669,18 @@ function AgentForm(props: { projectId: string; agent: ProjectAgent | null; onDon
         <ProjectRoleInput
           id="project-agent-role"
           placeholder={t("project.agent.rolePlaceholder")}
-          value={role()}
+          value={props.form.role}
           maxlength={PROJECT_LIMITS.agentRole}
-          onChange={setRole}
+          onChange={(role) => change({ role })}
         />
       </Field>
       <Field label={t("project.agent.name")} htmlFor="project-agent-name">
         <Input
           id="project-agent-name"
           autocomplete="off"
-          value={name()}
+          value={props.form.name}
           maxlength={PROJECT_LIMITS.agentName}
-          onValueChange={setName}
+          onValueChange={(name) => change({ name })}
         />
       </Field>
       <Field label={t("project.agent.model")}>
@@ -599,8 +689,8 @@ function AgentForm(props: { projectId: string; agent: ProjectAgent | null; onDon
           variant="field"
           runtime={shownRuntime()}
           label={t("project.agent.model")}
-          confirmName={name().trim() || t("agent.setup.nameFallback")}
-          onChange={setRuntime}
+          confirmName={props.form.name.trim() || t("agent.setup.nameFallback")}
+          onChange={(runtime) => change({ runtime })}
         />
       </Field>
       <Field label={t("project.agent.instructions")} htmlFor="project-agent-instructions">
@@ -608,9 +698,9 @@ function AgentForm(props: { projectId: string; agent: ProjectAgent | null; onDon
           id="project-agent-instructions"
           rows={4}
           placeholder={t("project.agent.instructionsPlaceholder")}
-          value={instructions()}
+          value={props.form.instructions}
           maxlength={PROJECT_LIMITS.agentInstructions}
-          onValueChange={setInstructions}
+          onValueChange={(instructions) => change({ instructions })}
         />
       </Field>
       <ErrorLine message={error()} />
@@ -618,7 +708,7 @@ function AgentForm(props: { projectId: string; agent: ProjectAgent | null; onDon
         <Button type="button" variant="ghost" disabled={busy()} onClick={props.onDone}>
           {t("common.cancel")}
         </Button>
-        <Button type="submit" variant="default" loading={busy()} disabled={busy() || !role().trim()}>
+        <Button type="submit" variant="default" loading={busy()} disabled={busy() || !props.form.role.trim()}>
           {t("project.agent.save")}
         </Button>
       </div>
@@ -626,7 +716,7 @@ function AgentForm(props: { projectId: string; agent: ProjectAgent | null; onDon
   );
 }
 
-function DangerSection(props: { projectId: string; onClose: () => void }) {
+function DangerSection(props: { projectId: string; onArchived: () => void; onClose: () => void }) {
   const { t } = useText();
   const projects = useProjects();
   const archived = () => projects.project(props.projectId)?.archivedAt !== null;
@@ -639,7 +729,7 @@ function DangerSection(props: { projectId: string; onClose: () => void }) {
             variant="secondary"
             onClick={() => {
               void (archived() ? projects.restoreProject(props.projectId) : projects.archiveProject(props.projectId));
-              props.onClose();
+              props.onArchived();
             }}
           >
             {t(archived() ? "project.settings.restore" : "project.settings.archive")}

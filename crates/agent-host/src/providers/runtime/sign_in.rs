@@ -253,7 +253,7 @@ pub(super) fn spawn_login(io: &tokio::runtime::Handle, executable: &str, argv: &
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    let mut child = codebot_bridge::process::start_installed(|| command.spawn()).map_err(|error| error.to_string())?;
     let pid = child.id();
     let mut stdin = child.stdin.take();
     let stdout = child.stdout.take();

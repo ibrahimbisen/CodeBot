@@ -110,6 +110,14 @@ export function createComposerStore(deps: ComposerStoreDeps) {
     deps.setComposerErrors((current) => (current[key] === message ? current : { ...current, [key]: message }));
   }
 
+  function restoreDraftText(target: ConversationTarget, text: string): void {
+    const key = composerDraftKey(target);
+    deps.setDrafts((current) => {
+      const draft = current[key] ?? EMPTY_DRAFT;
+      return { ...current, [key]: { ...draft, text: draft.text ? `${text}\n${draft.text}` : text } };
+    });
+  }
+
   const updateCurrentDraft = (patch: Partial<ComposerDraft>) => {
     const target = currentTarget();
     if (!target) return;
@@ -181,6 +189,7 @@ export function createComposerStore(deps: ComposerStoreDeps) {
     replyTarget,
     markMessageSeen,
     updateCurrentDraft,
+    restoreDraftText,
     clearSubmittedDraft,
     clearConversationError,
     setConversationError,

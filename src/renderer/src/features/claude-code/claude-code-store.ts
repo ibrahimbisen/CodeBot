@@ -8,7 +8,7 @@ import type {
   ClaudeSettingsScope,
 } from "@codebot/contracts/ipc";
 import { LOCAL_SERVER_ID } from "@codebot/contracts/ipc";
-import { createStore } from "solid-js";
+import { createStore, snapshot } from "solid-js";
 
 export type ClaudeCodeSection = "hooks" | "plugins" | "agents" | "outputStyles";
 
@@ -46,8 +46,14 @@ interface ClaudeCodeState {
   busy: boolean;
   note: CommandNote | null;
   hookDraft: HookDraft | null;
+  hookBase: string;
   fileDraft: FileDraft | null;
+  fileBase: string;
 }
+
+type KeptDrafts = Pick<ClaudeCodeState, "project" | "section" | "hookDraft" | "hookBase" | "fileDraft" | "fileBase">;
+
+let keptDrafts: KeptDrafts | null = null;
 
 export function agentTemplate(name: string): string {
   return `---\nname: ${name}\ndescription: When Claude should use this subagent.\ntools: Read, Grep, Glob\n---\n\nYou are a focused helper. Describe the task and how to report the result.\n`;
@@ -57,11 +63,23 @@ export function outputStyleTemplate(name: string): string {
   return `---\nname: ${name}\ndescription: What this style changes.\n---\n\nWrite the instructions for how Claude answers.\n`;
 }
 
+function hookPlace(hook: ClaudeHook) {
+  return {
+    scope: hook.scope,
+    event: hook.event,
+    groupIndex: hook.groupIndex,
+    hookIndex: hook.hookIndex,
+    expectedCommand: hook.command,
+  };
+}
+
 export function createClaudeCodeStore() {
   const api = () => window.codebot.claudeSettings;
+  const kept = keptDrafts;
+  keptDrafts = null;
   const [state, setState] = createStore<ClaudeCodeState>({
-    project: null,
-    section: "hooks",
+    project: kept?.project ?? null,
+    section: kept?.section ?? "hooks",
     overview: null,
     plugins: null,
     pluginsLoading: false,
@@ -70,9 +88,19 @@ export function createClaudeCodeStore() {
     actionError: null,
     busy: false,
     note: null,
-    hookDraft: null,
-    fileDraft: null,
+    hookDraft: kept?.hookDraft ?? null,
+    hookBase: kept?.hookBase ?? "",
+    fileDraft: kept?.fileDraft ?? null,
+    fileBase: kept?.fileBase ?? "",
   });
+  const hookDirty = () => state.hookDraft !== null && JSON.stringify(state.hookDraft) !== state.hookBase;
+  const fileDirty = () => state.fileDraft !== null && JSON.stringify(state.fileDraft) !== state.fileBase;
+
+  function keepDrafts(): void {
+    if (!hookDirty() && !fileDirty()) return;
+    const { project, section, hookDraft, hookBase, fileDraft, fileBase } = snapshot(state);
+    keptDrafts = { project, section, hookDraft, hookBase, fileDraft, fileBase };
+  }
   const projectInput = () => ({ projectFolder: state.project });
 
   async function loadOverview(): Promise<void> {
@@ -140,6 +168,7 @@ export function createClaudeCodeStore() {
       setState((current) => {
         current.actionError = error;
       });
+      if (after !== "plugins") await loadOverview();
       return false;
     } finally {
       setState((current) => {
@@ -168,6 +197,7 @@ export function createClaudeCodeStore() {
   function setHookDraft(draft: HookDraft | null): void {
     setState((current) => {
       current.hookDraft = draft;
+      current.hookBase = JSON.stringify(draft);
     });
   }
 
@@ -180,6 +210,7 @@ export function createClaudeCodeStore() {
   function setFileDraft(draft: FileDraft | null): void {
     setState((current) => {
       current.fileDraft = draft;
+      current.fileBase = JSON.stringify(draft);
     });
   }
 
@@ -194,16 +225,8 @@ export function createClaudeCodeStore() {
     if (!draft) return;
     const seconds = Number(draft.timeout.trim());
     const original = draft.original;
-    const saved = await act(async () => {
-      if (original && original.scope !== draft.scope) {
-        await api().removeHook({
-          ...projectInput(),
-          scope: original.scope,
-          event: original.event,
-          groupIndex: original.groupIndex,
-          hookIndex: original.hookIndex,
-        });
-      }
+    let stored = false;
+    await act(async () => {
       const sameScope = original !== null && original.scope === draft.scope;
       await api().saveHook({
         ...projectInput(),
@@ -213,23 +236,22 @@ export function createClaudeCodeStore() {
         command: draft.command.trim(),
         timeout: draft.timeout.trim() && Number.isFinite(seconds) && seconds > 0 ? seconds : null,
         ...(sameScope
-          ? { previousEvent: original.event, groupIndex: original.groupIndex, hookIndex: original.hookIndex }
+          ? {
+              previousEvent: original.event,
+              groupIndex: original.groupIndex,
+              hookIndex: original.hookIndex,
+              expectedCommand: original.command,
+            }
           : {}),
       });
+      stored = true;
+      if (original && !sameScope) await api().removeHook({ ...projectInput(), ...hookPlace(original) });
     });
-    if (saved) setHookDraft(null);
+    if (stored) setHookDraft(null);
   }
 
   async function removeHook(hook: ClaudeHook): Promise<void> {
-    await act(() =>
-      api().removeHook({
-        ...projectInput(),
-        scope: hook.scope,
-        event: hook.event,
-        groupIndex: hook.groupIndex,
-        hookIndex: hook.hookIndex,
-      }),
-    );
+    await act(() => api().removeHook({ ...projectInput(), ...hookPlace(hook) }));
   }
 
   async function setDisableAllHooks(scope: ClaudeSettingsScope, value: boolean): Promise<void> {
@@ -267,7 +289,8 @@ export function createClaudeCodeStore() {
     const draft = state.fileDraft;
     if (!draft) return;
     const original = draft.original;
-    const saved = await act(async () => {
+    let stored = false;
+    await act(async () => {
       const moved = original !== null && original.scope !== draft.scope;
       await api().saveFile({
         ...projectInput(),
@@ -277,11 +300,12 @@ export function createClaudeCodeStore() {
         content: draft.content,
         ...(original && !moved ? { previousName: original.name } : {}),
       });
+      stored = true;
       if (original && moved) {
         await api().deleteFile({ ...projectInput(), scope: original.scope, kind: draft.kind, name: original.name });
       }
     });
-    if (saved) setFileDraft(null);
+    if (stored) setFileDraft(null);
   }
 
   async function deleteFile(kind: ClaudeFileKind, file: ClaudeMarkdownFile): Promise<void> {
@@ -290,6 +314,9 @@ export function createClaudeCodeStore() {
 
   return {
     state,
+    hookDirty,
+    fileDirty,
+    keepDrafts,
     reload,
     loadPlugins,
     setProject,
