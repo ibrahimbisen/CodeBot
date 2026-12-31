@@ -438,14 +438,23 @@ async fn apply_update(host: &Arc<AgentHost>, input: Map<String, Value>, queue_wh
     Box::pin(crate::providers::agent_update::apply_agent_update(host, input, None, None, queue_while_busy)).await
 }
 
-async fn move_back(host: &Arc<AgentHost>, before: &[Value]) {
-    let now = agents(host);
-    for agent in before {
-        let same = |other: &&Value| agent_id(other) == agent_id(agent);
-        let Some(current) = now.iter().find(same) else { continue };
-        if provider_for_agent(current) == provider_for_agent(agent) && agent_model(current) == agent_model(agent) {
-            continue;
-        }
+fn runs_as(agent: &Value, other: &Value) -> bool {
+    provider_for_agent(agent) == provider_for_agent(other)
+        && agent_model(agent) == agent_model(other)
+        && ["reasoningEffort", "pendingRuntime"].iter().all(|key| agent.get(*key).unwrap_or(&Value::Null) == other.get(*key).unwrap_or(&Value::Null))
+}
+
+fn still_as_moved<'a>(before: &'a [Value], moved: &[Value], now: &[Value]) -> Vec<&'a Value> {
+    let of = |list: &[Value], agent: &Value| list.iter().find(|other| agent_id(other) == agent_id(agent)).cloned();
+    let as_moved = |agent: &&Value| {
+        let (Some(moved), Some(current)) = (of(moved, agent), of(now, agent)) else { return false };
+        !runs_as(agent, &moved) && runs_as(&moved, &current)
+    };
+    before.iter().filter(as_moved).collect()
+}
+
+async fn move_back(host: &Arc<AgentHost>, before: &[Value], moved: &[Value]) {
+    for agent in still_as_moved(before, moved, &agents(host)) {
         let mut own = json!({ "provider": provider_for_agent(agent), "id": agent_model(agent) });
         if let Some(effort) = agent.get("reasoningEffort").filter(|effort| !effort.is_null()) {
             own["defaultReasoningEffort"] = effort.clone();
@@ -606,8 +615,11 @@ where
     let (previous, revision) = endpoints.release(host, provider_id, &harness);
     models_changed(host);
     stop_profile_clients(host);
+    let mut moved = Vec::new();
     let result: Result<T, E> = async {
-        release_models(host, provider_id).await?;
+        let released = release_models(host, provider_id).await;
+        moved = agents(host);
+        released?;
         persist.await
     }
     .await;
@@ -619,7 +631,7 @@ where
         Err(error) => {
             endpoints.restore(provider_id, &previous);
             models_changed(host);
-            move_back(host, &before).await;
+            move_back(host, &before, &moved).await;
             Err(error)
         }
     }
@@ -650,17 +662,22 @@ where
     if fallback.is_some() && affected.iter().any(|agent| has_work_in_flight(host, agent)) {
         return Err(AgentError::text("error.provider.customAgentRemoveBusy").into());
     }
+    let mut moved = Vec::new();
     let result: Result<T, E> = async {
-        if let Some(fallback) = &fallback {
-            for agent in &affected {
-                apply_update(host, move_input(agent, fallback), false).await?;
+        let mut left = Ok(());
+        for (agent, fallback) in affected.iter().filter_map(|agent| Some((agent, fallback.as_ref()?))) {
+            left = apply_update(host, move_input(agent, fallback), false).await.map(|_| ());
+            if left.is_err() {
+                break;
             }
         }
+        moved = agents(host);
+        left?;
         persist.await
     }
     .await;
     if result.is_err() {
-        move_back(host, &affected).await;
+        move_back(host, &affected, &moved).await;
     }
     result
 }
@@ -762,5 +779,20 @@ pub async fn provider_activated(host: &Arc<AgentHost>, provider: &str, config_re
         crate::providers::unlisted_models::move_agents_off_models_unlisted_twice(host, provider).await;
     } else {
         crate::providers::unlisted_models::move_agents_off_unlisted_models(host, provider, None).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_agent_that_kept_the_model_of_the_failed_change_moves_back() {
+        let agent = |id: &str, model: &str, effort: &str| json!({ "id": id, "provider": "claude", "model": model, "reasoningEffort": effort });
+        let before = [agent("a", "own", "high"), agent("b", "own", "high"), agent("c", "own", "high"), agent("d", "other", "low")];
+        let moved = [agent("a", "sonnet", "medium"), agent("b", "sonnet", "medium"), agent("c", "sonnet", "medium"), agent("d", "other", "low")];
+        let now = [agent("a", "sonnet", "medium"), agent("b", "opus", "medium"), agent("c", "sonnet", "low"), agent("d", "opus", "low")];
+        let back: Vec<String> = still_as_moved(&before, &moved, &now).into_iter().map(agent_id).collect();
+        assert_eq!(back, ["a"]);
     }
 }
