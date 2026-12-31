@@ -218,6 +218,19 @@ async fn acp_prompt_permission_cancel_and_load() {
 }
 
 #[tokio::test]
+async fn everything_that_codex_wrote_before_its_end_arrives() {
+    let (client, mut events) = codex(&[("FAKE_CRASH_ON", "model/list"), ("FAKE_LAST_NOTES", "400")]);
+    client.start().unwrap();
+    start_thread(&client).await;
+    client.request("model/list", json!({})).await.unwrap_err();
+    for index in 0..400 {
+        let Event::Notification { params, .. } = next(&mut events).await else { panic!("the end came before note {index}") };
+        assert_eq!(params["delta"], index.to_string());
+    }
+    assert_eq!(method_of(&next(&mut events).await), "exit");
+}
+
+#[tokio::test]
 async fn acp_crash_then_restart() {
     let (client, mut events) = acp(&[("FAKE_CRASH_ON", "session/new")]);
     client.start().unwrap();

@@ -917,6 +917,43 @@ async fn the_routines_of_a_chat_are_managed_through_the_host_events() {
     assert_eq!(left.iter().map(|record| record["id"].clone()).collect::<Vec<_>>(), [json!(daily_id)]);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_routine_run_that_a_stop_cut_off_from_its_chat_gets_its_request_once() {
+    let world = World::open().await;
+    world.host.services().install_agents(world.host.clone());
+    let agents = world.host.services().agents();
+    let owner = json!({ "kind": "channel", "id": "c1" });
+    let daily = json!({
+        "name": "Morning", "instruction": "Say good morning", "active": true, "timezone": "America/Chicago",
+        "trigger": { "kind": "schedule", "schedule": { "kind": "daily", "time": "09:00" } }
+    });
+    let saved = agents.save_routine_record(owner.clone(), None, daily).await.expect("a routine");
+    let routine_id = saved["id"].as_str().unwrap().to_string();
+    let source = json!({ "id": routine_id, "ownerId": "c1", "name": "Morning", "instruction": "Say good morning" });
+    let fresh = codebot_db::schema::now_iso();
+    world
+        .host
+        .with_db(|db| {
+            let store = codebot_db::routines::RoutineStore::new(db, "channel").expect("the routines");
+            for (run, request, made) in [("run-now", "ask-now", fresh.as_str()), ("run-old", "ask-old", "2026-01-01T00:00:00.000Z")] {
+                store.create_run(&source, None, "test", made, run, &format!("{run}-1"), made).expect("a run");
+                store.attach_handle(run, request, &format!("{run}-2"), made).expect("a request id");
+            }
+        })
+        .expect("the database");
+    for _ in 0..2 {
+        let resumed = world.host.run(|host| async move { codebot_agent_host::channel_routines::resume_pending_runs(&host).await });
+        resumed.await.expect("the host runs").expect("resumed");
+    }
+    let page = world.settled().await;
+    let asked = |id: &str| page["messages"].as_array().unwrap().iter().filter(|message| message["message"]["id"] == id || message["id"] == id).count();
+    assert_eq!((asked("ask-now"), asked("ask-old")), (1, 0), "{page}");
+    let runs = agents.list_routine_record_runs(owner, &routine_id, 20).await.unwrap();
+    let old = runs.iter().find(|run| run["id"] == "run-old").expect("the old run");
+    assert_eq!(old["status"], "failed", "{old}");
+    assert!(old["error"].as_str().is_some_and(|error| error.starts_with("The app closed before the agent started.")), "{old}");
+}
+
 const SUMMARIZE: &str = "Summarize shared facts, decisions";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

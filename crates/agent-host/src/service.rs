@@ -1169,6 +1169,10 @@ impl AgentService for AgentHost {
         .await?)
     }
 
+    fn running_provider_clis(&self) -> Vec<std::path::PathBuf> {
+        self.providers().running_clis()
+    }
+
     async fn restart_provider(&self, provider: &str) -> Result<Value, ServiceError> {
         Ok(crate::providers::service::restart_provider(self, provider).await?)
     }

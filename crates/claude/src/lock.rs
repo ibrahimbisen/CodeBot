@@ -432,7 +432,7 @@ pub fn sandbox_json(params: &Value) -> Result<Value, String> {
     let home = params.get("home").and_then(Value::as_str).map_or_else(|| std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default(), str::to_string);
     let env: Vec<(String, String)> = match params.get("env").and_then(Value::as_object) {
         Some(o) => o.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string()))).collect(),
-        None => std::env::vars().collect(),
+        None => codebot_bridge::process::environment().collect(),
     };
     let skills = strings(params.get("skillFolders"));
     Ok(lock_sandbox(

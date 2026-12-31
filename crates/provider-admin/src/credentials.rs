@@ -49,8 +49,16 @@ fn delete(keys: &mut Keys, name: &str) -> bool {
     keys.len() != before
 }
 
+#[derive(Default)]
+struct Contents {
+    keys: Keys,
+    sealed: Keys,
+    first_failure: Option<Failure>,
+}
+
 struct State {
     keys: Keys,
+    sealed: Keys,
     loaded: bool,
     load_error: Option<Failure>,
 }
@@ -99,12 +107,25 @@ pub(crate) fn decode_base64(text: &str) -> Option<Vec<u8>> {
     engine.decode(clean.as_bytes()).ok()
 }
 
+impl Contents {
+    fn save(&mut self, name: &str, value: &str) {
+        crate::secrets::register(value);
+        delete(&mut self.sealed, name);
+        insert(&mut self.keys, name, value);
+    }
+
+    fn remove(&mut self, name: &str) -> bool {
+        let was_sealed = delete(&mut self.sealed, name);
+        delete(&mut self.keys, name) || was_sealed
+    }
+}
+
 impl ProviderCredentialStore {
     pub fn new(path: PathBuf, cipher: Box<dyn Cipher>) -> Self {
         Self {
             path,
             cipher: Mutex::new(cipher),
-            state: Mutex::new(State { keys: Vec::new(), loaded: false, load_error: None }),
+            state: Mutex::new(State { keys: Vec::new(), sealed: Vec::new(), loaded: false, load_error: None }),
             writes: Mutex::new(()),
         }
     }
@@ -117,18 +138,22 @@ impl ProviderCredentialStore {
         self.cipher.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// `load()`: reads the file; the failure (the file is left as it is) is given back and makes every status
-    /// `unreadable`.
     pub fn load(&self) -> Option<Failure> {
-        let (keys, error) = match self.read() {
-            Ok(keys) => (keys, None),
-            Err(failure) => (Vec::new(), Some(failure)),
+        let _write = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
+        self.load_now()
+    }
+
+    fn load_now(&self) -> Option<Failure> {
+        let (contents, load_error) = match self.read() {
+            Ok(contents) => (contents, None),
+            Err(failure) => (Contents::default(), Some(failure)),
         };
         let mut state = self.lock();
-        state.keys = keys;
-        state.load_error = error.clone();
+        state.keys = contents.keys;
+        state.sealed = contents.sealed;
+        state.load_error = load_error.clone();
         state.loaded = true;
-        error
+        load_error.or(contents.first_failure)
     }
 
     /// The saved value of a name.
@@ -150,7 +175,9 @@ impl ProviderCredentialStore {
         if self.get(provider)?.is_some() {
             return Ok(KeyStatus::Saved);
         }
-        Ok(if self.lock().load_error.is_some() { KeyStatus::Unreadable } else { KeyStatus::Missing })
+        let state = self.lock();
+        let unreadable = state.load_error.is_some() || find(&state.sealed, provider).is_some();
+        Ok(if unreadable { KeyStatus::Unreadable } else { KeyStatus::Missing })
     }
 
     /// `accountKey(provider, accountId)`.
@@ -165,29 +192,19 @@ impl ProviderCredentialStore {
 
     /// `setAccountKey(provider, accountId, key)`: `None` removes the key.
     pub fn set_account_key(&self, provider: &str, account_id: &str, key: Option<&str>) -> Result<()> {
-        let name = account_key_name(provider, account_id);
-        self.edit(|keys, load_error| match key {
-            None => Ok(delete(keys, &name)),
-            Some(_) if load_error => Err(Failure::text("error.provider.credentialFileUnreadable")),
-            Some(key) => {
-                crate::secrets::register(key);
-                insert(keys, &name, key);
-                Ok(true)
-            }
-        })
+        self.set_secrets(&[(account_key_name(provider, account_id), key.map(str::to_owned))])
     }
 
     /// `setSecrets(changes)`: `None` removes the secret.
     pub fn set_secrets(&self, changes: &[(String, Option<String>)]) -> Result<()> {
-        self.edit(|keys, load_error| {
+        self.edit(|next, file_unreadable| {
             let mut changed = false;
             for (name, value) in changes {
                 match value {
-                    None => changed = delete(keys, name) || changed,
-                    Some(_) if load_error => return Err(Failure::text("error.provider.credentialFileUnreadable")),
+                    None => changed = next.remove(name) || changed,
+                    Some(_) if file_unreadable => return Err(self.file_unreadable()),
                     Some(value) => {
-                        crate::secrets::register(value);
-                        insert(keys, name, value);
+                        next.save(name, value);
                         changed = true;
                     }
                 }
@@ -198,56 +215,60 @@ impl ProviderCredentialStore {
 
     /// `set(provider, key)`.
     pub fn set(&self, provider: &str, key: &str) -> Result<()> {
-        self.edit(|keys, _| {
-            crate::secrets::register(key);
-            insert(keys, provider, key);
+        self.edit(|next, file_unreadable| {
+            if file_unreadable {
+                return Err(self.file_unreadable());
+            }
+            next.save(provider, key);
             Ok(true)
         })
     }
 
     /// `clear(provider)`.
     pub fn clear(&self, provider: &str) -> Result<()> {
-        self.edit(|keys, _| {
-            // As TS: the status is read inside the write permit, so a change that is being written counts.
-            if self.status(provider)? == KeyStatus::Missing {
-                return Ok(false);
-            }
-            delete(keys, provider);
-            Ok(true)
-        })
+        self.edit(|next, file_unreadable| if file_unreadable { Err(self.file_unreadable()) } else { Ok(next.remove(provider)) })
     }
 
-    /// `#edit(change)`: the change works on a copy (empty when the file was unreadable); a change that changed
-    /// something is written, and then shows.
-    fn edit(&self, change: impl FnOnce(&mut Keys, bool) -> Result<bool>) -> Result<()> {
+    fn file_unreadable(&self) -> Failure {
+        Failure::text_with("error.provider.keyFileUnreadable", &[("path", self.path.display().to_string())])
+    }
+
+    fn edit(&self, change: impl FnOnce(&mut Contents, bool) -> Result<bool>) -> Result<()> {
         let _write = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
-        let (mut next, load_error) = {
+        let read_again = {
             let state = self.lock();
             if !state.loaded {
                 return Err(not_loaded());
             }
-            let load_error = state.load_error.is_some();
-            (if load_error { Vec::new() } else { state.keys.clone() }, load_error)
+            state.load_error.is_some() || !state.sealed.is_empty()
         };
-        if !change(&mut next, load_error)? {
+        if read_again {
+            self.load_now();
+        }
+        let (mut next, file_unreadable) = {
+            let state = self.lock();
+            let contents = Contents { keys: state.keys.clone(), sealed: state.sealed.clone(), first_failure: None };
+            (contents, state.load_error.is_some())
+        };
+        if !change(&mut next, file_unreadable)? {
             return Ok(());
         }
-        if next.is_empty() {
+        if next.keys.is_empty() && next.sealed.is_empty() {
             crate::files::rm_rf(&self.path)?;
         } else {
             self.write(&next)?;
         }
         let mut state = self.lock();
-        state.keys = next;
-        state.load_error = None;
+        state.keys = next.keys;
+        state.sealed = next.sealed;
         Ok(())
     }
 
     /// `#read()`.
-    fn read(&self) -> Result<Keys> {
+    fn read(&self) -> Result<Contents> {
         let bytes = match std::fs::read(&self.path) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Contents::default()),
             Err(error) => return Err(Failure::io(&error, "open", Some(&self.path))),
         };
         let source = String::from_utf8_lossy(&bytes);
@@ -263,26 +284,32 @@ impl ProviderCredentialStore {
             .filter(|credentials| credentials.values().all(Value::is_string))
             .ok_or_else(|| Failure::named("ZodError", "The provider key file has an unknown shape."))?;
         let cipher = self.cipher();
-        let mut keys = Vec::new();
+        let mut contents = Contents::default();
         for (name, encrypted) in credentials {
-            let sealed = decode_base64(encrypted.as_str().unwrap_or_default()).unwrap_or_default();
-            let key = cipher.decrypt(&sealed).map_err(cipher_failure)?;
-            crate::secrets::register(&key);
-            insert(&mut keys, name, &key);
+            let encrypted = encrypted.as_str().unwrap_or_default();
+            match cipher.decrypt(&decode_base64(encrypted).unwrap_or_default()) {
+                Ok(key) => contents.save(name, &key),
+                Err(error) => {
+                    contents.first_failure.get_or_insert(cipher_failure(error));
+                    insert(&mut contents.sealed, name, encrypted);
+                }
+            }
         }
-        Ok(keys)
+        Ok(contents)
     }
 
-    /// `#write(keys)`.
-    fn write(&self, keys: &Keys) -> Result<()> {
+    fn write(&self, contents: &Contents) -> Result<()> {
         use base64::Engine;
         let mut credentials = Map::new();
         {
             let cipher = self.cipher();
-            for (name, key) in keys {
+            for (name, key) in &contents.keys {
                 let sealed = cipher.encrypt(key).map_err(cipher_failure)?;
                 credentials.insert(name.clone(), Value::from(base64::engine::general_purpose::STANDARD.encode(sealed)));
             }
+        }
+        for (name, sealed) in &contents.sealed {
+            credentials.insert(name.clone(), Value::from(sealed.as_str()));
         }
         let mut envelope = Map::new();
         envelope.insert("version".into(), Value::from(1));
@@ -329,23 +356,67 @@ mod tests {
         assert!(!folder.path().join(PROVIDER_CREDENTIAL_FILE).exists());
     }
 
+    fn saved_names(path: &std::path::Path) -> Value {
+        serde_json::from_str::<Value>(&std::fs::read_to_string(path).unwrap()).unwrap()["credentials"].clone()
+    }
+
     #[test]
-    fn an_unreadable_file_is_kept_until_a_change() {
+    fn a_change_keeps_the_keys_that_cannot_be_read() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join(PROVIDER_CREDENTIAL_FILE);
-        std::fs::write(&path, "{\"version\":2}").unwrap();
-        let credentials = store(folder.path());
-        assert!(credentials.load().is_some());
-        assert_eq!(credentials.status("deepseek").unwrap(), KeyStatus::Unreadable);
-        assert_eq!(
-            credentials.set_account_key("claude", "a", Some("k")).unwrap_err().message,
-            crate::texts::text("error.provider.credentialFileUnreadable")
-        );
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"version\":2}");
-        credentials.set("deepseek", "sk-deep").unwrap();
-        assert_eq!(credentials.status("deepseek").unwrap(), KeyStatus::Saved);
-        std::fs::write(&path, "x".repeat(MAX_ENVELOPE_BYTES + 1)).unwrap();
-        assert_eq!(credentials.load().unwrap().message, crate::texts::text("error.provider.credentialFileTooLarge"));
+        let first = store(folder.path());
+        first.load();
+        first.set("openrouter", "sk-one").unwrap();
+        first.set_account_key("claude", "a1", Some("sk-two")).unwrap();
+        let mut file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        file["credentials"]["deepseek"] = Value::from("bm90LWVuY3J5cHRlZA==");
+        file["credentials"]["kimi"] = Value::from("eHg=");
+        std::fs::write(&path, file.to_string()).unwrap();
+
+        let second = store(folder.path());
+        assert!(second.load().is_some());
+        assert_eq!(second.status("openrouter").unwrap(), KeyStatus::Saved);
+        assert_eq!(second.status("deepseek").unwrap(), KeyStatus::Unreadable);
+        assert_eq!(second.status("gemini").unwrap(), KeyStatus::Missing);
+        second.set("gemini", "sk-three").unwrap();
+        second.set("kimi", "sk-four").unwrap();
+        second.set_account_key("claude", "a2", Some("sk-five")).unwrap();
+        assert_eq!(saved_names(&path)["deepseek"], "bm90LWVuY3J5cHRlZA==");
+
+        let third = store(folder.path());
+        assert!(third.load().is_some());
+        for (name, key) in [("openrouter", "sk-one"), ("gemini", "sk-three"), ("kimi", "sk-four")] {
+            assert_eq!(third.get(name).unwrap().as_deref(), Some(key));
+        }
+        assert_eq!(third.account_key("claude", "a1").unwrap().as_deref(), Some("sk-two"));
+        assert_eq!(third.account_key("claude", "a2").unwrap().as_deref(), Some("sk-five"));
+        third.clear("deepseek").unwrap();
+        assert_eq!(third.status("deepseek").unwrap(), KeyStatus::Missing);
+        assert!(saved_names(&path).get("deepseek").is_none());
+        assert!(store(folder.path()).load().is_none());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_stays_as_it_is() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(PROVIDER_CREDENTIAL_FILE);
+        let refused = crate::texts::text_with("error.provider.keyFileUnreadable", &[("path", path.display().to_string())]);
+        assert!(refused.contains(PROVIDER_CREDENTIAL_FILE));
+        for damaged in ["{\"version\":2}".to_owned(), "x".repeat(MAX_ENVELOPE_BYTES + 1)] {
+            std::fs::write(&path, &damaged).unwrap();
+            let credentials = store(folder.path());
+            assert!(credentials.load().is_some());
+            assert_eq!(credentials.status("deepseek").unwrap(), KeyStatus::Unreadable);
+            assert_eq!(credentials.set("deepseek", "sk-deep").unwrap_err().message, refused);
+            assert_eq!(credentials.clear("deepseek").unwrap_err().message, refused);
+            assert_eq!(credentials.set_account_key("claude", "a", Some("k")).unwrap_err().message, refused);
+            credentials.set_account_key("claude", "a", None).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), damaged);
+
+            std::fs::rename(&path, folder.path().join("moved.json")).unwrap();
+            credentials.set("deepseek", "sk-deep").unwrap();
+            assert_eq!(credentials.status("deepseek").unwrap(), KeyStatus::Saved);
+        }
         assert_eq!(decode_base64("aGk\n="), Some(b"hi".to_vec()));
     }
 }

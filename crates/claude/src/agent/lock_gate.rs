@@ -505,7 +505,7 @@ impl ClaudeAgentClient {
         };
         let skill_folders = vec![Path::new(&config_directory).join("skills").to_string_lossy().into_owned()];
         let sandbox = (shell == Shell::Sandbox).then(|| {
-            let env: Vec<(String, String)> = std::env::vars().collect();
+            let env: Vec<(String, String)> = codebot_bridge::process::environment().collect();
             let home = home();
             lock_sandbox(
                 &lock,

@@ -825,7 +825,7 @@ impl AcpFacadeRuntimeClient {
         }
         let mut servers = Vec::new();
         let mut relays = Vec::new();
-        let base: Vec<(String, String)> = std::env::vars().chain(self.spec.env.iter().cloned()).collect();
+        let base: Vec<(String, String)> = codebot_bridge::process::environment().chain(self.spec.env.iter().cloned()).collect();
         for server in handoff.servers {
             if server.get("type").is_some() {
                 servers.push(server);

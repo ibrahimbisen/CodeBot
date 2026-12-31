@@ -44,7 +44,7 @@ pub fn home_directory() -> String {
 
 /// The environment of this process with `extra` over it (`{ ...process.env, ...extra }`).
 pub fn process_env_with(extra: &Env) -> Env {
-    let mut env: Env = std::env::vars().collect();
+    let mut env: Env = codebot_bridge::process::environment().collect();
     env.extend(extra.iter().map(|(k, v)| (k.clone(), v.clone())));
     env
 }

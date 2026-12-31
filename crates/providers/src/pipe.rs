@@ -4,12 +4,11 @@
 //! newline-delimited lines both ways in order.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
-use crate::process::{ProviderProcess, SpawnSpec, codex_environment, spawn_provider};
+use crate::process::{LAST_OUTPUT_WAIT, ProviderProcess, SpawnSpec, codex_environment, spawn_provider};
 
 #[derive(Debug, Clone)]
 pub enum PipeEvent {
@@ -35,7 +34,7 @@ impl PipeClient {
         label: String,
         prepared: Option<bool>,
     ) -> Result<(PipeClient, mpsc::UnboundedReceiver<PipeEvent>), String> {
-        let spec = SpawnSpec { executable, args, env: codex_environment(std::env::vars(), &extra_env), cwd: None, label: label.clone(), prepared, cause_line: None };
+        let spec = SpawnSpec { executable, args, env: codex_environment(codebot_bridge::process::environment(), &extra_env), cwd: None, label: label.clone(), prepared, cause_line: None };
         let spawned = spawn_provider(&spec).map_err(|error| format!("{label} could not start: {error}"))?;
         let process = Arc::new(spawned.process);
         let (events, rx) = mpsc::unbounded_channel();
@@ -79,8 +78,8 @@ impl PipeClient {
         tokio::spawn(async move {
             let info = watched.wait_exit().await;
             // Let the last output arrive before the exit is reported.
-            let _ = tokio::time::timeout(Duration::from_millis(500), reader).await;
-            let _ = tokio::time::timeout(Duration::from_millis(500), diagnostic_task).await;
+            let _ = tokio::time::timeout(LAST_OUTPUT_WAIT, reader).await;
+            let _ = tokio::time::timeout(LAST_OUTPUT_WAIT, diagnostic_task).await;
             let detail = if info.signal.is_some() || info.code == Some(0) { None } else { info.detail.clone() };
             let _ = events.send(PipeEvent::Exit { message: info.message, detail, code: info.code, signal: info.signal });
         });

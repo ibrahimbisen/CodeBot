@@ -52,6 +52,12 @@ fn assignment(host: &AgentHost, channel_id: &str, assignment_id: &str) -> AgentR
     Ok(store(host).assignments(channel_id)?.into_iter().find(|item| item["id"] == assignment_id))
 }
 
+fn complete_parked(host: &Arc<AgentHost>, channel_id: &str, assignment_id: &str, task_revision: i64) -> AgentResult<()> {
+    let Some(parked) = assignment(host, channel_id, assignment_id)?.filter(|item| item["pendingRevision"] == task_revision) else { return Ok(()) };
+    let Some(outcome) = parked["pendingOutcome"].as_str().filter(|outcome| !outcome.is_empty()) else { return Ok(()) };
+    complete(host, channel_id, s(&parked, "turnId"), outcome)
+}
+
 /// `#steerEffect(channelId, task, request)`: true when the running turn took the correction (or the task changed
 /// again meanwhile); false when the caller must stop the stale turn.
 pub async fn steer_correction(host: &Arc<AgentHost>, channel_id: &str, task: &Value) -> AgentResult<bool> {
@@ -83,10 +89,13 @@ pub async fn steer_correction(host: &Arc<AgentHost>, channel_id: &str, task: &Va
     let Some(mut current) = assignment(host, channel_id, s(&running, "id"))?.filter(|item| item["state"] == "running") else {
         return Ok(false);
     };
+    let correction = host.channels().dispatch.correct(s(&running, "id"));
     current["pendingRevision"] = json!(task_revision);
     channels.update(&channels.channel(channel_id)?, ChannelChange { assignments: vec![current], ..ChannelChange::default() }, None)?;
     let outcome = send(host, &agent, &thread_id, &turn_id, s(task, "requestMessageId"), &text).await;
+    drop(correction);
     if current_revision(host, channel_id, s(task, "id"))? != Some(task_revision) {
+        complete_parked(host, channel_id, s(&running, "id"), task_revision)?;
         return Ok(true);
     }
     let Some(mut latest) = assignment(host, channel_id, s(&running, "id"))? else { return Ok(false) };
@@ -95,6 +104,7 @@ pub async fn steer_correction(host: &Arc<AgentHost>, channel_id: &str, task: &Va
         paused["state"] = json!("paused");
         paused["error"] = json!(UNCONFIRMED);
         channels.update(&channels.channel(channel_id)?, ChannelChange { tasks: vec![paused], ..ChannelChange::default() }, None)?;
+        complete_parked(host, channel_id, s(&running, "id"), task_revision)?;
         publish(host, channel_id)?;
         return Ok(true);
     }

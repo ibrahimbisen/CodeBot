@@ -56,3 +56,40 @@ fn scans_match_ts() {
         }
     }
 }
+
+#[test]
+fn a_message_with_a_cut_character_does_not_hide_the_turns_before_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let project = folder.path().join("config/projects/-work");
+    std::fs::create_dir_all(&project).unwrap();
+    let line = |kind: &str, uuid: &str, parent: &str, text: &str| {
+        format!(
+            r#"{{"type":"{kind}","uuid":"{uuid}","parentUuid":{parent},"sessionId":"s1","timestamp":"2026-12-01T00:00:00.000Z","message":{{"role":"{kind}","content":[{{"type":"text","text":"{text}"}}]}}}}"#
+        )
+    };
+    let lines = [
+        line("user", "u1", "null", "first question"),
+        line("assistant", "a1", r#""u1""#, "first answer"),
+        line("user", "u2", r#""a1""#, "second question"),
+        line("assistant", "a2", r#""u2""#, r"second answer \ud83c"),
+        line("user", "u3", r#""a2""#, "third question"),
+        line("assistant", "a3", r#""u3""#, "third answer"),
+    ];
+    std::fs::write(project.join("s1.jsonl"), lines.join("\n") + "\n").unwrap();
+    let options = ScanOptions {
+        config_directory: Some(folder.path().join("config")),
+        project_directory_name: None,
+        index_directory: Some(folder.path().join("index")),
+        tool_name: codebot_runtime::tool_catalog::claude_bridged_tool_name,
+    };
+    let request = HistoryRequest { thread_id: "s1".into(), cwd: Some("/work".into()), items_full: true, resume_key: None };
+    let mut read = String::new();
+    let mut consume = |fragment: Value| {
+        read.push_str(&fragment.to_string());
+        Ok(true)
+    };
+    scan_claude_history(&request, &mut consume, &options, &|| false).unwrap();
+    for text in ["first question", "first answer", "second question", "second answer", "third question", "third answer"] {
+        assert!(read.contains(text), "{text}: {read}");
+    }
+}

@@ -295,6 +295,9 @@ impl RuntimeClient for FakeCodex {
             "turn/steer" => {
                 lock(&self.log.modes).push((input_text(&params), params["permissionMode"].clone()));
                 lock(&self.log.steers).push(input_text(&params));
+                if input_text(&params).contains("please never confirm") {
+                    return Err(ClientFailure::TimedOut("The turn gave no answer.".into()));
+                }
                 if input_text(&params).contains("please refuse") {
                     return Err(ClientFailure::Rpc { code: -32600, message: "The turn takes no more messages.".into(), data: None });
                 }
@@ -805,6 +808,64 @@ async fn a_channel_result_returns_to_the_agent_that_asked_for_it() {
     let text = turns_with_any(&factory.log, returned)[0].2.clone();
     assert!(text.contains("Channel: room (c1)"), "{text}");
     assert!(text.contains("\nhello"), "{text}");
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert_eq!(turns_with_any(&factory.log, returned).len(), 1, "the result came more than once");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_channel_result_that_could_not_be_saved_is_sent_again_once() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let worker_id = make_worker(&mut client).await;
+    let draft = json!({ "name": "room", "title": "Room", "instructions": "", "members": [{ "agentId": worker_id }], "leadAgentId": worker_id });
+    client
+        .call("agent:channels:command", json!({ "type": "save", "operationId": "s1", "channelId": "c1", "draft": draft }))
+        .await
+        .expect("a channel");
+    let full = "CREATE TRIGGER full_disk BEFORE INSERT ON projection_mailbox_messages WHEN NEW.text LIKE '%send_to_channel request%'
+        BEGIN SELECT RAISE(ABORT, 'disk full'); END";
+    host.with_db(|db| db.connection().execute_batch(full)).expect("the database").expect("a full disk");
+    let request = json!({ "operationId": "h1", "channelId": "c1", "text": "count the files", "recipientAgentIds": [worker_id],
+        "senderAgentId": "agent-1" });
+    host.run(move |host| async move { codebot_agent_host::tools::channel_agent::handoff(&host, &request).await })
+        .await
+        .expect("the host runs")
+        .expect("the request is in the channel");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let read = |host: Arc<AgentHost>| async move { codebot_agent_host::channels::store::store(&host).tasks("c1").expect("the tasks") };
+        if host.run(read).await.expect("the host runs")[0]["state"] == "completed" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the work in the channel does not end");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let returned = "This answers your codebot.send_to_channel request.";
+    assert!(turns_with_any(&factory.log, returned).is_empty(), "the result could not be saved");
+
+    host.with_db(|db| db.connection().execute_batch("DROP TRIGGER full_disk")).expect("the database").expect("space again");
+    let restart = |host: Arc<AgentHost>| async move {
+        codebot_agent_host::channels::returns::restore(&host).expect("the results are read");
+        codebot_agent_host::channels::returns::send_late(&host);
+        codebot_agent_host::channels::returns::send_late(&host);
+    };
+    host.run(restart).await.expect("the host runs");
+    until("the asking agent gets the result", || !turns_with_any(&factory.log, returned).is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    let forget = |host: Arc<AgentHost>| async move {
+        host.mailbox().with(|mailbox| {
+            for key in mailbox.idempotency_keys().into_iter().filter(|key| key.starts_with("channel-request-result:")) {
+                mailbox.forget_idempotency_key(&key);
+            }
+        });
+    };
+    host.run(forget).await.expect("the host runs");
+    host.run(restart).await.expect("the host runs");
     tokio::time::sleep(Duration::from_millis(1000)).await;
     assert_eq!(turns_with_any(&factory.log, returned).len(), 1, "the result came more than once");
 }
@@ -1724,6 +1785,45 @@ async fn an_agent_that_compacts_its_chat_does_not_hold_back_the_others() {
     assert_eq!(compactions(), 1);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_repeat_during_a_compaction_waits_for_it_and_starts_no_second_one() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    factory.log.compacts_in_request.store(true, Ordering::SeqCst);
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    until("the chat is free", || is_idle(&host, "agent-1")).await;
+    let compact = || {
+        let host = host.clone();
+        let input = codebot_agent_host::delivery::SendMessageInput {
+            agent_id: "agent-1".into(),
+            text: "/compact".into(),
+            client_message_id: Some("c1".into()),
+            ..Default::default()
+        };
+        tokio::spawn(async move {
+            let sent = host.run(move |host| async move { codebot_agent_host::delivery::send_message(&host, input, None, None, false).await });
+            sent.await.expect("the host runs").map_err(|error| error.message)
+        })
+    };
+    let compactions = || lock(&factory.requests).iter().filter(|method| *method == "thread/compact/start").count();
+
+    factory.log.slow_compact.store(true, Ordering::SeqCst);
+    let first = compact();
+    until("the compaction", || compactions() == 1).await;
+    let repeat = compact();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!repeat.is_finished(), "the repeat does not wait");
+    factory.log.slow_compact.store(false, Ordering::SeqCst);
+    let receipt = first.await.expect("the first send").expect("compacted");
+    assert_eq!(receipt["messageId"], "c1");
+    assert_eq!(repeat.await.expect("the repeat").expect("the receipt"), receipt);
+    assert_eq!(compact().await.expect("a later repeat").expect("the receipt"), receipt);
+    assert_eq!(compactions(), 1);
+}
+
 /// A message that is sent while the turn of the message before it starts joins that turn, in the chat and in a thread.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_message_sent_while_a_turn_starts_joins_it() {
@@ -2279,6 +2379,39 @@ async fn a_chat_goes_on_after_the_own_process_of_its_agent_ended() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_start_that_arrives_after_the_end_of_the_process_does_not_keep_the_chat_busy() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    add_second_account(folder.path());
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let shared = lock(&factory.clients).len();
+    client
+        .call("agent:update", json!({ "agentId": "agent-1", "providerAccountId": SECOND_ACCOUNT }))
+        .await
+        .expect("the agent takes the second account");
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "please hang" })).await.expect("queued");
+    let turn = turn_runs(&mut client).await;
+    assert!(lock(&factory.clients).len() > shared, "the agent has no own process");
+    let process = factory.newest();
+    until("the turn is started", || lock(&process.started).contains(&turn)).await;
+    let thread = turns_with_any(&factory.log, "please hang")[0].0.clone();
+
+    process.crash();
+    until("the chat is free", || live_chat(&host, "agent-1")["activeTurnId"].is_null()).await;
+    let late = json!({ "threadId": thread, "turn": { "id": turn } });
+    process.sender.send(RuntimeEvent::Notification { method: "turn/started".into(), params: late }).expect("the event");
+    for _ in 0..10 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(live_chat(&host, "agent-1")["activeTurnId"].is_null(), "the chat is busy again");
+    }
+    client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "after the end" })).await.expect("queued");
+    until("the next message starts", || !turns_with_any(&factory.log, "after the end").is_empty()).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_work_in_a_channel_does_not_stay_open_after_its_process_ended() {
     let folder = tempfile::tempdir().expect("a temp folder");
     let (host, factory) = open(folder.path());
@@ -2317,6 +2450,58 @@ async fn the_work_in_a_channel_does_not_stay_open_after_its_process_ended() {
         assert!(Instant::now() < deadline, "the task stays open: {now:?}");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_correction_without_an_answer_does_not_hold_the_group_chat() {
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let (host, factory) = open(folder.path());
+    let mut registry = Registry::new();
+    codebot_agent_host::register(&mut registry, &host);
+    let mut client = Client::start(registry);
+    idle_main(&mut client).await;
+    let draft = json!({ "name": "room", "title": "Room", "instructions": "", "members": [{ "agentId": "agent-1" }], "leadAgentId": "agent-1" });
+    client
+        .call("agent:channels:command", json!({ "type": "save", "operationId": "s1", "channelId": "c1", "draft": draft }))
+        .await
+        .expect("a channel");
+    let line = |id: &str, text: &str| {
+        json!({ "type": "send", "operationId": id, "channelId": "c1", "text": text, "recipientAgentId": null, "replyToMessageId": null, "attachmentDraftIds": [] })
+    };
+    let rows = |host: &Arc<AgentHost>| {
+        let host = host.clone();
+        async move {
+            let read = |host: Arc<AgentHost>| async move {
+                let store = codebot_agent_host::channels::store::store(&host);
+                (store.tasks("c1").expect("the tasks"), store.assignments("c1").expect("the assignments"))
+            };
+            host.run(read).await.expect("the host runs")
+        }
+    };
+    client.call("agent:channels:command", line("m1", "please hang")).await.expect("a message");
+    until("the turn runs", || !turns_with_any(&factory.log, "please hang").is_empty()).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while rows(&host).await.1.first().is_none_or(|item| item["state"] != "running" || item["turnId"].is_null()) {
+        assert!(Instant::now() < deadline, "the assignment does not run");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    client.call("agent:channels:command", line("m2", "also please never confirm")).await.expect("a correction");
+    let (tasks, assignments) = rows(&host).await;
+    assert_eq!((&tasks[0]["state"], &assignments[0]["state"]), (&json!("paused"), &json!("running")), "{tasks:?} {assignments:?}");
+
+    let (thread, turn, _) = turns_with_any(&factory.log, "please hang")[0].clone();
+    end_turn(&factory.newest(), &thread, &turn, None, "counted");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while rows(&host).await.1[0]["state"] != "completed" {
+        assert!(Instant::now() < deadline, "the assignment stays open: {:?}", rows(&host).await);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(rows(&host).await.0[0]["state"], "paused", "the task goes on only when the user says so");
+    assert_eq!(turns_with_any(&factory.log, "never confirm").len(), 0, "the correction ran a second time");
+
+    client.call("agent:channels:command", line("m3", "write the report")).await.expect("a new task");
+    until("the next task starts", || !turns_with_any(&factory.log, "write the report").is_empty()).await;
 }
 
 /// Sends a line in the channel "c1", waits for the turn of its agent and for the end of the work; gives the turn.
@@ -2700,6 +2885,38 @@ async fn after_a_crash_only_the_agent_that_worked_is_told_once_to_go_on() {
     let closed = "CodeBot closed before the agent finished";
     assert!(!messages.iter().any(|m| m["text"].as_str().is_some_and(|t| t.starts_with(closed))), "{chat} {messages:#?}");
     assert_eq!(modes_with(&factory.log, "automatic message from CodeBot")[..1], mode_before[..1], "the mode stays as it was");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn after_a_crash_each_chat_that_does_not_go_on_says_that_it_stopped() {
+    const CLOSED: &str = "CodeBot closed before the agent finished. Send a message to continue.";
+    let folder = tempfile::tempdir().expect("a temp folder");
+    let data = folder.path().join("userData");
+    let task = {
+        let (host, factory, mut client) = start_app(folder.path());
+        idle_main(&mut client).await;
+        client.call("agent:send-message", json!({ "agentId": "agent-1", "text": "please hang" })).await.expect("queued");
+        turn_runs(&mut client).await;
+        let input = json!({ "agentId": "agent-1", "text": "please hang in the thread", "clientMessageId": "t1" });
+        let task = client.call("agent:tasks:start", input).await.expect("thread");
+        until("the thread works", || !turns_with_any(&factory.log, "please hang in the thread").is_empty()).await;
+        restart_tick(&host, codebot_restart_guard::now_ms()).await;
+        task["id"].as_str().expect("the thread").to_string()
+    };
+    let now = codebot_restart_guard::now_ms();
+    codebot_restart_guard::plan::at_start(&data, Some(now - 60_000), now);
+    let (host, factory, mut client) = start_app(folder.path());
+    client.call("agent:list", Value::Null).await.expect("the app starts");
+    let main = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
+    let thread = client.call("agent:tasks:read", json!({ "agentId": "agent-1", "taskId": task })).await.expect("the thread");
+    let told =
+        |chat: &Value| chat["messages"].as_array().into_iter().flatten().filter(|message| message["text"] == CLOSED).count();
+    assert_eq!((told(&main), told(&thread)), (0, 1), "{main} {thread}");
+    restart_tick(&host, codebot_restart_guard::now_ms() + 60_000).await;
+    until("the main chat goes on", || !automatic_turns(&factory.log).is_empty()).await;
+    until("the turn ends", || is_idle(&host, "agent-1")).await;
+    restart_tick(&host, codebot_restart_guard::now_ms() + 120_000).await;
+    assert_eq!(automatic_turns(&factory.log).len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
