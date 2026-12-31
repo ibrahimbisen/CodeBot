@@ -1940,7 +1940,8 @@
             "avatarSeed": "uuid-000003",
             "provider": "codex",
             "model": "gpt-5",
-            "reasoningEffort": "high"
+            "reasoningEffort": "high",
+            "ownerId": "member-1"
           }
         },
         {
@@ -1959,7 +1960,8 @@
             "avatarSeed": "uuid-000007",
             "provider": "claude",
             "model": "opus",
-            "reasoningEffort": "low"
+            "reasoningEffort": "low",
+            "ownerId": "member-1"
           }
         },
         {

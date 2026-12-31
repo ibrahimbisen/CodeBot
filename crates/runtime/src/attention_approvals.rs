@@ -29,6 +29,9 @@ const TOOL_APPROVAL_METHOD: &str = "codebot/tool-approval";
 pub trait ApprovalPorts {
     /// `conversation.agentForThread(threadId)`.
     fn agent_for_thread(&mut self, thread_id: &str) -> Option<String>;
+    fn subagent_parent(&mut self, _child_thread_id: &str) -> Option<Value> {
+        None
+    }
     /// `conversation.publicThreadId(agentId, threadId)`.
     fn public_thread_id(&mut self, agent_id: &str, thread_id: &str) -> String;
     /// `approvalChatThread(agentId, threadId)`.
@@ -64,6 +67,22 @@ pub trait ApprovalPorts {
     /// call right here, before the rest of the answer runs: a caller whose follow-up work makes port calls (the card
     /// fill of [`registry::AttentionRegistry::card_fill_approve_start`]) can do it here to keep that order.
     fn tool_decided(&mut self, _decision: &Decision) {}
+}
+
+pub(crate) fn chat_owner<P: ApprovalPorts + ?Sized>(ports: &mut P, request: &Value, field: &str) -> (Option<String>, Option<Value>) {
+    let Some(thread_id) = get_string(&request["params"], field).filter(|thread| !thread.is_empty()) else { return (None, None) };
+    if let Some(agent_id) = ports.agent_for_thread(thread_id).filter(|agent| !agent.is_empty()) {
+        return (Some(agent_id), None);
+    }
+    let Some(parent) = ports.subagent_parent(thread_id) else { return (None, None) };
+    let (parent_agent, parent_thread) = (str_of(&parent, "agentId").to_string(), str_of(&parent, "threadId").to_string());
+    if ports.agent_for_thread(&parent_thread).as_deref() != Some(parent_agent.as_str()) {
+        return (None, None);
+    }
+    let mut owned = request.clone();
+    owned["params"][field] = json!(parent_thread);
+    owned["params"]["turnId"] = parent["turnId"].clone();
+    (Some(parent_agent), Some(owned))
 }
 
 /// `InactiveAttentionRequest`, `ForbiddenAttentionAnswer`, any other failure (`Error` in the TS, wrapped in
@@ -454,15 +473,13 @@ impl ApprovalRegistry {
         request: &Value,
         kind: &str,
     ) -> Result<(), String> {
+        let (agent_id, owned) = chat_owner(ports, request, "threadId");
+        let request = owned.as_ref().unwrap_or(request);
         let params = &request["params"];
         let thread_id = get_string(params, "threadId").map(str::to_string);
         let turn_id = get_string(params, "turnId")
             .map(str::to_string)
             .or_else(|| (kind == "file-change").then(|| id_text(&request["id"])));
-        let agent_id = match thread_id.as_deref().filter(|t| !t.is_empty()) {
-            Some(thread) => ports.agent_for_thread(thread),
-            None => None,
-        };
         let (Some(thread_id), Some(turn_id), Some(agent_id)) = (
             thread_id.filter(|t| !t.is_empty()),
             turn_id.filter(|t| !t.is_empty()),
@@ -506,12 +523,10 @@ impl ApprovalRegistry {
         client: &str,
         request: &Value,
     ) -> Result<(), String> {
+        let (agent_id, owned) = chat_owner(ports, request, "conversationId");
+        let request = owned.as_ref().unwrap_or(request);
         let params = &request["params"];
         let thread_id = get_string(params, "conversationId").map(str::to_string);
-        let agent_id = match thread_id.as_deref().filter(|t| !t.is_empty()) {
-            Some(thread) => ports.agent_for_thread(thread),
-            None => None,
-        };
         let (Some(thread_id), Some(agent_id)) = (
             thread_id.filter(|t| !t.is_empty()),
             agent_id.filter(|a| !a.is_empty()),

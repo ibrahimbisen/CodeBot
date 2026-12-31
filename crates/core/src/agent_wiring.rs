@@ -178,6 +178,10 @@ impl ProjectContextSource for AppProjectContexts {
     fn ready(&self) -> bool {
         self.0.is_ready()
     }
+
+    fn loading(&self) -> bool {
+        self.0.is_loading()
+    }
 }
 
 /// `context.agentEnvironment(process.env, git)`: `{ ...agentDisplayEnvironment(process.platform),

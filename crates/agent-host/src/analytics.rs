@@ -417,8 +417,16 @@ pub fn read_usage_report(db: &codebot_db::store::CodeBotDb, raw: &Value) -> Agen
     let range_start = iso(start - DAY_MS);
     let range_end = iso(end + 2 * DAY_MS);
     let agent_filter = input.agent_id.as_deref();
-    let records = read_range(db, "agent_usage_records", agent_filter, &range_start, &range_end)?;
-    let activity = read_range(db, "agent_usage_activity", agent_filter, &range_start, &range_end)?;
+    let shown: Option<HashSet<String>> = crate::reads::optional_agent_ids(raw.get("agentIds"))?.map(|ids| ids.into_iter().collect());
+    let read = |table: &str| -> AgentResult<Vec<UsageRow>> {
+        let mut rows = read_range(db, table, agent_filter, &range_start, &range_end)?;
+        if let Some(shown) = &shown {
+            rows.retain(|row| shown.contains(&row.agent_id));
+        }
+        Ok(rows)
+    };
+    let records = read("agent_usage_records")?;
+    let activity = read("agent_usage_activity")?;
     let mut state = Report::new(zone, start, end);
 
     for row in &records {
@@ -493,7 +501,7 @@ pub fn read_usage_report(db: &codebot_db::store::CodeBotDb, raw: &Value) -> Agen
     let mut skills: Vec<Skill> = Vec::new();
     let mut skill_index: HashMap<String, usize> = HashMap::new();
     let mut skill_tokens: i64 = 0;
-    for row in read_range(db, "agent_usage_skill_loads", agent_filter, &range_start, &range_end)? {
+    for row in read("agent_usage_skill_loads")? {
         if !day_index.contains_key(&dates.date_of(&row.occurred_at)?) {
             continue;
         }

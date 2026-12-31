@@ -87,6 +87,7 @@ impl TeamAgentApi for Chat {
                 json!([skill("works"), broken])
             }
             "agent:send-message" => json!({ "messageId": "m-1", "deliveries": [] }),
+            "agent:create-routine" | "agent:update-routine" | "agent:channel-routines:create" | "agent:channel-routines:update" => routine("later", once()),
             _ => Value::Null,
         };
         Box::pin(async move { Ok(answer) })
@@ -94,9 +95,14 @@ impl TeamAgentApi for Chat {
     fn call_as<'a>(&'a self, channel: &'a str, payload: Value, _: &'a Caller) -> Answer<'a, Value> {
         self.call(channel, payload)
     }
-    /// The channel `c-1` has only the agent `secret`; every other one has `open`.
+    /// The channel `c-1` has only the agent `secret`, `c-3` only `own`; every other one has `open`.
     fn channels<'a>(&'a self, op: &'a str, id: Value, _: &'a Caller) -> Answer<'a, Value> {
-        let channel = if op == "get" { json!({ "id": id, "members": [{ "agentId": if id == "c-1" { "secret" } else { "open" } }] }) } else { Value::Null };
+        let agent = match id.as_str() {
+            Some("c-1") => "secret",
+            Some("c-3") => "own",
+            _ => "open",
+        };
+        let channel = if op == "get" { json!({ "id": id, "members": [{ "agentId": agent }] }) } else { Value::Null };
         Box::pin(async move { Ok(channel) })
     }
     fn agent_for_request(&self, id: Value) -> BoxFuture<'_, Option<String>> {
@@ -1132,7 +1138,7 @@ async fn a_change_of_the_run_place_needs_manage() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_routine_that_runs_once_needs_manage_or_a_channel_they_see() {
+async fn a_routine_that_runs_once_needs_manage_on_the_agents_that_run_it() {
     let folder = tempfile::tempdir().expect("a folder");
     let world = world(folder.path()).await;
     let [list, create, update] = ["list", "create", "update"].map(|action| format!("/v1/routines-once/{action}"));
@@ -1150,7 +1156,10 @@ async fn a_routine_that_runs_once_needs_manage_or_a_channel_they_see() {
     assert_eq!(world.member.post(&create, new("channel", "c-1")).await.0, 404, "not a channel they see");
     assert_eq!(world.member.post(&update, change("channel", "c-1")).await.0, 404);
     assert_eq!(world.member.post(&list, json!({ "owner": owner("channel", "c-1") })).await.0, 404);
+    assert_eq!(world.member.post(&create, new("channel", "c-2")).await.0, 403);
+    assert_eq!(world.member.post(&update, change("channel", "c-2")).await.0, 403);
     assert_eq!(world.count(), 0);
+    assert_eq!(world.member.post(&list, json!({ "owner": owner("channel", "c-2") })).await.0, 200);
 
     let (status, seen) = world.member.post(&list, json!({ "owner": owner("agent", "seen") })).await;
     assert_eq!((status, seen["routines"].as_array().map(Vec::len), &seen["routines"][0]["id"]), (200, Some(1), &json!("later")));
@@ -1159,7 +1168,7 @@ async fn a_routine_that_runs_once_needs_manage_or_a_channel_they_see() {
     assert_eq!((&made["agentId"], &made["schedule"]["kind"]), (&json!("own"), &json!("once")));
     assert_eq!(world.member.post(&update, change("agent", "own")).await.0, 200);
     assert_eq!(world.last("agent:update-routine"), json!({ "agentId": "own", "routineId": "later", "active": false }));
-    for (peer, channel) in [(&world.member, "c-2"), (&world.owner, "c-1")] {
+    for (peer, channel) in [(&world.member, "c-3"), (&world.owner, "c-1"), (&world.owner, "c-2")] {
         assert_eq!(peer.post(&create, new("channel", channel)).await.0, 201);
         assert_eq!(world.last("agent:channel-routines:create")["channelId"], channel);
         assert_eq!(peer.post(&update, change("channel", channel)).await.0, 200);

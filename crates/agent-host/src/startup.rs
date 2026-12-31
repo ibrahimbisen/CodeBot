@@ -39,6 +39,8 @@ pub fn is_account_home(path: &Path) -> bool {
 /// `PLAN_CONTINUATION_LIMIT`.
 const PLAN_CONTINUATION_LIMIT: u32 = 5;
 
+const LONGEST_WAIT_FOR_PROJECTS: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// `new AgentLifecycleFailed({ operation, cause })`: the cause is what the app shows (`runCauseEffect`); the
 /// operation goes to the log.
 fn failed(operation: &'static str) -> impl FnOnce(AgentError) -> AgentError {
@@ -69,6 +71,7 @@ pub async fn ready(host: &Arc<AgentHost>) {
 /// `AgentService.initialize(options)`. Runs on the agent thread.
 pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
     host.set_stopping(false);
+    crate::tools::api_keys::hide_saved_keys(host);
     let store = host.store().map_err(failed("initialize agent store"))?;
     // `routines.reconcileDelivery` and `routines.stateChanged` for the mailbox sync.
     crate::routines::install(host);
@@ -89,8 +92,10 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
         .map_err(|error| failed("initialize plan continuation")(AgentError::new(error.message)))?;
     // `recover agent state`: `#boot.recoverPersistedTurns()`; the routines' `pauseForAgentsHiddenBeforeWork` and
     // `skipMissed` are REV-BD's.
+    let handoffs = crate::usage_handoff::end_after_restart(host);
     crate::restart_resume::before_recovery(host);
     crate::engine_routes::boot::recover_persisted_turns(host).await.map_err(failed("recover agent state"))?;
+    crate::usage_handoff::tell_after_restart(host, handoffs);
     if let Err(error) = crate::cut_turns::tell(host) {
         tracing::error!(error = %error.message, "The chats could not say which turns ended with the app.");
     }
@@ -107,6 +112,7 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
     if let Err(error) = crate::routines::recover(host) {
         tracing::error!(error = %error.message, "The overdue routines could not be settled at the start.");
     }
+    crate::engine_routes::workspace::wait_for_projects(host, LONGEST_WAIT_FOR_PROJECTS).await;
     host.providers().start().await.map_err(|error| failed("start providers")(AgentError::from(error)))?;
     // `managedSkills.syncAll(store.list())` and the other 2 built-in skills: installs the missing ones for the agents that
     // exist; a skill file that has no ownership marker is kept. A failure is logged inside, the start goes on.
