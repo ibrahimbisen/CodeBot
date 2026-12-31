@@ -114,6 +114,7 @@ pub struct CompactionOptions {
     pub timeout_ms: Option<f64>,
     /// `cacheExpiryDelayMs` (test hook of the cache-expiry timer).
     pub cache_expiry_delay_ms: Option<f64>,
+    pub usage_change_delay_ms: Option<f64>,
 }
 
 /// `AgentContextState["usage"]`.
@@ -309,6 +310,7 @@ struct Config {
     retry_timeout_ms: f64,
     grace_ms: f64,
     timeout_ms: f64,
+    usage_change_delay_ms: f64,
 }
 
 struct State {
@@ -486,7 +488,7 @@ impl State {
         if self.host.is_stopping() || self.usage_timer.is_some() {
             return;
         }
-        let due = self.now + timer_delay_ms(USAGE_CHANGE_DELAY_MS as f64);
+        let due = self.now + timer_delay_ms(self.config.usage_change_delay_ms);
         self.usage_timer = Some(self.timers.add(due, TimerKind::UsageChange));
     }
 
@@ -1100,6 +1102,7 @@ impl CompactionRunner {
             run_timeout_ms: timeout_ms * CONTEXT_COMPACTION_RUN_FACTOR as f64,
             retry_timeout_ms: timeout_ms * CONTEXT_COMPACTION_RETRY_FACTOR as f64,
             grace_ms: (timeout_ms / 4.0).ceil(),
+            usage_change_delay_ms: options.usage_change_delay_ms.unwrap_or(USAGE_CHANGE_DELAY_MS as f64),
         });
         let state = State::new(host.clone(), config.clone(), &options);
         CompactionRunner(Arc::new(Shared {

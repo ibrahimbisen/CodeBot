@@ -22,6 +22,7 @@ import {
 import { useText } from "@codebot/ui/text";
 import { createEffect, createMemo, createSignal, flush, untrack } from "solid-js";
 import { useI18n } from "../../i18n-context";
+import { pollWhileVisible } from "../../poll-while-visible";
 import { machinePreference, newAgentComputerChoice, setNewAgentComputerChoice } from "../servers/machine-preferences";
 import { isGuestChatServer, serverSupportsCapability } from "../servers/server-capabilities";
 import { useServerSelection } from "../servers/server-selection";
@@ -103,10 +104,10 @@ export function createAgentComputer(deps: {
           () => undefined,
         );
       refresh();
-      const timer = setInterval(refresh, PREVIEW_REFRESH_MS);
+      const stop = pollWhileVisible(refresh, PREVIEW_REFRESH_MS);
       return () => {
         current = false;
-        clearInterval(timer);
+        stop();
       };
     },
   );

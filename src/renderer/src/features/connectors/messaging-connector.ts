@@ -24,6 +24,7 @@ import type { TelegramChatPlace } from "@codebot/ui/features/settings/TelegramIn
 import { currentText } from "@codebot/ui/text";
 import { createSignal, createStore, untrack } from "solid-js";
 import { desktopAnalytics } from "../../analytics";
+import { pollWhileVisible } from "../../poll-while-visible";
 import {
   type ConnectorAnalyticsAction,
   type ConnectorController,
@@ -289,8 +290,7 @@ export function createMessagingConnector(
     watch: () => {
       requested = new Set();
       reload();
-      const timer = setInterval(reload, POLL_MS);
-      return () => clearInterval(timer);
+      return pollWhileVisible(reload, POLL_MS);
     },
   };
 

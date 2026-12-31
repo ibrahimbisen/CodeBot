@@ -1999,6 +1999,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tower",
+ "tracing",
  "unicode-normalization",
  "url",
  "uuid",

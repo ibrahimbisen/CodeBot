@@ -407,6 +407,26 @@ impl<S: ConversationStore> ConversationRuntime<S> {
         thread_id.is_some_and(|t| self.cache.has_execution(t))
     }
 
+    pub fn snapshot_of_message(&mut self, agent_id: &str, thread_id: &str, message_id: &str) -> Res<Value> {
+        let public = self.registry.public_thread_for(thread_id).unwrap_or(thread_id);
+        let live = match self.cache.execution_snapshot(public) {
+            Some(execution) => {
+                Some(execution).filter(|_| self.cache.execution_has_cache(public) && s_of(execution, "agentId") == Some(agent_id))
+            }
+            None => self.cache.agent_snapshot(agent_id).filter(|cached| [Some(thread_id), Some(public)].contains(&s_of(cached, "threadId"))),
+        };
+        if let Some(fields) = live.and_then(Value::as_object) {
+            let kept = fields.iter().map(|(key, value)| {
+                let messages = value.as_array().filter(|_| key == "messages").map(|messages| {
+                    messages.iter().filter(|message| s_of(message, "id") == Some(message_id)).cloned().collect::<Vec<_>>()
+                });
+                (key.clone(), messages.map_or_else(|| value.clone(), Value::Array))
+            });
+            return Ok(Value::Object(kept.collect()));
+        }
+        self.ensure_snapshot(agent_id, Some(thread_id))
+    }
+
     /// `ensureSnapshot(agentId, threadId)`.
     pub fn ensure_snapshot(&mut self, agent_id: &str, thread_id: Option<&str>) -> Res<Value> {
         let public_id = thread_id.map(|t| self.registry.public_thread_for(t).unwrap_or(t).to_string());

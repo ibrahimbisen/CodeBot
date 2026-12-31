@@ -4,7 +4,7 @@ use super::file::{
 };
 use super::scope::{TaskScope, within};
 use super::text::decode_live_text;
-use super::types::{AppPage, LiveDav, Session, Status, StatusListener, TryLive};
+use super::types::{AppPage, HIDDEN_POLL, LiveDav, Session, Status, StatusListener, TryLive};
 use crate::dav::{Failure, LiveFile, MAX_FILE_BYTES, Reason, phase_of_failure};
 use crate::js;
 use async_trait::async_trait;
@@ -274,7 +274,7 @@ impl Session for AppSession {
         self.0.scope.spawn(async move {
             loop {
                 inner.tick().await;
-                tokio::time::sleep(inner.poll).await;
+                inner.until_next_check().await;
             }
         });
     }
@@ -520,6 +520,20 @@ impl Inner {
             load
         };
         self.show(load);
+    }
+
+    async fn until_next_check(&self) {
+        let checked = tokio::time::Instant::now();
+        loop {
+            tokio::time::sleep(self.poll).await;
+            let unsaved = {
+                let state = self.lock();
+                state.can_edit && !state.unreadable && state.unsaved()
+            };
+            if checked.elapsed() >= HIDDEN_POLL || unsaved || !self.page.hidden().await {
+                return;
+            }
+        }
     }
 
     async fn tick(self: &Arc<Self>) {

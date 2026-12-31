@@ -1,0 +1,536 @@
+[
+  {
+    "event": {
+      "type": "conversation",
+      "snapshot": {
+        "agentId": "a1",
+        "threadId": "th-a1",
+        "activeTurnId": null,
+        "revision": 1,
+        "messages": [
+          {
+            "id": "m1",
+            "turnId": "t1",
+            "author": "assistant",
+            "text": "Hello",
+            "status": "completed"
+          },
+          {
+            "id": "m2",
+            "turnId": "t1",
+            "author": "assistant",
+            "text": "Grüße 👋 \"quoted\"\nline",
+            "status": "completed"
+          },
+          {
+            "id": "m3",
+            "turnId": "t1",
+            "author": "assistant",
+            "text": "Three",
+            "status": "completed"
+          }
+        ]
+      }
+    },
+    "changes": {
+      "type": "conversation-changes",
+      "base": null,
+      "state": "9a519db2c0c7a8d9fa77115d71c7a1f4",
+      "event": {
+        "type": "conversation",
+        "snapshot": {
+          "agentId": "a1",
+          "threadId": "th-a1",
+          "activeTurnId": null,
+          "revision": 1,
+          "messages": []
+        }
+      },
+      "messages": [
+        {
+          "id": "m1",
+          "turnId": "t1",
+          "author": "assistant",
+          "text": "Hello",
+          "status": "completed"
+        },
+        {
+          "id": "m2",
+          "turnId": "t1",
+          "author": "assistant",
+          "text": "Grüße 👋 \"quoted\"\nline",
+          "status": "completed"
+        },
+        {
+          "id": "m3",
+          "turnId": "t1",
+          "author": "assistant",
+          "text": "Three",
+          "status": "completed"
+        }
+      ]
+    }
+  },
+  {
+    "event": {
+      "type": "conversation",
+      "snapshot": {
+        "agentId": "a1",
+        "threadId": "th-a1",
+        "activeTurnId": null,
+        "revision": 2,
+        "messages": [
+          {
+            "id": "m2",
+            "turnId": "t1",
+            "author": "assistant",
+            "text": "Grüße 👋 \"quoted\"\nline",
+            "status": "completed"
+          },
+          {
+            "id": "m3",
+            "turnId": "t1",
+            "author": "assistant",
+            "text": "Three",
+            "status": "completed"
+          },
+          {
+            "id": "m4",
+            "turnId": "t1",
+            "author": "assistant",
+            "text": "Four",
+            "status": "completed"
+          }
+        ]
+      }
+    },
+    "changes": {
+      "type": "conversation-changes",
+      "base": "9a519db2c0c7a8d9fa77115d71c7a1f4",
+      "state": "81e283741ccdb2fd44485eb3a1a172d0",
+      "event": {
+        "type": "conversation",
+        "snapshot": {
+          "agentId": "a1",
+          "threadId": "th-a1",
+          "activeTurnId": null,
+          "revision": 2,
+          "messages": []
+        }
+      },
+      "messages": [
+        [
+          1,
+          2
+        ],
+        {
+          "id": "m4",
+          "turnId": "t1",
+          "author": "assistant",
+          "text": "Four",
+          "status": "completed"
+        }
+      ]
+    }
+  },
+  {
+    "event": {
+      "type": "conversation",
+      "snapshot": {
+        "agentId": "a2",
+        "threadId": "th-a2",
+        "activeTurnId": null,
+        "revision": 1,
+        "messages": [
+          {
+            "id": "m1",
+            "turnId": "t1",
+            "author": "assistant",
+            "text": "Hello",
+            "status": "completed"
+          }
+        ]
+      }
+    },
+    "changes": {
+      "type": "conversation-changes",
+      "base": null,
+      "state": "e0a008ad2c6184c13c8d5f5591c8f469",
+      "event": {
+        "type": "conversation",
+        "snapshot": {
+          "agentId": "a2",
+          "threadId": "th-a2",
+          "activeTurnId": null,
+          "revision": 1,
+          "messages": []
+        }
+      },
+      "messages": [
+        {
+          "id": "m1",
+          "turnId": "t1",
+          "author": "assistant",
+          "text": "Hello",
+          "status": "completed"
+        }
+      ]
+    }
+  },
+  {
+    "event": {
+      "type": "conversation",
+      "snapshot": {
+        "agentId": "a1",
+        "threadId": "th-a1",
+        "activeTurnId": null,
+        "revision": 3,
+        "messages": [
+          {
+            "id": "m2",
+            "turnId": "t1",
+            "author": "assistant",
+            "text": "Grüße 👋 \"quoted\"\nline",
+            "status": "completed"
+          },
+          {
+            "id": "m3",
+            "turnId": "t1",
+            "author": "assistant",
+            "text": "Three, changed",
+            "status": "completed"
+          },
+          {
+            "id": "m4",
+            "turnId": "t1",
+            "author": "assistant",
+            "text": "Four",
+            "status": "completed"
+          }
+        ]
+      }
+    },
+    "changes": {
+      "type": "conversation-changes",
+      "base": "81e283741ccdb2fd44485eb3a1a172d0",
+      "state": "53d66156da28e42cd553831efbe25656",
+      "event": {
+        "type": "conversation",
+        "snapshot": {
+          "agentId": "a1",
+          "threadId": "th-a1",
+          "activeTurnId": null,
+          "revision": 3,
+          "messages": []
+        }
+      },
+      "messages": [
+        [
+          0,
+          1
+        ],
+        {
+          "id": "m3",
+          "turnId": "t1",
+          "author": "assistant",
+          "text": "Three, changed",
+          "status": "completed"
+        },
+        [
+          2,
+          1
+        ]
+      ]
+    }
+  },
+  {
+    "event": {
+      "type": "agents-changed",
+      "agents": [
+        {
+          "id": "a1",
+          "name": "A1",
+          "preview": "x"
+        },
+        {
+          "id": "a2",
+          "name": "A2",
+          "preview": "y"
+        }
+      ]
+    },
+    "changes": {
+      "type": "conversation-changes",
+      "base": null,
+      "state": "b76a1148d69695b16a0878420595699c",
+      "event": {
+        "type": "agents-changed",
+        "agents": []
+      },
+      "messages": [
+        {
+          "id": "a1",
+          "name": "A1",
+          "preview": "x"
+        },
+        {
+          "id": "a2",
+          "name": "A2",
+          "preview": "y"
+        }
+      ]
+    }
+  },
+  {
+    "event": {
+      "type": "agent-task-conversation",
+      "taskId": "task-1",
+      "snapshot": {
+        "agentId": "a1",
+        "messages": [
+          {
+            "id": "m1",
+            "turnId": "t1",
+            "author": "assistant",
+            "text": "Hello",
+            "status": "completed"
+          },
+          {
+            "id": "m2",
+            "turnId": "t1",
+            "author": "assistant",
+            "text": "Grüße 👋 \"quoted\"\nline",
+            "status": "completed"
+          }
+        ]
+      }
+    },
+    "changes": {
+      "type": "conversation-changes",
+      "base": null,
+      "state": "c2ff1483bbfc767f9c05aa64c1ae5292",
+      "event": {
+        "type": "agent-task-conversation",
+        "taskId": "task-1",
+        "snapshot": {
+          "agentId": "a1",
+          "messages": []
+        }
+      },
+      "messages": [
+        {
+          "id": "m1",
+          "turnId": "t1",
+          "author": "assistant",
+          "text": "Hello",
+          "status": "completed"
+        },
+        {
+          "id": "m2",
+          "turnId": "t1",
+          "author": "assistant",
+          "text": "Grüße 👋 \"quoted\"\nline",
+          "status": "completed"
+        }
+      ]
+    }
+  },
+  {
+    "event": {
+      "type": "agents-changed",
+      "agents": [
+        {
+          "id": "a1",
+          "name": "A1",
+          "preview": "new"
+        },
+        {
+          "id": "a2",
+          "name": "A2",
+          "preview": "y"
+        }
+      ]
+    },
+    "changes": {
+      "type": "conversation-changes",
+      "base": "b76a1148d69695b16a0878420595699c",
+      "state": "72c5fe8048812d5eb861be0e1409cecb",
+      "event": {
+        "type": "agents-changed",
+        "agents": []
+      },
+      "messages": [
+        {
+          "id": "a1",
+          "name": "A1",
+          "preview": "new"
+        },
+        [
+          1,
+          1
+        ]
+      ]
+    }
+  },
+  {
+    "event": {
+      "type": "conversation",
+      "snapshot": {
+        "agentId": "a1",
+        "threadId": "th-a1",
+        "activeTurnId": null,
+        "revision": 4,
+        "messages": [
+          {
+            "id": "m4",
+            "turnId": "t1",
+            "author": "assistant",
+            "text": "Four",
+            "status": "completed"
+          },
+          {
+            "id": "m2",
+            "turnId": "t1",
+            "author": "assistant",
+            "text": "Grüße 👋 \"quoted\"\nline",
+            "status": "completed"
+          }
+        ]
+      }
+    },
+    "changes": {
+      "type": "conversation-changes",
+      "base": "53d66156da28e42cd553831efbe25656",
+      "state": "024d35396312bba5261b78747d98c721",
+      "event": {
+        "type": "conversation",
+        "snapshot": {
+          "agentId": "a1",
+          "threadId": "th-a1",
+          "activeTurnId": null,
+          "revision": 4,
+          "messages": []
+        }
+      },
+      "messages": [
+        [
+          2,
+          1
+        ],
+        [
+          0,
+          1
+        ]
+      ]
+    }
+  },
+  {
+    "event": {
+      "type": "agent-task-conversation",
+      "taskId": "task-1",
+      "snapshot": {
+        "agentId": "a1",
+        "messages": [
+          {
+            "id": "m2",
+            "turnId": "t1",
+            "author": "assistant",
+            "text": "Grüße 👋 \"quoted\"\nline",
+            "status": "completed"
+          }
+        ]
+      }
+    },
+    "changes": {
+      "type": "conversation-changes",
+      "base": "c2ff1483bbfc767f9c05aa64c1ae5292",
+      "state": "480c3213cfbedcf43fa43876a8e83a79",
+      "event": {
+        "type": "agent-task-conversation",
+        "taskId": "task-1",
+        "snapshot": {
+          "agentId": "a1",
+          "messages": []
+        }
+      },
+      "messages": [
+        [
+          1,
+          1
+        ]
+      ]
+    }
+  },
+  {
+    "event": {
+      "type": "conversation",
+      "snapshot": {
+        "agentId": "a1",
+        "threadId": "th-a1",
+        "activeTurnId": null,
+        "revision": 5,
+        "messages": []
+      }
+    },
+    "changes": {
+      "type": "conversation-changes",
+      "base": "024d35396312bba5261b78747d98c721",
+      "state": "2a805c9cc0640d539b1d75596c1c5c71",
+      "event": {
+        "type": "conversation",
+        "snapshot": {
+          "agentId": "a1",
+          "threadId": "th-a1",
+          "activeTurnId": null,
+          "revision": 5,
+          "messages": []
+        }
+      },
+      "messages": []
+    }
+  },
+  {
+    "event": {
+      "type": "conversation",
+      "snapshot": {
+        "agentId": "a1",
+        "threadId": "th-a1",
+        "activeTurnId": null,
+        "revision": 6,
+        "messages": [
+          {
+            "id": "m1",
+            "turnId": "t1",
+            "author": "assistant",
+            "text": "Hello",
+            "status": "completed"
+          }
+        ]
+      }
+    },
+    "changes": {
+      "type": "conversation-changes",
+      "base": "2a805c9cc0640d539b1d75596c1c5c71",
+      "state": "0b6558d020d54233dacec5e4f0b3acdf",
+      "event": {
+        "type": "conversation",
+        "snapshot": {
+          "agentId": "a1",
+          "threadId": "th-a1",
+          "activeTurnId": null,
+          "revision": 6,
+          "messages": []
+        }
+      },
+      "messages": [
+        {
+          "id": "m1",
+          "turnId": "t1",
+          "author": "assistant",
+          "text": "Hello",
+          "status": "completed"
+        }
+      ]
+    }
+  }
+]

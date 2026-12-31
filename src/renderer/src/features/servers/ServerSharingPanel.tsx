@@ -38,6 +38,7 @@ import {
 import { ProviderCodeLoginDialog } from "@codebot/ui/components/ProviderCodeLoginDialog";
 import { useText } from "@codebot/ui/text";
 import { createEffect, createSignal, For, onCleanup, onSettled, Show, untrack } from "solid-js";
+import { pollWhileVisible } from "../../poll-while-visible";
 
 export type ServerSharingCalls = CodeBotDesktopApi["hostBorrow"];
 export type ServerSharingSignIn = Pick<
@@ -126,17 +127,16 @@ export function ServerSharingPanel(props: {
     },
   );
 
-  onSettled(() => {
-    const timer = window.setInterval(
+  onSettled(() =>
+    pollWhileVisible(
       () =>
         load(
           untrack(() => props.serverId),
           untrack(() => props.admin),
         ),
       POLL_MS,
-    );
-    return () => window.clearInterval(timer);
-  });
+    ),
+  );
 
   function saveSettings(change: Partial<HostBorrowSettings>): void {
     const current = overview()?.settings;
