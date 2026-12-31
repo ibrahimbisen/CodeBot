@@ -22,6 +22,9 @@ pub mod kinds;
 pub mod limits;
 pub mod local_server;
 pub mod paths;
+#[cfg(all(test, unix))]
+#[path = "../../bridge/tests/support/executable.rs"]
+mod test_executable;
 pub mod text;
 pub mod watch;
 

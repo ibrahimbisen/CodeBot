@@ -616,12 +616,10 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_second_try_pushes_the_commit_of_the_first_try() {
-        use std::os::unix::fs::PermissionsExt;
         let project = project();
         let hook = project.root.join(".git/hooks/pre-push");
         std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-        std::fs::write(&hook, "#!/bin/sh\necho 'the tests fail' >&2\nexit 1\n").unwrap();
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_executable::write(&hook, "#!/bin/sh\necho 'the tests fail' >&2\nexit 1\n");
         std::fs::write(project.root.join("a.txt"), "two\n").unwrap();
         assert_eq!(
             text(run(&project, Some("fix/one")).await),

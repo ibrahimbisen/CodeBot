@@ -1,5 +1,8 @@
 //! The agents' browser tools (`BrowserApp::handle_agent_tool`) and the secure sign-in on real pages in the pinned test
 //! Chrome. Local pages only; never the person's browser or profile.
+#[cfg(unix)]
+#[path = "../../bridge/tests/support/executable.rs"]
+mod executable;
 mod common;
 use codebot_browser::app::agent::AgentToolCall;
 use codebot_browser::app::forms::{CardSecret, CardVault};
@@ -630,8 +633,7 @@ async fn a_saved_card_is_filled_after_the_owner_agreed_and_stays_hidden() {
     };
     let root = temp_dir("agent-card");
     let program = root.join("browser");
-    std::fs::write(&program, format!("#!/bin/sh\nexec '{}' --ignore-certificate-errors \"$@\"\n", browser.display())).unwrap();
-    std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    executable::write(&program, format!("#!/bin/sh\nexec '{}' --ignore-certificate-errors \"$@\"\n", browser.display()));
     let mut settings = config(&root);
     settings.env.insert("CODEBOT_CHROME_PATH".into(), program.display().to_string());
     let agent = Agent::start_with(root, settings, Site::start(Some(self_signed())).await).await;
