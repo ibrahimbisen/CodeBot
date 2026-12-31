@@ -13,6 +13,7 @@ use codebot_agent_host::{AgentHost, AgentHostConfig};
 use codebot_app_services::AppServices;
 use codebot_db::endpoints::MainDb;
 use codebot_runtime::agent_client::Capabilities;
+use codebot_runtime::conversation_runtime::Target;
 use serde_json::{Map, Value, json};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -436,6 +437,45 @@ async fn going_back_while_the_agent_works_stops_only_the_main_turn() {
     assert!(sent.contains("The logs are clean."), "{sent}");
 }
 
+async fn goes_back_past_a_turn_that_the_chat_does_not_show(started: bool) {
+    let folder = tempfile::tempdir().unwrap();
+    let (chat, script) = fake_chat(folder.path(), "claude").await;
+    chat.ask("m1", "one", 20).await;
+    chat.hang("m2", None).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while started && chat.host.turns().turn_started_at("turn-2").is_none() {
+        assert!(Instant::now() < deadline, "the turn does not start");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let target = Target::Agent(chat.agent.clone());
+    let hidden = chat.host.run(move |host| async move {
+        host.conversation().with(&host, |runtime| {
+            runtime.edit_snapshot(&target, |live| live["activeTurnId"] = Value::Null);
+            runtime.emit_conversation(&target, None, None)
+        })
+    });
+    hidden.await.unwrap().unwrap().unwrap();
+    let state = chat.state(Some(chat.id_of("hang here").await)).await;
+    assert_eq!(state["offer"]["working"], true, "{state}");
+    chat.go_back("hang here").await.unwrap();
+    let stops = script.named("turn/interrupt");
+    assert_eq!(stops.len(), 1, "{stops:?}");
+    assert_eq!((&stops[0]["turnId"], &stops[0]["keepsBackgroundWork"]), (&json!("turn-2"), &json!(true)));
+    assert_eq!(chat.texts().await, ["one", "answer of turn-1"]);
+    chat.ask("m3", "three", 20).await;
+    assert_eq!(chat.texts().await, ["one", "answer of turn-1", "three", "answer of turn-3"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn going_back_stops_a_new_turn_that_the_chat_does_not_show() {
+    goes_back_past_a_turn_that_the_chat_does_not_show(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn going_back_stops_a_started_turn_that_the_chat_does_not_show() {
+    goes_back_past_a_turn_that_the_chat_does_not_show(true).await;
+}
+
 fn asks_both_waiting_messages(script: &Script) {
     let asked: Vec<String> = script.asked().iter().map(|params| params["input"].to_string()).collect();
     assert_eq!(asked.len(), 3, "{asked:?}");
@@ -506,6 +546,7 @@ async fn an_undo_gives_the_waiting_messages_back_once() {
     let done = chat.go_back("hang here").await.unwrap();
     assert_eq!(chat.texts().await, ["one", "answer of turn-1"]);
     assert_eq!(script.asked().len(), 2);
+    assert_eq!(script.named("turn/interrupt").len(), 1);
 
     chat.undo(done["rewindId"].as_str().unwrap()).await.unwrap();
     chat.until("both waiting messages", 30, |snapshot| rests(snapshot) && answers(snapshot).len() == 2).await;

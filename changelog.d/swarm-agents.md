@@ -28,3 +28,4 @@
   because an agent program ended, the error says how it ended and shows its last output.
 - A message right after an agent program crashed starts the program again, and does not show an error.
 - "Go back to here" uses the present state of a message, also right after its turn started.
+- "Go back to here" always stops the running work first, also right after the message was sent.
