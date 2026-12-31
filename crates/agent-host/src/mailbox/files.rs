@@ -32,6 +32,8 @@ const PATH_LIMIT: usize = 4_096;
 const ATTACHMENT_NAME_LIMIT: usize = 255;
 const MIME_TYPE_LIMIT: usize = 255;
 const TRANSFER_MANIFEST_FILE: &str = ".codebot-transfer.json";
+const UNFINISHED_TRANSFER_PREFIX: &str = ".tmp-";
+const GENERATED_FOLDER: &str = "generated";
 const HELD_TRANSFER_WAITS_MS: [u64; 7] = [10, 50, 100, 250, 500, 1000, 1000];
 const HEIF_HEADER_BYTES: usize = 64;
 const HEIF_BRANDS: [&[u8; 4]; 9] = [b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"mif2", b"msf1"];
@@ -109,6 +111,17 @@ pub fn rm(path: &Path) -> FileResult<()> {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(io(error, "rm", path)),
+    }
+}
+
+fn remove_folder_with_manifest_only(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    let names: Vec<_> = entries.map(|entry| entry.map(|entry| entry.file_name())).collect();
+    if !names.iter().all(|name| name.as_ref().is_ok_and(|name| name == TRANSFER_MANIFEST_FILE)) {
+        return;
+    }
+    if rm(&folder.join(TRANSFER_MANIFEST_FILE)).is_ok() {
+        let _ = std::fs::remove_dir(folder);
     }
 }
 
@@ -411,6 +424,33 @@ impl AttachmentFiles {
         std::fs::symlink_metadata(&candidate).ok().filter(std::fs::Metadata::is_file).map(|_| shown(&candidate))
     }
 
+    pub fn remove_managed_file(&self, path: &Path) -> FileResult<()> {
+        rm(path)?;
+        if let Some(folder) = path.parent().filter(|folder| self.is_folder_of_one_transfer(folder)) {
+            remove_folder_with_manifest_only(folder);
+        }
+        Ok(())
+    }
+
+    fn is_folder_of_one_transfer(&self, folder: &Path) -> bool {
+        let (Some(name), Some(Ok(parent))) = (folder.file_name(), folder.parent().map(std::fs::canonicalize)) else { return false };
+        self.transfer_roots().filter_map(|root| std::fs::canonicalize(root).ok()).any(|root| {
+            (parent == root && name != GENERATED_FOLDER && !name.to_string_lossy().starts_with('.')) || parent == root.join(GENERATED_FOLDER)
+        })
+    }
+
+    pub fn remove_unfinished_transfers(&self, older_than: std::time::Duration) {
+        let Ok(entries) = std::fs::read_dir(&self.transfers_root) else { return };
+        for entry in entries.flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with(UNFINISHED_TRANSFER_PREFIX)) {
+            let age = entry.metadata().ok().and_then(|info| info.modified().ok()).and_then(|modified| modified.elapsed().ok());
+            if age.is_some_and(|age| age >= older_than)
+                && let Err(error) = rm(&entry.path())
+            {
+                tracing::warn!(error = %error.message, "The files of an unfinished send could not be removed.");
+            }
+        }
+    }
+
     /// `remove(path)`.
     pub fn remove(&self, path: &Path) -> FileResult<()> {
         rm(path)
@@ -543,7 +583,7 @@ impl AttachmentFiles {
             return Ok(Vec::new());
         }
         let inspected: Vec<(PathBuf, u64)> = source_paths.iter().map(|path| inspect_source(path)).collect::<FileResult<_>>()?;
-        let temporary = self.transfers_root.join(format!(".tmp-{transfer_id}"));
+        let temporary = self.transfers_root.join(format!("{UNFINISHED_TRANSFER_PREFIX}{transfer_id}"));
         let final_root = self.transfers_root.join(transfer_id);
         let result = self.commit_into(&temporary, &final_root, &inspected, transfer_id, sender, recipients, message_id, created_at);
         if result.is_err() {
@@ -906,6 +946,43 @@ mod tests {
         assert!(files.generated_root_for_path(generated["path"].as_str().unwrap()).is_some());
         files.reset_drafts(&[]).unwrap();
         assert!(files.resolve_draft(&drafts[0]).is_none());
+    }
+
+    #[test]
+    fn the_last_deleted_file_of_a_message_takes_its_folder_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = AttachmentFiles::new(&dir.path().join("user"), &dir.path().join("Shared"));
+        files.initialize().unwrap();
+        let source = dir.path().join("note.txt");
+        std::fs::write(&source, b"hello").unwrap();
+        let sent = files
+            .commit_message_transfer("m1", &json!({ "kind": "user" }), &["a".into()], "m1", "t", &[shown(&source), shown(&source)])
+            .unwrap();
+        let managed = |index: usize| PathBuf::from(files.managed_transfer_file(sent[index]["path"].as_str().unwrap()).unwrap());
+        let (first, second) = (managed(0), managed(1));
+        files.remove_managed_file(&first).unwrap();
+        assert!(second.is_file() && files.transfer_root("m1").join(TRANSFER_MANIFEST_FILE).is_file());
+        files.remove_managed_file(&second).unwrap();
+        assert!(!files.transfer_root("m1").exists());
+        files.remove_managed_file(&second).unwrap();
+        files.remove_managed_file(&source).unwrap();
+        assert!(files.transfers_root().is_dir() && dir.path().is_dir());
+    }
+
+    #[test]
+    fn only_an_old_unfinished_send_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = AttachmentFiles::new(&dir.path().join("user"), &dir.path().join("Shared"));
+        files.initialize().unwrap();
+        for name in [".tmp-m1", "m2", "generated"] {
+            mkdir(&files.transfer_root(name)).unwrap();
+            std::fs::write(files.transfer_root(name).join("note.txt"), b"hello").unwrap();
+        }
+        files.remove_unfinished_transfers(std::time::Duration::from_secs(3_600));
+        assert!(files.transfer_root(".tmp-m1").exists());
+        files.remove_unfinished_transfers(std::time::Duration::ZERO);
+        assert!(!files.transfer_root(".tmp-m1").exists());
+        assert!(files.transfer_root("m2").exists() && files.transfer_root("generated").exists());
     }
 
     #[test]

@@ -639,6 +639,53 @@ pub fn compact_imported_items(db: &CodeBotDb, input: &Value) -> Result<Value> {
     })
 }
 
+pub struct CompactedRows {
+    pub through: i64,
+    pub rows: i64,
+    pub bytes: i64,
+}
+
+pub fn compact_next_imported_rows(db: &CodeBotDb, after: i64) -> Result<Option<CompactedRows>> {
+    let conn = db.connection();
+    with_transaction(conn, || {
+        if !has_compaction_schema(conn)? {
+            return Ok(None);
+        }
+        let end: Option<i64> = conn.query_row(
+            "SELECT MAX(row_id) FROM (SELECT rowid AS row_id FROM provider_history_staging WHERE rowid > ? ORDER BY rowid LIMIT ?)",
+            params![after, COMPACTION_BATCH_ROWS as i64],
+            |row| row.get(0),
+        )?;
+        let Some(end) = end else { return Ok(None) };
+        let mut through = end;
+        let mut rows: Vec<(i64, String)> = Vec::new();
+        {
+            let mut bytes = 0usize;
+            let mut statement = conn.prepare_cached(&format!(
+                "SELECT s.rowid AS row_id, s.item_json FROM provider_history_staging s
+         CROSS JOIN provider_history_turns t ON t.session_id = s.session_id AND t.turn_id = s.turn_id
+         CROSS JOIN provider_history_imports i ON i.session_id = s.session_id
+         WHERE s.rowid > ? AND s.rowid <= ? AND s.imported = 1 AND NOT {}
+           AND t.complete = 1 AND t.imported = 1 AND i.provider IN {COMPACTED_PROVIDERS_SQL}
+         ORDER BY s.rowid",
+                compacted_sql("s.item_json")
+            ))?;
+            let mut cursor = statement.query([after, end])?;
+            while let Some(row) = cursor.next()? {
+                let (id, json): (i64, String) = (row.get(0)?, row.get(1)?);
+                bytes += json.len();
+                rows.push((id, json));
+                if bytes >= COMPACTION_BATCH_BYTES {
+                    through = id;
+                    break;
+                }
+            }
+        }
+        let bytes = compact_rows(conn, &rows)?;
+        Ok(Some(CompactedRows { through, rows: rows.len() as i64, bytes }))
+    })
+}
+
 pub fn drop_compacted_items(db: &CodeBotDb, input: &Value) -> Result<()> {
     let conn = db.connection();
     with_transaction(conn, || {

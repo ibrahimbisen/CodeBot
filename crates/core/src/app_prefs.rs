@@ -356,7 +356,7 @@ pub(crate) fn read(path: &Path) -> Read {
     }
 }
 
-fn read_failure(path: &Path, error: &std::io::Error) -> String {
+pub(crate) fn read_failure(path: &Path, error: &std::io::Error) -> String {
     format!("The preference file {} cannot be read: {error}", path.display())
 }
 

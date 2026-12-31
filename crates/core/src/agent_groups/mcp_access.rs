@@ -324,6 +324,24 @@ impl McpAccessStore {
         }
     }
 
+    fn read_again_when_closed(&self) -> Result<(), FileFailure> {
+        let _write = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
+        if !self.state().closed {
+            return Ok(());
+        }
+        match files::read_text(&self.path) {
+            Text::Missing => Ok(()),
+            Text::Failed(failure) => Err(failure),
+            Text::Read(text) => match files::parse_json(&text).map(|parsed| decode_stored(&parsed)) {
+                Some(Ok(Some(stored))) => {
+                    *self.state() = stored;
+                    Ok(())
+                }
+                _ => files::keep_damaged_file(&self.path),
+            },
+        }
+    }
+
     /// `revision()`.
     pub fn revision(&self) -> f64 {
         self.state().revision
@@ -353,6 +371,7 @@ impl McpAccessStore {
     /// `set(change, existing)`: the servers that still exist keep their access, the changed one gets the new access,
     /// and the revision goes up by one. A change made from another revision is [`SetFailure::Stale`].
     pub fn set(&self, change: &SetAccess, existing: &[String]) -> Result<(), SetFailure> {
+        self.read_again_when_closed().map_err(SetFailure::File)?;
         let saved = self
             .replace(1, |state| {
                 if change.revision != state.revision {
@@ -512,6 +531,23 @@ mod tests {
     }
 
     #[test]
+    fn access_that_did_not_read_at_the_start_is_read_before_a_change() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(MCP_ACCESS_FILE);
+        std::fs::create_dir(&path).unwrap();
+        let store = McpAccessStore::new(folder.path());
+        assert!(!store.load());
+        let change = |revision: u32| parse_set_access(&json!({ "revision": revision, "mcpServerId": "m1", "access": access_value() })).unwrap();
+        let existing = ["m0".to_owned(), "m1".to_owned()];
+        assert!(matches!(store.set(&change(0), &existing), Err(SetFailure::File(_))));
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, r#"{"version":1,"revision":4,"servers":{"m0":{"agents":["a7"],"everyone":"use","roles":{}}}}"#).unwrap();
+        assert_eq!(store.set(&change(0), &existing), Err(SetFailure::Stale));
+        store.set(&change(4), &existing).unwrap();
+        assert!(store.allows_agent("m0", Some("a7")) && !store.allows_agent("m0", Some("a1")));
+    }
+
+    #[test]
     fn a_damaged_file_closes_the_store_until_an_admin_saves() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join(MCP_ACCESS_FILE);
@@ -535,6 +571,8 @@ mod tests {
         let change = parse_set_access(&json!({ "revision": 0, "mcpServerId": "m1", "access": access_value() })).unwrap();
         store.set(&change, &["m0".to_owned(), "m1".to_owned()]).unwrap();
         assert_eq!(store.get("m0"), Access::closed(), "the other servers stay closed");
+        let kept = std::fs::read_dir(folder.path()).unwrap().filter(|entry| entry.as_ref().unwrap().path().to_string_lossy().contains(".corrupt-"));
+        assert_eq!(kept.count(), 1, "the damaged file is kept");
         assert!(store.allows_agent("m1", Some("a1")));
         assert!(store.load());
     }
