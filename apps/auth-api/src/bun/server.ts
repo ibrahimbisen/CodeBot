@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { pruneExpiredAuthData } from "../server/auth-data-retention";
 import { runApiEffect } from "../server/effect-runtime";
 import { AccountConfigError, type AccountEnvironment, parseEnvironmentFile, readAccountConfig } from "./config";
 import { methodNotAllowed, notFound, Router } from "./http/router";
@@ -30,6 +31,7 @@ const MIGRATION_CHAINS = [
 const DATABASE_FILE = "account.sqlite";
 const LOGIN_PRUNE_INTERVAL_MS = 10 * 60_000;
 const INVITATION_PRUNE_INTERVAL_MS = 60 * 60_000;
+const ACCESS_DATA_PRUNE_INTERVAL_MS = 60 * 60_000;
 const AUTH_EVENT_RETRY_INTERVAL_MS = 30_000;
 const MAXIMUM_REQUEST_BYTES = 8 * 1024 * 1024;
 const STOP_REQUEST_LIMIT_MS = 10_000;
@@ -39,6 +41,7 @@ export interface RunningAccountService {
   origin: string;
   port: number;
   services: AccountServices;
+  scheduler: Pick<Scheduler, "runNow">;
   routes: string[];
   stop(): Promise<void>;
 }
@@ -120,6 +123,16 @@ export async function startAccountService(
     },
   });
   scheduler.add({
+    name: "access-data-prune",
+    intervalMs: ACCESS_DATA_PRUNE_INTERVAL_MS,
+    run: async (now) => {
+      const removed = await runApiEffect(pruneExpiredAuthData(database, now, { chatInvitations: true }));
+      if (Object.values(removed).some((count) => count > 0)) {
+        logger.info("Expired sessions, tickets and invitations were removed.", { ...removed });
+      }
+    },
+  });
+  scheduler.add({
     name: "account-revalidate",
     intervalMs: config.login.revalidateSeconds * 1_000,
     run: async () => {
@@ -172,7 +185,14 @@ export async function startAccountService(
     return stopping;
   };
 
-  return { origin: `http://${hostForUrl(config.listenHost)}:${port}`, port, services, routes: router.patterns(), stop };
+  return {
+    origin: `http://${hostForUrl(config.listenHost)}:${port}`,
+    port,
+    services,
+    scheduler,
+    routes: router.patterns(),
+    stop,
+  };
 }
 
 // Seeds the Marketplace when the data folder has a built catalog. A failure leaves the old catalog and the service runs.

@@ -9,7 +9,7 @@ import { Alert, AlertContent, AlertDescription } from "@codebot/ui";
 import { type RoleAgent, type ServerRolePage, ServerRolesPanel } from "@codebot/ui/features/servers/ServerRoles";
 import { useText } from "@codebot/ui/text";
 import type { JSX } from "@solidjs/web";
-import { createEffect, createStore, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createStore, Show, untrack } from "solid-js";
 import { serverCanAdminister } from "./server-capabilities";
 import type { ServerSettingsSectionHost } from "./server-settings-section";
 
@@ -88,12 +88,14 @@ export function createServerRolesSection(host: ServerSettingsSectionHost, visibl
     );
   }
 
-  createEffect(
-    () => (props.open && visible() && available() ? props.server.id : null),
-    (serverId) => {
-      if (serverId) untrack(() => load(serverId));
-    },
+  const shownMembers = createMemo(() =>
+    props.open && visible() && available()
+      ? JSON.stringify([props.server.id, ...props.members.map((member) => member.id)])
+      : null,
   );
+  createEffect(shownMembers, (shown) => {
+    if (shown) untrack(() => load(props.server.id));
+  });
 
   function save(edit: (change: AgentAccessChange) => void, after?: () => void): void {
     const snapshot = state.snapshot;
@@ -105,7 +107,11 @@ export function createServerRolesSection(host: ServerSettingsSectionHost, visibl
     void run("roles", async () => {
       try {
         const next = await calls().setAgentAccess(change, serverId);
-        if (request !== generation) return;
+        if (props.server.id !== serverId) return;
+        if (request !== generation) {
+          load(serverId);
+          return;
+        }
         setState((draft) => {
           draft.snapshot = next;
         });

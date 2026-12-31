@@ -22,7 +22,19 @@ interface AuthRetentionOperation {
   cutoff: number;
 }
 
-function authRetentionOperations(now: number): AuthRetentionOperation[] {
+export interface AuthRetentionOptions {
+  /**
+   * The database has chat invitations (the CodeBot account service). They read their row of `remote_invites` to show
+   * their state, and they have their own time limit, so that row stays for as long as they do.
+   */
+  chatInvitations?: boolean;
+}
+
+const NO_CHAT_INVITATION_SQL =
+  "NOT EXISTS(SELECT 1 FROM chat_invitations WHERE chat_invitations.invite_id = remote_invites.invite_id)";
+
+function authRetentionOperations(now: number, options: AuthRetentionOptions): AuthRetentionOperation[] {
+  const unlinked = options.chatInvitations ? ` AND ${NO_CHAT_INVITATION_SQL}` : "";
   return [
     {
       name: "challenges",
@@ -61,17 +73,17 @@ function authRetentionOperations(now: number): AuthRetentionOperation[] {
     },
     {
       name: "remoteInvites",
-      sql: "DELETE FROM remote_invites WHERE expires_at <= ?",
+      sql: `DELETE FROM remote_invites WHERE expires_at <= ?${unlinked}`,
       cutoff: now - 24 * 60 * 60_000,
     },
     {
       name: "remoteInvites",
-      sql: "DELETE FROM remote_invites WHERE used_at IS NOT NULL AND used_at <= ?",
+      sql: `DELETE FROM remote_invites WHERE used_at IS NOT NULL AND used_at <= ?${unlinked}`,
       cutoff: now - 24 * 60 * 60_000,
     },
     {
       name: "remoteInvites",
-      sql: "DELETE FROM remote_invites WHERE revoked_at IS NOT NULL AND revoked_at <= ?",
+      sql: `DELETE FROM remote_invites WHERE revoked_at IS NOT NULL AND revoked_at <= ?${unlinked}`,
       cutoff: now - 24 * 60 * 60_000,
     },
     {
@@ -105,9 +117,9 @@ class AuthRetentionError extends Schema.TaggedError<AuthRetentionError>()("AuthR
   message: Schema.String,
 }) {}
 
-const prune = Effect.fn("AuthRetention.prune")(function* (now: number) {
+const prune = Effect.fn("AuthRetention.prune")(function* (now: number, options: AuthRetentionOptions) {
   const database = yield* AuthRetentionDatabase;
-  const operations = authRetentionOperations(now);
+  const operations = authRetentionOperations(now, options);
   const results = yield* Effect.tryPromise({
     try: () => database.batch(operations.map((operation) => database.prepare(operation.sql).bind(operation.cutoff))),
     catch: () => new AuthRetentionError({ message: "Account data retention failed." }),
@@ -130,6 +142,6 @@ const prune = Effect.fn("AuthRetention.prune")(function* (now: number) {
   return deleted;
 });
 
-export function pruneExpiredAuthData(database: D1Database, now: number) {
-  return prune(now).pipe(Effect.provide(Layer.succeed(AuthRetentionDatabase)(database)));
+export function pruneExpiredAuthData(database: D1Database, now: number, options: AuthRetentionOptions = {}) {
+  return prune(now, options).pipe(Effect.provide(Layer.succeed(AuthRetentionDatabase)(database)));
 }

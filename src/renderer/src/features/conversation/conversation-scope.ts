@@ -50,7 +50,6 @@ import { serverSupportsCapability } from "../servers/server-capabilities";
 import { codexLiveAccess } from "../speech/codex-live-access";
 import { followDictatedChannelReply } from "../speech/speech-replies";
 import { insideOverlay } from "../window/workspace-shortcuts";
-import { createAttachmentImportSounds } from "./attachment-import-sounds";
 import { createChangeMarkerActions } from "./change-marker-actions";
 import { chatModelConfirm } from "./chat-model-confirm";
 import type { ChatSearchMatch } from "./chat-search";
@@ -77,6 +76,7 @@ import {
 } from "./quoted-text";
 import type { SkillSuggestionSaveResult } from "./SkillSuggestionChatCard";
 import { createActivityStore } from "./stores/activity-store";
+import { openAttachmentImportView } from "./stores/attachment-import-view";
 import { createBrowserStore, isPageOfAgentComputer } from "./stores/browser-store";
 import { createComposerActions } from "./stores/composer-actions";
 import { conversationOwnerId, createComposerStore, currentConversationTarget } from "./stores/composer-store";
@@ -99,6 +99,7 @@ import { createVoiceStore } from "./stores/voice-store";
 import { claimVoiceLanguageNotice } from "./voice-language-notice";
 
 const READER_INPUT_WINDOW_MS = 250;
+const SENT_BEFORE_PAGE_MS = 60_000;
 
 const handledSettingsRequests = new WeakSet<AgentSettingsRequest>();
 
@@ -448,6 +449,7 @@ export function createConversationViewScope(props: ConversationProps) {
     replyTarget,
     markMessageSeen,
     updateCurrentDraft,
+    restoreDraftText,
     clearSubmittedDraft,
     clearConversationError,
     setConversationError,
@@ -486,6 +488,7 @@ export function createConversationViewScope(props: ConversationProps) {
   const removeUpload = (requestId: string) => {
     attachmentUploads.remove(requestId);
     resources.importTargetAgents.delete(requestId);
+    resources.importOwners.delete(requestId);
     syncAttachmentImports();
     conversationRuntime(props).agent.discardAttachmentImport?.(requestId);
   };
@@ -844,9 +847,27 @@ export function createConversationViewScope(props: ConversationProps) {
     }
     return found;
   });
+  const settledSendIds = createMemo((): ReadonlySet<string> => {
+    const sent = currentPendingSends().filter((send) => send.state === "sent");
+    if (sent.length === 0) return new Set();
+    const oldest = props.hasOlder ? props.messages.find((message) => message.createdAt)?.createdAt : undefined;
+    const pageStart = oldest ? Date.parse(oldest) - SENT_BEFORE_PAGE_MS : Number.NEGATIVE_INFINITY;
+    const ownTexts = new Set(
+      channel && sent.some((send) => sentMessageId(send) === null)
+        ? props.messages.filter((message) => channel.ownMessage(message)).map((message) => message.body.trim())
+        : [],
+    );
+    const settled = sent.filter((send) => {
+      const messageId = sentMessageId(send);
+      const drawn = messageId === null ? ownTexts.has(send.text.trim()) : drawnHostIds().has(messageId);
+      return drawn || Date.parse(send.createdAt) < pageStart;
+    });
+    return new Set(settled.map((send) => send.clientMessageId));
+  });
   const pendingMessages = createMemo(() => {
     const queuedIds = queuedSendIds();
     return currentPendingSends()
+      .filter((send) => !settledSendIds().has(send.clientMessageId))
       .filter((send) => {
         const messageId = sentMessageId(send);
         return !(messageId && drawnHostIds().has(messageId));
@@ -872,11 +893,10 @@ export function createConversationViewScope(props: ConversationProps) {
   createEffect(
     () => ({
       target: currentTarget(),
-      sent: currentPendingSends().some((send) => send.state === "sent"),
-      drawnIds: drawnHostIds(),
+      settled: settledSendIds(),
     }),
-    ({ target, sent, drawnIds }) => {
-      if (target && sent) pendingSends.settle(target, drawnIds);
+    ({ target, settled }) => {
+      if (target && settled.size > 0) pendingSends.settle(target, settled);
     },
   );
   let clearScreen: ClearScreen | undefined;
@@ -1029,6 +1049,7 @@ export function createConversationViewScope(props: ConversationProps) {
     setThreadDrafts: controller.setThreadDrafts,
     pastePreviews,
     setPastePreviews,
+    imports: resources.threadImports,
     draftLocked: threadQueue.draftLocked,
     keepsAttachment: threadQueue.keepsAttachment,
   });
@@ -1690,74 +1711,17 @@ export function createConversationViewScope(props: ConversationProps) {
   }
 
   onSettled(() => {
-    const importSounds = createAttachmentImportSounds();
-    const unsubscribeImport = conversationRuntime(props).agent.onAttachmentImport((event) => {
-      if (event.type === "progress") {
-        attachmentUploads.progress(event.requestId, event.sent);
-        return;
-      }
-      const retried = event.type === "started" ? attachmentUploads.get(event.requestId) : undefined;
-      const threadKey = event.type === "started" ? undefined : threadComposer.releaseImport(event.requestId);
-      if (event.type === "started") {
-        if (!retried && threadComposer.openDraftKey() !== undefined) {
-          if (threadComposer.claimImport(event.requestId, event.serverId)) importSounds.started(event.requestId);
-          return;
-        }
-        const target = retried?.target ?? currentTarget();
-        if (target?.serverId === event.serverId) {
-          resources.importTargetAgents.set(event.requestId, target);
-          clearConversationError(target);
-          importSounds.started(event.requestId);
-          if (event.files.length > 0) attachmentUploads.start(event.requestId, target, event.files);
-        }
-        syncAttachmentImports();
-        setScopedComposerError(null);
-      } else if (threadKey !== undefined) {
-        if (event.type === "error") {
-          importSounds.cancel(event.requestId);
-          conversationRuntime(props).agent.discardAttachmentImport?.(event.requestId);
-          const { t, errorMessage } = currentText();
-          actionToast.error(errorMessage(event.message, t("composer.upload.failed")));
-        } else {
-          if (event.attachments.length > 0) importSounds.finished(event.requestId, "success");
-          else importSounds.cancel(event.requestId);
-          threadComposer.addFiles(threadKey, event.serverId, event.attachments);
-        }
-      } else if (event.type === "error") {
-        const target = resources.importTargetAgents.get(event.requestId);
-        resources.importTargetAgents.delete(event.requestId);
-        syncAttachmentImports();
-        if (target) {
-          importSounds.finished(event.requestId, "error");
-          const { t, errorMessage } = currentText();
-          const message = errorMessage(event.message, t("composer.upload.failed"));
-          if (attachmentUploads.get(event.requestId)) attachmentUploads.fail(event.requestId, message);
-          else
-            setConversationErrors((current) => ({
-              ...current,
-              [composerDraftKey(target)]: message,
-            }));
-        } else importSounds.cancel(event.requestId);
-        if (!attachmentUploads.get(event.requestId))
-          conversationRuntime(props).agent.discardAttachmentImport?.(event.requestId);
-      } else {
-        const target = resources.importTargetAgents.get(event.requestId);
-        if (target) {
-          if (event.attachments.length > 0) importSounds.finished(event.requestId, "success");
-          else importSounds.cancel(event.requestId);
-          void addAttachments(event.attachments, target).finally(() => {
-            resources.importTargetAgents.delete(event.requestId);
-            attachmentUploads.remove(event.requestId);
-            syncAttachmentImports();
-          });
-        } else {
-          importSounds.cancel(event.requestId);
-          syncAttachmentImports();
-          for (const attachment of event.attachments) {
-            void conversationRuntime(props).agent.discardDraftAttachment(attachment.id, event.serverId);
-          }
-        }
-      }
+    const closeImportView = openAttachmentImportView({
+      agent: conversationRuntime(props).agent,
+      resources,
+      uploads: attachmentUploads,
+      thread: threadComposer,
+      currentTarget,
+      clearConversationError,
+      setConversationErrors,
+      setComposerError: setScopedComposerError,
+      syncAttachmentImports,
+      addAttachments,
     });
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || escapeBelongsToLayer(event)) return;
@@ -1849,8 +1813,7 @@ export function createConversationViewScope(props: ConversationProps) {
     return () => {
       scrollResizeObserver?.disconnect();
       scrollResizeObserver = undefined;
-      unsubscribeImport();
-      importSounds.dispose();
+      closeImportView();
       keyboardTarget.removeEventListener("keydown", escapeListener);
       keyboardTarget.removeEventListener("keydown", chatSearchListener);
       keyboardTarget.removeEventListener("keydown", threadListener);
@@ -3101,6 +3064,7 @@ export function createConversationViewScope(props: ConversationProps) {
     rowDraftAttachments,
     currentPastePreviews,
     updateCurrentDraft,
+    restoreDraftText,
     updateScrollFade,
     updateTeamTyping,
     updateUnreadDividerVisibility,

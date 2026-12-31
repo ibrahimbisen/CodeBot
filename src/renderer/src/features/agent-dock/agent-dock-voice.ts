@@ -1,6 +1,7 @@
 import type { AgentDockVoice, AgentDockVoiceTarget } from "@codebot/ui/features/agent-dock/AgentDock";
 import { appendVoiceTranscript, VOICE_LEVEL_COUNT } from "@codebot/ui/voice-recording";
 import { createSignal, getOwner, onCleanup, runWithOwner } from "solid-js";
+import { actionToast } from "../../action-toast";
 import { composerDraftKey } from "../conversation/conversation-keys";
 import type { ComposerDraft } from "../conversation/conversation-types";
 import type { createVoiceStore, VoiceStoreDeps } from "../conversation/stores/voice-store";
@@ -14,9 +15,11 @@ export function createAgentDockVoice(serverId: () => string): AgentDockVoice {
   const [liveText, setLiveText] = createSignal("");
   const [modelProgress, setModelProgress] = createSignal<number | null>(null);
   let current: AgentDockVoiceTarget | undefined;
+  let recordingServer: string | undefined;
+  const voiceServer = () => recordingServer ?? serverId();
   const target = () => current;
   let mounted = true;
-  const recordingTarget = () => ({ agentId: target()?.seatKey ?? "", serverId: serverId() });
+  const recordingTarget = () => ({ agentId: target()?.seatKey ?? "", serverId: voiceServer() });
   const key = () => composerDraftKey(recordingTarget());
   const draft = (): ComposerDraft => ({ text: target()?.draft() ?? "", attachments: [], replyToMessageId: null });
   const showError = (message: string | null) => {
@@ -45,7 +48,7 @@ export function createAgentDockVoice(serverId: () => string): AgentDockVoice {
         return seatKey ? { id: seatKey } : undefined;
       },
       get server() {
-        return { id: serverId() };
+        return { id: voiceServer() };
       },
     },
     resources,
@@ -81,6 +84,13 @@ export function createAgentDockVoice(serverId: () => string): AgentDockVoice {
         chat?.setDraft(appendVoiceTranscript(chat.draft(), transcript));
       },
     },
+    afterClose: {
+      keepTranscript: (_target, _threadKey, transcript) => {
+        const chat = target();
+        chat?.setDraft(appendVoiceTranscript(chat.draft(), transcript));
+      },
+      reportError: (message) => actionToast.error(message),
+    },
   };
   const owner = getOwner();
   let store: VoiceStore | undefined;
@@ -104,7 +114,7 @@ export function createAgentDockVoice(serverId: () => string): AgentDockVoice {
     if (resources.voiceRecorder?.state === "recording") resources.voiceRecorder.stop();
     for (const track of resources.voiceStream?.getTracks() ?? []) track.stop();
     resources.voiceMeterStop?.();
-    store?.cancelCloudStream();
+    if (!resources.voiceRecorder) store?.cancelCloudStream();
   });
 
   return {
@@ -129,6 +139,7 @@ export function createAgentDockVoice(serverId: () => string): AgentDockVoice {
     onStart(next) {
       if (phase() !== "idle") return;
       current = next;
+      recordingServer = serverId();
       const start = ++starts;
       void loadStore().then((loaded) => {
         if (start === starts) void loaded?.startVoiceRecording();

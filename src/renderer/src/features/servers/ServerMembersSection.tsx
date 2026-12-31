@@ -362,10 +362,11 @@ export function createServerMembersSection(
     let result: InviteSummary | undefined;
     const role = panels.invite.role;
     const permanent = panels.invite.mode === "perma";
+    const serverId = props.server.id;
     const saved = await run("invite", async () => {
       result = await props.onCreateInvite({ role, ...(email ? { email } : {}), ...(permanent ? { permanent } : {}) });
     });
-    if (!saved || !result) return;
+    if (!saved || !result || props.server.id !== serverId) return;
     const created = result;
     setPanels((state) => {
       state.invite.result = created;
@@ -403,6 +404,7 @@ export function createServerMembersSection(
     setPanels((state) => {
       state.offerRemoteDesktopSetup = false;
       state.invite.result = null;
+      state.invite.role = "member";
       state.invite.email = "";
       state.invite.showQr = false;
       state.members.search = "";
