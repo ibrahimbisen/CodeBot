@@ -2907,6 +2907,8 @@ async fn after_a_crash_each_chat_that_does_not_go_on_says_that_it_stopped() {
     codebot_restart_guard::plan::at_start(&data, Some(now - 60_000), now);
     let (host, factory, mut client) = start_app(folder.path());
     client.call("agent:list", Value::Null).await.expect("the app starts");
+    let started = host.run(|host| async move { codebot_agent_host::startup::start(&host).await }).await.expect("the agent thread");
+    started.map_err(|error| error.message).expect("the start of the app is complete");
     let main = client.call("agent:read-conversation", json!("agent-1")).await.expect("conversation");
     let thread = client.call("agent:tasks:read", json!({ "agentId": "agent-1", "taskId": task })).await.expect("the thread");
     let told =

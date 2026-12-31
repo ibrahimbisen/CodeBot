@@ -656,6 +656,8 @@ impl Replay {
                     })
                     .collect();
                 let mailbox = self.mailbox();
+                let (polled, all_polled) = std::sync::mpsc::channel::<()>();
+                let files_wait = tokio::task::spawn_blocking(move || all_polled.recv().is_err());
                 let mut started: Vec<Started<'_>> = Vec::new();
                 for (op, args) in steps {
                     let mut future = mailbox_step(mailbox, &op, args);
@@ -664,6 +666,8 @@ impl Replay {
                         None => Started::Waiting(future),
                     });
                 }
+                drop(polled);
+                assert!(files_wait.await.unwrap());
                 let mut outcomes = Vec::new();
                 for step in started {
                     let outcome = match step {
@@ -922,8 +926,13 @@ fn the_queue_channels_decode_as_electron_does() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_rust_mailbox_replays_the_typescript_mailbox() {
+#[test]
+fn the_rust_mailbox_replays_the_typescript_mailbox() {
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).max_blocking_threads(1).enable_all().build().unwrap();
+    runtime.block_on(replays_the_typescript_mailbox());
+}
+
+async fn replays_the_typescript_mailbox() {
     let _clock = CLOCK.lock().await;
     let fixture = fixture();
     let mut failures = Vec::new();

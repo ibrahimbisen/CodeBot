@@ -172,6 +172,10 @@ async fn say(host: &Arc<AgentHost>, id: &str, at: &str) {
         .unwrap();
 }
 
+async fn load_queue(host: &Arc<AgentHost>) {
+    host.run(|host| async move { host.mailbox().initialize(codebot_agent_host::mailbox::Io::Spawn).await }).await.unwrap().unwrap();
+}
+
 async fn markers(host: &Arc<AgentHost>) -> Vec<Value> {
     main_messages(host).await.into_iter().filter(|message| message["itemType"] == "context-reset").map(|message| message["id"].clone()).collect()
 }
@@ -181,6 +185,7 @@ async fn a_repeated_clear_gives_the_first_receipt_and_clears_nothing() {
     let folder = tempfile::tempdir().unwrap();
     let first = {
         let host = open(folder.path());
+        load_queue(&host).await;
         assert!(clear(&host, "c1", None).await.is_err(), "the agent does not exist");
         host.store().unwrap().get_or_create(AGENT, Some("Ada"), None).await.unwrap();
         say(&host, "before", "2026-01-01T00:00:00.000Z").await;
@@ -192,6 +197,7 @@ async fn a_repeated_clear_gives_the_first_receipt_and_clears_nothing() {
         first
     };
     let host = open(folder.path());
+    load_queue(&host).await;
     assert_eq!(clear(&host, "c1", None).await.unwrap(), first, "after a restart");
     assert_eq!(markers(&host).await.len(), 1);
     let second = clear(&host, "c2", None).await.unwrap();
