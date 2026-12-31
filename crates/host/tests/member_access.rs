@@ -1331,9 +1331,16 @@ async fn only_an_owner_or_an_admin_uses_the_voice_server_of_this_computer() {
 struct OldRuns;
 
 impl OldRuns {
+    fn step(id: &str, run: Option<&str>, agent: Option<&str>) -> Value {
+        json!({ "id": id, "workflowId": "flow", "runId": run, "nodeId": "node", "attempt": 1, "agentId": agent, "status": "done",
+            "output": format!("answer of {}", run.unwrap_or(id)), "branch": null, "error": null,
+            "startedAt": "2026-11-01T10:00:00.000Z", "endedAt": "2026-11-01T10:00:00.000Z" })
+    }
+
     fn run(id: &str, step_agent: Option<&str>) -> Value {
-        json!({ "run": { "id": id, "workflowId": "flow", "error": null },
-            "steps": [{ "id": format!("step-{id}"), "agentId": step_agent, "output": format!("answer of {id}"), "error": null }] })
+        json!({ "run": { "id": id, "workflowId": "flow", "number": 1, "triggerNodeId": null, "source": "manual", "status": "done",
+                "error": null, "startedAt": "2026-11-01T10:00:00.000Z", "endedAt": "2026-11-01T10:00:00.000Z" },
+            "steps": [Self::step(&format!("step-{id}"), Some(id), step_agent)] })
     }
 }
 
@@ -1347,7 +1354,7 @@ impl TeamWorkflows for OldRuns {
             "workflows:get" => json!({ "graph": { "nodes": [], "edges": [], "strokes": [] } }),
             "workflows:runs" => json!({
                 "runs": [Self::run("now", None), Self::run("graph", None), Self::run("step", Some(CLOSED))],
-                "soloSteps": [{ "id": "solo-open", "agentId": OPEN }, { "id": "solo-closed", "agentId": CLOSED }],
+                "soloSteps": [Self::step("solo-open", None, Some(OPEN)), Self::step("solo-closed", None, Some(CLOSED))],
                 "nextBefore": "older",
             }),
             "workflows:run" => {

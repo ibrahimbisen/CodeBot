@@ -98,6 +98,7 @@ impl ToolEnv for FakeEnv {
         Gate {
             features: FEATURES.iter().map(|feature| ((*feature).to_string(), !off.contains(feature))).collect(),
             browser: self.state.get("browser") != Some(&json!(false)),
+            ..Gate::default()
         }
     }
     fn emit_error(&self, code: &str, error: &ToolError, _agent_id: Option<&str>) {
@@ -926,6 +927,9 @@ mod sharing {
         fn person_agent_level(&self, person_id: &str, agent_id: &str) -> Res<String> {
             let hidden = self.hidden.contains(&(person_id, agent_id));
             Ok(if hidden { "none" } else { "chat" }.to_string())
+        }
+        fn answers_messaging_request(&self, _agent_id: &str, _turn_id: &str) -> Res<bool> {
+            Ok(false)
         }
         fn agent_member(&self, agent_id: &str) -> Res<Option<String>> {
             Ok(self.member_agents.iter().find(|(agent, _)| *agent == agent_id).map(|(_, member)| (*member).to_string()))

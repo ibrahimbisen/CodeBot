@@ -2741,6 +2741,7 @@
     "files": {
       "codebot-advanced-features-v1.json": "{\"version\":1,\"features\":{\"routines\":true,\"bogus\":true}}",
       "codebot-agent-access-v1.json": "{\"version\":1,\"servers\":{\"server-team\":{\"revision\":2,\"everyone\":{\"agent-1\":\"chat\"},\"roles\":[{\"id\":\"role-1\",\"name\":\" Crew \",\"agents\":{\"agent-2\":\"manage\"},\"memberIds\":[\"member-1\"]}],\"owners\":{\"agent-2\":\"member-1\",\"agent-3\":7}}}}",
+      "codebot-agent-access-v1.json.copy": "{\"version\":1,\"servers\":{\"server-team\":{\"revision\":2,\"everyone\":{\"agent-1\":\"chat\"},\"roles\":[{\"id\":\"role-1\",\"name\":\" Crew \",\"agents\":{\"agent-2\":\"manage\"},\"memberIds\":[\"member-1\"]}],\"owners\":{\"agent-2\":\"member-1\",\"agent-3\":7}}}}",
       "codebot-agent-memory-limit-v1.json": "{\"version\":2,\"limit\":64}",
       "codebot-browser-tab-limit-v1.json": "{\"version\":1,\"limit\":2.5}",
       "codebot-browsing-memory-v1.json": "{\"version\":1,\"enabled\":\"no\"}",
@@ -3048,6 +3049,8 @@
     },
     "files": {
       "codebot-agent-access-v1.json": "{\"version\":1,\"servers\":{\"server-team\":{\"revision\":1,\"everyone\":{\"agent-1\":\"view\"},\"roles\":[]}}}\n",
+      "codebot-agent-access-v1.json.copy": "{\"version\":1,\"servers\":{\"server-team\":{\"revision\":1,\"everyone\":{\"agent-1\":\"view\"},\"roles\":[]}}}\n",
+      "codebot-agent-access-v1.json.damaged-0": "{\"version\":1,\"servers\":{\"server-team\":{\"revision\":\"1\"}}}",
       "codebot-server-audit-v1.json": "{\"version\":1,\"servers\":{\"server-team\":[{\"id\":\"$id0\",\"at\":\"<now>\",\"actor\":{\"id\":\"member-owner\",\"name\":\"Olive Owner\"},\"change\":{\"kind\":\"agent-level\",\"role\":null,\"agent\":{\"id\":\"agent-1\",\"name\":\"Ada\"},\"from\":\"none\",\"to\":\"view\"}}]}}\n"
     }
   },
@@ -3641,6 +3644,7 @@
     "inputFiles": {},
     "files": {
       "codebot-agent-access-v1.json": "{\"version\":1,\"servers\":{\"server-team\":{\"revision\":3,\"everyone\":{\"agent-1\":\"chat\"},\"roles\":[]}}}\n",
+      "codebot-agent-access-v1.json.copy": "{\"version\":1,\"servers\":{\"server-team\":{\"revision\":3,\"everyone\":{\"agent-1\":\"chat\"},\"roles\":[]}}}\n",
       "codebot-server-audit-v1.json": "{\"version\":1,\"servers\":{\"server-team\":[{\"id\":\"$id0\",\"at\":\"<now>\",\"actor\":{\"id\":\"member-owner\",\"name\":\"Olive Owner\"},\"change\":{\"kind\":\"role-deleted\",\"role\":{\"id\":\"role-2\",\"name\":\"New\"}}},{\"id\":\"$id1\",\"at\":\"<now>\",\"actor\":{\"id\":\"member-owner\",\"name\":\"Olive Owner\"},\"change\":{\"kind\":\"role-deleted\",\"role\":{\"id\":\"role-1\",\"name\":\"Crew B\"}}},{\"id\":\"$id2\",\"at\":\"<now>\",\"actor\":{\"id\":\"member-owner\",\"name\":\"Olive Owner\"},\"change\":{\"kind\":\"agent-level\",\"role\":{\"id\":\"role-1\",\"name\":\"Crew B\"},\"agent\":{\"id\":\"agent-2\",\"name\":\"Bob\"},\"from\":\"manage\",\"to\":\"none\"}},{\"id\":\"$id3\",\"at\":\"<now>\",\"actor\":{\"id\":\"member-owner\",\"name\":\"Olive Owner\"},\"change\":{\"kind\":\"agent-level\",\"role\":null,\"agent\":{\"id\":\"agent-1\",\"name\":\"Ada\"},\"from\":\"view\",\"to\":\"chat\"}},{\"id\":\"$id4\",\"at\":\"<now>\",\"actor\":{\"id\":\"member-owner\",\"name\":\"Olive Owner\"},\"change\":{\"kind\":\"role-member\",\"role\":{\"id\":\"role-1\",\"name\":\"Crew B\"},\"member\":{\"id\":\"member-1\",\"name\":\"Mia\"},\"added\":false}},{\"id\":\"$id5\",\"at\":\"<now>\",\"actor\":{\"id\":\"member-owner\",\"name\":\"Olive Owner\"},\"change\":{\"kind\":\"role-member\",\"role\":{\"id\":\"role-1\",\"name\":\"Crew B\"},\"member\":{\"id\":\"member-admin\",\"name\":\"adam\"},\"added\":true}},{\"id\":\"$id6\",\"at\":\"<now>\",\"actor\":{\"id\":\"member-owner\",\"name\":\"Olive Owner\"},\"change\":{\"kind\":\"role-created\",\"role\":{\"id\":\"role-2\",\"name\":\"New\"}}},{\"id\":\"$id7\",\"at\":\"<now>\",\"actor\":{\"id\":\"member-owner\",\"name\":\"Olive Owner\"},\"change\":{\"kind\":\"role-renamed\",\"roleId\":\"role-1\",\"from\":\"Crew\",\"to\":\"Crew B\"}},{\"id\":\"$id8\",\"at\":\"<now>\",\"actor\":{\"id\":\"member-owner\",\"name\":\"Olive Owner\"},\"change\":{\"kind\":\"agent-level\",\"role\":{\"id\":\"role-1\",\"name\":\"Crew\"},\"agent\":{\"id\":\"agent-2\",\"name\":\"Bob\"},\"from\":\"none\",\"to\":\"manage\"}},{\"id\":\"$id9\",\"at\":\"<now>\",\"actor\":{\"id\":\"member-owner\",\"name\":\"Olive Owner\"},\"change\":{\"kind\":\"agent-level\",\"role\":null,\"agent\":{\"id\":\"agent-1\",\"name\":\"Ada\"},\"from\":\"none\",\"to\":\"view\"}},{\"id\":\"$id10\",\"at\":\"<now>\",\"actor\":{\"id\":\"member-owner\",\"name\":\"Olive Owner\"},\"change\":{\"kind\":\"role-member\",\"role\":{\"id\":\"role-1\",\"name\":\"Crew\"},\"member\":{\"id\":\"member-1\",\"name\":\"Mia\"},\"added\":true}},{\"id\":\"$id11\",\"at\":\"<now>\",\"actor\":{\"id\":\"member-owner\",\"name\":\"Olive Owner\"},\"change\":{\"kind\":\"role-created\",\"role\":{\"id\":\"role-1\",\"name\":\"Crew\"}}}]}}\n"
     }
   },
