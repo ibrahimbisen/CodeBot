@@ -64,6 +64,8 @@ pub mod idle_sessions;
 pub mod images;
 pub mod instructions;
 pub mod lifecycle;
+#[cfg(any(target_os = "linux", test))]
+pub mod listeners;
 // VOICE-B: `#liveVoiceRelayed` and its port `hooks.liveVoiceRelayed`.
 pub mod live_voice;
 pub mod local_scripts;
@@ -101,10 +103,14 @@ pub mod startup;
 pub mod status;
 pub mod step_details;
 pub mod store;
+#[cfg(all(test, unix))]
+#[path = "../../bridge/tests/support/executable.rs"]
+mod test_executable;
 pub mod texts;
 pub mod threads;
 pub mod tools;
 pub mod turns;
+pub mod turn_origins;
 pub mod usage_handoff;
 pub mod subagent_control;
 pub mod usage_limits;

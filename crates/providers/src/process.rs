@@ -13,6 +13,7 @@ use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::{mpsc, watch};
 
 pub const STDERR_END_WAIT: Duration = Duration::from_millis(250);
+pub const LAST_OUTPUT_WAIT: Duration = Duration::from_millis(500);
 pub const GROUP_KILL_GRACE: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,7 +80,7 @@ pub async fn run_command(target: &SpawnTarget, env: &[(String, String)], timeout
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    let mut child = codebot_bridge::process::start_installed(|| command.spawn()).map_err(|error| error.to_string())?;
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     let ran = tokio::time::timeout(timeout, async {
         let (out, err) = tokio::join!(read_limited(stdout), read_limited(stderr));
@@ -266,7 +267,7 @@ pub fn spawn_provider(spec: &SpawnSpec) -> std::io::Result<Spawned> {
     if let Some(cwd) = &spec.cwd {
         command.current_dir(cwd);
     }
-    let mut child = command.spawn()?;
+    let mut child = codebot_bridge::process::start_installed(|| command.spawn())?;
     let pid = child.id();
     let stdin = child.stdin.take().expect("piped stdin");
     let stdout = child.stdout.take().expect("piped stdout");
@@ -337,10 +338,9 @@ async fn read_stderr(
     state: Arc<Mutex<StderrState>>,
     cause_line: Option<fn(&str) -> bool>,
 ) {
-    let mut lines = BufReader::new(stderr).lines();
-    // A line longer than the pipe buffer is still one record; invalid UTF-8 is replaced.
-    while let Ok(Some(line)) = lines.next_line().await {
-        let message = redact_diagnostic(strip_ansi(&line).trim());
+    let mut lines = BufReader::new(stderr).split(b'\n');
+    while let Ok(Some(line)) = lines.next_segment().await {
+        let message = redact_diagnostic(strip_ansi(&String::from_utf8_lossy(&line)).trim());
         if message.is_empty() {
             continue;
         }
@@ -482,6 +482,19 @@ mod tests {
         let loud = run_command(&shell("head -c 70000 /dev/zero"), &env, Duration::from_secs(5)).await.unwrap_err();
         assert!(loud.contains("maxBuffer"), "{loud}");
         assert_eq!(run_command(&shell("head -c 60000 /dev/zero"), &env, Duration::from_secs(5)).await, Ok(()));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_error_output_goes_on_after_text_that_is_not_utf8() {
+        let mut child = Command::new("/bin/sh").args(["-c", r"printf 'bad \377 text\nthe real cause\n' >&2"]).stderr(Stdio::piped()).spawn().unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let state = Arc::new(Mutex::new(StderrState::default()));
+        read_stderr(child.stderr.take().unwrap(), tx, state.clone(), None).await;
+        child.wait().await.unwrap();
+        assert_eq!(rx.recv().await.as_deref(), Some("bad \u{fffd} text"));
+        assert_eq!(rx.recv().await.as_deref(), Some("the real cause"));
+        assert_eq!(state.lock().unwrap().last.as_deref(), Some("the real cause"));
     }
 
     #[test]

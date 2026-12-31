@@ -94,7 +94,7 @@ export const storeAccountAvatar = Effect.fn("AvatarStorage.store")(function* (
     yield* avatarCall(() => bucket.delete(key));
     return yield* updated.failure;
   }
-  yield* deletePreviousAvatar(bucket, user);
+  yield* deleteStoredAvatar(bucket, user);
   return updated.success;
 });
 
@@ -105,11 +105,14 @@ export const removeAccountAvatar = Effect.fn("AvatarStorage.remove")(function* (
   user: AuthUser,
 ) {
   const updated = yield* updateAvatar(service, token, null, user.avatarUrl);
-  yield* deletePreviousAvatar(bucket, user);
+  yield* deleteStoredAvatar(bucket, user);
   return updated;
 });
 
-const deletePreviousAvatar = Effect.fn("AvatarStorage.deletePrevious")(function* (bucket: R2Bucket, user: AuthUser) {
+export const deleteStoredAvatar = Effect.fn("AvatarStorage.deleteStored")(function* (
+  bucket: R2Bucket,
+  user: Pick<AuthUser, "id" | "avatarUrl">,
+) {
   const previousVersion = avatarVersion(user.avatarUrl, user.id);
   if (previousVersion)
     yield* avatarCall(() => bucket.delete(avatarObjectKey(user.id, previousVersion))).pipe(

@@ -712,6 +712,7 @@ async fn a_model_switch_reaches_the_channel_work_of_the_agent() {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let world = open(folder.path(), &[]);
     let host = Arc::clone(&world.host);
+    host.channels().dispatch.stop();
     start_provider(&host, "codex").await;
     start_provider(&host, "claude").await;
     flush(&host).await;

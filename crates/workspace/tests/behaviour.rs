@@ -291,6 +291,36 @@ async fn watching_reports_changes_once_and_stops() {
     assert!(h.next_event(Duration::from_millis(800)).await.is_none(), "no events after unwatch");
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn many_expanded_folders_use_one_inotify_instance() {
+    let instances = || {
+        std::fs::read_dir("/proc/self/fd")
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| std::fs::read_link(entry.path()).is_ok_and(|target| target.to_string_lossy().contains("inotify")))
+            .count()
+    };
+    let mut h = harness_with(|c| c.recursive_watch = false).await;
+    let folders: Vec<String> = (0..60).map(|i| format!("d{i}")).collect();
+    for folder in &folders {
+        std::fs::create_dir(h.root.join(folder)).unwrap();
+    }
+    let before = instances();
+    let expanded: Vec<String> = folders.iter().map(|folder| h.p(folder)).collect();
+    h.ok("explorer:watch", json!({ "scope": scope(), "expanded": expanded })).await;
+    assert!(instances() < before + 20, "{} instances before, {} after", before, instances());
+    std::fs::write(h.root.join("d59/new.txt"), "x").unwrap();
+    let event = h.next_event(Duration::from_secs(10)).await.expect("a change in the last folder");
+    assert!(event["payload"]["files"].to_string().contains("new.txt"), "{event}");
+    h.ok("explorer:watch", json!({ "scope": scope(), "expanded": [h.p("d0")] })).await;
+    while h.next_event(Duration::from_millis(300)).await.is_some() {}
+    std::fs::write(h.root.join("d59/late.txt"), "x").unwrap();
+    assert!(h.next_event(Duration::from_millis(800)).await.is_none(), "a closed folder is quiet");
+    h.ok("explorer:unwatch", scope()).await;
+    assert_eq!(h.workspace.watcher_count_for_tests(), 0);
+}
+
 fn git_available() -> bool {
     std::process::Command::new("git").arg("--version").output().is_ok()
 }

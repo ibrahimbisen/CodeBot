@@ -65,3 +65,44 @@ fn registered_secret_session_matches_ts() {
     }
     assert!(redacts >= 100, "{redacts}");
 }
+
+#[test]
+fn a_short_registered_value_is_hidden_only_when_it_stands_alone() {
+    let mut r = Redactor::new();
+    r.register_secret_values(["admin", "xadmin-long-value"], true);
+    for (text, expected) in [
+        ("admin", "[redacted]"),
+        ("The password is admin.", "The password is [redacted]"),
+        ("login(\"admin\")", "login(\"[redacted]\")"),
+        ("src/admin/index.ts", "src/admin/index.ts"),
+        ("the administrator", "the administrator"),
+        ("see admin-panel", "see admin-panel"),
+        ("xadmin-long-value", "[redacted]"),
+    ] {
+        assert_eq!(r.redact_text(text), expected, "{text}");
+    }
+}
+
+#[test]
+fn the_usual_ways_to_write_a_secret_are_hidden() {
+    let r = Redactor::new();
+    for (text, hidden) in [
+        ("DB_PASS=hunter2", "hunter2"),
+        ("db_pass: hunter2", "hunter2"),
+        ("Server=x;Uid=app;Pwd=hunter2;", "hunter2"),
+        ("mysql --password hunter2 -h db", "hunter2"),
+        ("tool --token abc123def456", "abc123def456"),
+        ("curl -s -u name:hunter2 https://example.test", "hunter2"),
+        ("SG.aaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbb", "aaaaaaaa"),
+        (concat!("shp", "at_0123456789abcdef0123456789abcdef"), "0123456789"),
+    ] {
+        for shown in [r.redact_text(text), r.redact_secrets(text)] {
+            assert!(!shown.contains(hidden) && shown.contains("[redacted]"), "{text}: {shown}");
+        }
+    }
+    let many = format!("{}{{\"name\":\"API_TOKEN\",\"value\":\"hunter2\"}}", "{\"a\":1} ".repeat(20));
+    assert!(!r.redact_secrets(&many).contains("hunter2"));
+    for text in ["PWD=/Users/me/project", "pwd: /tmp", "pass --token to the command", "docker run -u 1000:1000 image", "tests_pass=12", "curl -u $NAME:$KEY https://example.test"] {
+        assert_eq!(r.redact_text(text), text);
+    }
+}

@@ -835,6 +835,30 @@ impl<'a> RoutineStore<'a> {
         Ok(())
     }
 
+    pub fn note_askers(&self, routine_id: &str, askers: &[String], command_suffix: &str) -> Result<()> {
+        let t = self.t;
+        let events = [event_of(t.routine_aggregate, routine_id, format!("{}.asked-by", t.event_prefix), &json!({ "requesterIds": askers }))];
+        self.db.dispatch(&format!("{}:asked-by:{routine_id}:{command_suffix}", t.command_prefix), &events, |_, _| Ok(Value::Null))?;
+        Ok(())
+    }
+
+    pub fn askers(&self, routine_id: &str) -> Result<Vec<String>> {
+        let stored: Option<String> = self
+            .db
+            .connection()
+            .query_row(
+                "SELECT json_extract(payload_json, '$.requesterIds') FROM orchestration_events
+                 WHERE aggregate_type = ? AND aggregate_id = ? AND json_type(payload_json, '$.requesterIds') = 'array'
+                 ORDER BY sequence DESC LIMIT 1",
+                [self.t.routine_aggregate, routine_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(stored) = stored else { return Ok(Vec::new()) };
+        let ids = parse_stored(&stored)?;
+        Ok(ids.as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect())
+    }
+
     /// `createRunRow`. `start` is `"scheduled"` or a manual source.
     #[allow(clippy::too_many_arguments)]
     pub fn create_run(&self, routine: &Value, trigger_id: Option<&str>, start: &str, scheduled_for: &str, run_id: &str, command_suffix: &str, now: &str) -> Result<Value> {
@@ -1135,48 +1159,62 @@ impl<'a> RoutineStore<'a> {
         let mut ids = run_ids.iter();
         let mut next_id = || ids.next().cloned().unwrap_or_else(|| "unused".to_string());
         for routine in routines {
-            let trigger = &routine["trigger"];
-            let schedule_value = &trigger["schedule"];
-            let (routine_id, trigger_id) = (s(&routine, "id"), s(trigger, "id"));
-            let timezone = s(&routine, "timezone");
-            let due = ms(s(trigger, "nextRunAt"))?;
-            if let Some((since, until)) = held && due >= since && due <= until {
-                continue;
+            if let Err(error) = self.skip_missed_of(&routine, now, now_ms, held, &mut next_id) {
+                tracing::warn!(routine_id = s(&routine, "id"), cause = %error, "The missed runs of a routine could not be recorded.");
             }
-            let missed_policy = s(&routine, "missedPolicy");
-            if schedule_value["kind"].as_str() == Some("once") {
-                if due <= now_ms {
-                    if self.latest_scheduled_run(trigger_id, s(trigger, "nextRunAt"))?.is_some() {
-                        self.complete_trigger(routine_id, trigger_id, now)?;
-                    } else if missed_policy != "run-once" {
-                        let at = s(trigger, "nextRunAt");
-                        self.record_missed(&routine, at, at, 1, None, None, &next_id(), now)?;
-                    }
+        }
+        Ok(())
+    }
+
+    fn skip_missed_of(
+        &self,
+        routine: &Value,
+        now: &str,
+        now_ms: i64,
+        held: Option<(i64, i64)>,
+        next_id: &mut dyn FnMut() -> String,
+    ) -> Result<()> {
+        let trigger = &routine["trigger"];
+        let schedule_value = &trigger["schedule"];
+        let (routine_id, trigger_id) = (s(routine, "id"), s(trigger, "id"));
+        let timezone = s(routine, "timezone");
+        let due = ms(s(trigger, "nextRunAt"))?;
+        if let Some((since, until)) = held && due >= since && due <= until {
+            return Ok(());
+        }
+        let missed_policy = s(routine, "missedPolicy");
+        if schedule_value["kind"].as_str() == Some("once") {
+            if due <= now_ms {
+                if self.latest_scheduled_run(trigger_id, s(trigger, "nextRunAt"))?.is_some() {
+                    self.complete_trigger(routine_id, trigger_id, now)?;
+                } else if missed_policy != "run-once" {
+                    let at = s(trigger, "nextRunAt");
+                    self.record_missed(routine, at, at, 1, None, None, &next_id(), now)?;
                 }
-                continue;
             }
-            if due > now_ms {
-                let next = schedule::next_occurrence(schedule_value, timezone, now_ms).map_err(sched)?;
-                self.advance_trigger(routine_id, trigger_id, &schedule::to_iso(next), now)?;
-                continue;
-            }
-            let first = match self.latest_scheduled_run(trigger_id, s(trigger, "nextRunAt"))? {
-                Some(ran) => schedule::next_occurrence(schedule_value, timezone, ms(&ran)?).map_err(sched)?,
-                None => due,
-            };
-            if first > now_ms {
-                self.advance_trigger(routine_id, trigger_id, &schedule::to_iso(first), now)?;
-                continue;
-            }
-            let missed = flows::missed_occurrences(schedule_value, timezone, first, now_ms).map_err(sched)?;
-            let first_text = schedule::to_iso(first);
-            if missed_policy == "run-once" {
-                let Some(previous) = missed.previous else { continue };
-                let count = if missed.truncated { missed.count } else { missed.count - 1 };
-                self.record_missed(&routine, &first_text, &schedule::to_iso(previous), count, Some(&schedule::to_iso(missed.last)), None, &next_id(), now)?;
-            } else {
-                self.record_missed(&routine, &first_text, &schedule::to_iso(missed.last), missed.count, Some(&schedule::to_iso(missed.next)), None, &next_id(), now)?;
-            }
+            return Ok(());
+        }
+        if due > now_ms {
+            let next = schedule::next_occurrence(schedule_value, timezone, now_ms).map_err(sched)?;
+            self.advance_trigger(routine_id, trigger_id, &schedule::to_iso(next), now)?;
+            return Ok(());
+        }
+        let first = match self.latest_scheduled_run(trigger_id, s(trigger, "nextRunAt"))? {
+            Some(ran) => schedule::next_occurrence(schedule_value, timezone, ms(&ran)?).map_err(sched)?,
+            None => due,
+        };
+        if first > now_ms {
+            self.advance_trigger(routine_id, trigger_id, &schedule::to_iso(first), now)?;
+            return Ok(());
+        }
+        let missed = flows::missed_occurrences(schedule_value, timezone, first, now_ms).map_err(sched)?;
+        let first_text = schedule::to_iso(first);
+        if missed_policy == "run-once" {
+            let Some(previous) = missed.previous else { return Ok(()) };
+            let count = if missed.truncated { missed.count } else { missed.count - 1 };
+            self.record_missed(routine, &first_text, &schedule::to_iso(previous), count, Some(&schedule::to_iso(missed.last)), None, &next_id(), now)?;
+        } else {
+            self.record_missed(routine, &first_text, &schedule::to_iso(missed.last), missed.count, Some(&schedule::to_iso(missed.next)), None, &next_id(), now)?;
         }
         Ok(())
     }

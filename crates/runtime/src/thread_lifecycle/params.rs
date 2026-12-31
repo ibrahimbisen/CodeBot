@@ -237,7 +237,7 @@ impl ThreadLifecycle {
     pub(super) fn rules_key(&self, ports: &mut dyn TurnPorts, redactor: &Redactor, agent: &Value, client: &Client, public: &str) -> Res<String> {
         let rule = sync(ports, "options.replyRule", &[agent["id"].clone()])?;
         let style = self.working_style_lines(ports, redactor, agent, client, public, false)?;
-        Ok(js_json(&json!([rule, style])))
+        Ok(js_json(&json!([rule, style, threads_on_request(ports)])))
     }
 
     /// `#workingStyleLines(agent, client, publicThreadId, routineSession)`.
@@ -251,7 +251,7 @@ impl ThreadLifecycle {
             return Ok(Vec::new());
         }
         let style = sync(ports, "options.workingStyle", &[])?;
-        Ok(provider::working_style_instruction(style.as_str().unwrap_or(""), &client.provider, !own_chat, redactor))
+        Ok(provider::working_style_instruction(style.as_str().unwrap_or(""), &client.provider, !own_chat, threads_on_request(ports), redactor))
     }
 
     /// `codexOwnServersEffect(client, configs, toolRuntimes)`: `{disabled, transports, read}` of the user's Codex
@@ -473,7 +473,7 @@ impl ThreadLifecycle {
 
     /// `#instructions(...)`: the developer instructions and, for a client with a turn context, what its turns carry.
     #[allow(clippy::too_many_arguments)]
-    fn instructions(&self, ports: &mut dyn TurnPorts, redactor: &Redactor, agent: &Value, client: &Client, section: &Value, computer_use_in_own_chat: bool, home_skills: &[Value], side_thread: bool, mcp_servers: &[Value], instructions_file: &Value, workspace_skills: &Value, working_style: &[String], params: &mut Map<String, Value>) -> Res<()> {
+    fn instructions(&self, ports: &mut dyn TurnPorts, redactor: &Redactor, agent: &Value, client: &Client, section: &Value, computer_use_in_own_chat: bool, home_skills: &[Value], side_thread: bool, mcp_servers: &[Value], instructions_file: &Value, workspace_skills: &Value, working_style: &[String], params: &mut Map<String, Value>) -> Res<Vec<Value>> {
         let agent_id = agent.get("id").cloned().unwrap_or(Value::Null);
         let memory_on = provider::memory_enabled(agent);
         let memories = if memory_on { sync(ports, "memories.essentialFor", std::slice::from_ref(&agent_id))? } else { json!([]) };
@@ -492,6 +492,7 @@ impl ThreadLifecycle {
         options.insert("responseStyle".into(), sync(ports, "options.responseStyle", &[])?);
         options.insert("replyRule".into(), sync(ports, "options.replyRule", std::slice::from_ref(&agent_id))?);
         options.insert("workingStyle".into(), json!(working_style));
+        options.insert("threadsOnRequest".into(), json!(threads_on_request(ports)));
         options.insert("memoryReview".into(), sync(ports, "options.memoryReview", &[])?);
         options.insert("skillRevision".into(), sync(ports, "options.skillRevision", &[])?);
         options.insert("memoryLimit".into(), sync(ports, "memories.limit", &[])?);
@@ -560,6 +561,7 @@ impl ThreadLifecycle {
         let env = json!({
             "platform": context_of("platform"),
             "browserAllowed": context_of("browserAllowed"),
+            "missingTools": context_of("missingTools"),
             "project": context_of("project"),
             "folders": context_of("folders"),
             "excluded": context_of("excluded"),
@@ -595,7 +597,11 @@ impl ThreadLifecycle {
                 params.insert("turnStyleReminder".into(), json!(true));
             }
         }
-        Ok(())
+        let mut tools_of = vec![json!(client.provider)];
+        if !arr(&context_of("missingTools")).is_empty() {
+            tools_of.push(agent["id"].clone());
+        }
+        Ok(tools_of)
     }
 
     /// The fields that `#startParams` and `threadParams` share after `model`: `cwd` to the switches.
@@ -645,9 +651,9 @@ impl ThreadLifecycle {
         let beside = self.runs_beside_own_chat(ports, owner, public)?;
         let workspace_skills = self.workspace_skills(ports, &agent, client)?;
         let style = self.working_style_lines(ports, redactor, owner, client, public, routine)?;
-        self.instructions(ports, redactor, &agent, client, &section, in_own_chat, &home_skills, beside, &mcp_servers, &instructions_file, &workspace_skills, &style, &mut params)?;
+        let tools_of = self.instructions(ports, redactor, &agent, client, &section, in_own_chat, &home_skills, beside, &mcp_servers, &instructions_file, &workspace_skills, &style, &mut params)?;
         params.insert("serviceName".into(), json!("codebot"));
-        params.insert("dynamicTools".into(), sync(ports, "toolCatalog.visibleDynamicTools", &[json!(client.provider)])?);
+        params.insert("dynamicTools".into(), sync(ports, "toolCatalog.visibleDynamicTools", &tools_of)?);
         Ok(StartParams { agent, mcp_servers, tool_runtimes, own, environment, proxy, instructions_file, params: js_order(params) })
     }
 
@@ -670,9 +676,9 @@ impl ThreadLifecycle {
         let workspace_skills = self.workspace_skills(ports, &agent, client)?;
         let routine = truthy(Some(&sync(ports, "conversation.isRoutineSession", &[json!(external_thread_id)])?));
         let style = self.working_style_lines(ports, redactor, owner, client, &public, routine)?;
-        self.instructions(ports, redactor, &agent, client, &section, in_own_chat, &home_skills, beside, &configs, &instructions_file, &workspace_skills, &style, &mut params)?;
+        let tools_of = self.instructions(ports, redactor, &agent, client, &section, in_own_chat, &home_skills, beside, &configs, &instructions_file, &workspace_skills, &style, &mut params)?;
         if client.provider != "codex" {
-            params.insert("dynamicTools".into(), sync(ports, "toolCatalog.visibleDynamicTools", &[json!(client.provider)])?);
+            params.insert("dynamicTools".into(), sync(ports, "toolCatalog.visibleDynamicTools", &tools_of)?);
         }
         let own = self.codex_own_servers(ports, client, &configs, &tool_runtimes)?;
         let environment = sync(ports, "options.agentEnvironment", &[])?;
@@ -681,6 +687,10 @@ impl ThreadLifecycle {
         }
         Ok(Value::Object(js_order(params)))
     }
+}
+
+fn threads_on_request(ports: &mut dyn TurnPorts) -> bool {
+    ports.call("options.threadsOnRequest", &[]).is_ok_and(|answer| answer == json!(true))
 }
 
 #[cfg(test)]

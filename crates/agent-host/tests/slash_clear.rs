@@ -155,3 +155,46 @@ async fn a_new_thread_that_starts_with_clear_is_refused() {
         .unwrap();
     assert_eq!(started.unwrap_err().message, text("error.agent.clearNewThread"));
 }
+
+async fn clear(host: &Arc<AgentHost>, id: &str, task_id: Option<&str>) -> Result<Value, String> {
+    let mut input = input("/clear", task_id);
+    input.client_message_id = Some(id.to_string());
+    let sent = host.run(move |host| async move { send_message(&host, input, None, None, false).await }).await;
+    sent.expect("the host runs").map_err(|error| error.message)
+}
+
+async fn say(host: &Arc<AgentHost>, id: &str, at: &str) {
+    let mut message = seeded(id);
+    message["createdAt"] = json!(at);
+    host.run(move |host| async move { codebot_agent_host::conversation::append_system_message(&host, AGENT, message, "test.seed") })
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+async fn markers(host: &Arc<AgentHost>) -> Vec<Value> {
+    main_messages(host).await.into_iter().filter(|message| message["itemType"] == "context-reset").map(|message| message["id"].clone()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_repeated_clear_gives_the_first_receipt_and_clears_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let first = {
+        let host = open(folder.path());
+        assert!(clear(&host, "c1", None).await.is_err(), "the agent does not exist");
+        host.store().unwrap().get_or_create(AGENT, Some("Ada"), None).await.unwrap();
+        say(&host, "before", "2026-01-01T00:00:00.000Z").await;
+        let first = clear(&host, "c1", None).await.expect("a failed command runs again");
+        assert_eq!(markers(&host).await, [first["messageId"].clone()]);
+        say(&host, "after", "2099-01-01T00:00:00.000Z").await;
+        assert_eq!(clear(&host, "c1", None).await.unwrap(), first);
+        assert_eq!(markers(&host).await.len(), 1);
+        first
+    };
+    let host = open(folder.path());
+    assert_eq!(clear(&host, "c1", None).await.unwrap(), first, "after a restart");
+    assert_eq!(markers(&host).await.len(), 1);
+    let second = clear(&host, "c2", None).await.unwrap();
+    assert_ne!(second, first);
+    assert_eq!(markers(&host).await, [first["messageId"].clone(), second["messageId"].clone()]);
+}

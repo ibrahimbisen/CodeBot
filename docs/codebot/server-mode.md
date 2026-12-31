@@ -31,6 +31,7 @@ the Team API). Server mode uses this path and adds no second one.
 | Velm boards of the host (read-only: state, board list, a picture of one board) | `velm-v1` | `crates/host/src/api_routes/velm.rs` | none (the phone app) |
 | Voice server of the host for dictation and spoken replies of another computer | `voice-server-v1` | `crates/host/src/api_routes/voice_server.rs` | `crates/voice/src/joined.rs` |
 | Working style | `working-style-v1` | `route-working-style.ts` | `reply-handlers.ts` |
+| Agents may open threads | `agent-thread-opening-v1` | `crates/host/src/api_routes/agent_settings.rs` | `crates/core/src/prefs/remote.rs` |
 | Folder lock level | `projects-v1` (access level of the project) | enforced by the engine on the server | none needed |
 | Status of the engine and usage | existing `/v1/agents/status` and usage routes | existing | existing |
 
@@ -110,7 +111,7 @@ works on the path that the engine sees, so mount the Nextcloud folders before th
 
 The lock level of a project is a field of the project and the engine enforces it, so a client cannot
 bypass it. Open, Normal and Strict apply to the agents on the server as on a computer (see
-`folder-lock.md`). With Strict the engine uses one container per project on Linux when Docker or
+`folder-lock.md`). With Strict the engine uses a container for the Claude agents of a project on Linux when Docker or
 Podman is installed (`CODEBOT_LOCK_CONTAINER=auto`, the default, uses a container on Linux; set
 `CODEBOT_LOCK_CONTAINER=always` to require it, or `never`). The container image comes from
 `CODEBOT_LOCK_CONTAINER_IMAGE`. If the engine itself runs in the Docker install above, the container
@@ -272,7 +273,11 @@ of the Mac listens only on `127.0.0.1`; there is no LAN port. It serves:
 Each request runs as its team member: a message, a reaction, a prompt answer and a channel command have
 the member as sender, reads are per member, and the agent access levels (Server Settings > Agent access)
 are checked. A member does not see an agent with access "none", or a channel with only such agents, in
-answers or live events.
+answers or live events. In a channel, a message, a save and task control need `chat` on at least one of its agents.
+The agents that the member may not chat with take no work from this member. A change of the instructions, the memories
+or the routines needs `manage` on every agent of the channel, because all of them read these. Only its maker, an owner
+or an admin changes a channel without agents. Only an owner or admin adds an agent to a channel with folders. When an
+owner or admin adds a folder to a channel, all of its agents get that folder, also the agents of members.
 
 - Provider accounts (`provider-accounts-v1`, `provider-account-pool-v1`, `provider-account-code-v1`,
   `provider-many-accounts-v1`, admins only): the list, the usage, the sign-in on the host (its page in a private tab),
@@ -300,6 +305,8 @@ answers or live events.
   of the member's own accounts, signs in an own account and removes it; an owner or admin reads the overview, changes
   the rule and stops the members' turns. The machine load (`machine-load-v1`) answers an owner or admin, and a member
   while the rule lends this computer to the member (`crates/host/src/api_routes/host_borrow.rs`).
+- The use of this computer by agent (`machine-usage-v1`) answers each member. A member gets no program names, and only
+  the names of agents that this member can see (`crates/host/src/api_routes/machine_usage.rs`).
 - The sign-in relay of the provider accounts (`provider-account-relay-v2`, and `-v1` for Codex and Claude): the
   sign-in runs on the Mac in the account's own CLI home, but its page opens on the device of the person (computer or
   phone). The client catches the answer of the page on its own loopback address and sends it back; the Mac gives it
@@ -354,8 +361,8 @@ server over WebRTC (`crates/servers/src/webrtc.rs`, the hidden page of `crates/t
 server, and for a server of this computer that is registered at the account, the members, roles and
 invitations are managed at the account service, not at the host's Team API, as in the Electron app. The
 WebRTC sessions are kept between runs (`codebot-remote-sessions-v1.bin`, encrypted; Settings turns this off,
-and a sign-out removes them). Each connect writes its phases to `logs/trace.ndjson` (`remote-connect:*`) for
-the diagnostics. The remote screen of a WebRTC server opens through a viewer proxy on `127.0.0.1`
+and a sign-out removes them). Each connect writes its phases to `logs/trace.ndjson` (`remote-connect:*`, a
+failed one with its `reason`) for the diagnostics. The remote screen of a WebRTC server opens through a viewer proxy on `127.0.0.1`
 (`crates/servers/src/remote_desktop/viewer_proxy.rs`, as `remote-viewer-proxy.ts`): the viewer page and its requests
 go to the host as Team API requests, and the stream socket goes over the `desktop` channel. A session that the app
 closes waits at most 5 seconds for the host, so a lost host does not hold the quit.

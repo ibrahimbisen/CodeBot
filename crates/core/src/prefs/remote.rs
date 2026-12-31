@@ -75,6 +75,8 @@ pub const REPLIES: &[&str] = &[
     "replies:set-rule",
     "replies:get-working-style",
     "replies:set-working-style",
+    "replies:get-thread-opening",
+    "replies:set-thread-opening",
     "replies:read-turn-steps",
 ];
 
@@ -92,6 +94,7 @@ pub mod capability {
     pub const AGENT_INSTRUCTIONS: &str = "agent-instructions-v1";
     pub const REPLY_RULE: &str = "reply-rule-v1";
     pub const WORKING_STYLE: &str = "working-style-v1";
+    pub const THREAD_OPENING: &str = "agent-thread-opening-v1";
     pub const TURN_STEP_DETAILS: &str = "turn-step-details-v1";
     pub const BROWSER_PROFILES: &str = "browser-profiles-v1";
     pub const BROWSER_PROXIES: &str = "browser-proxies-v1";
@@ -129,6 +132,8 @@ pub mod route {
     pub const REPLY_RULE_UPDATE: &str = "/v1/admin/host/reply-rule/update";
     pub const WORKING_STYLE: &str = "/v1/host/working-style";
     pub const WORKING_STYLE_UPDATE: &str = "/v1/admin/host/working-style/update";
+    pub const THREAD_OPENING: &str = "/v1/host/agent-thread-opening";
+    pub const THREAD_OPENING_UPDATE: &str = "/v1/admin/host/agent-thread-opening/update";
     pub const TURN_STEP_DETAILS: &str = "/v1/agents/turn-step-details";
     pub const BROWSER_PROFILES: &str = "/v1/admin/browser-profiles";
     pub const BROWSER_PROFILES_CREATE: &str = "/v1/admin/browser-profiles/create";
@@ -453,6 +458,12 @@ impl Prefs {
             "replies:set-working-style" => inputs::working_style_settings(&payload).and_then(|body| {
                 remote.replies(capability::WORKING_STYLE, route::WORKING_STYLE_UPDATE, body, decode_working_style)
             }),
+            "replies:get-thread-opening" => {
+                remote.replies(capability::THREAD_OPENING, route::THREAD_OPENING, json!({}), decode_thread_opening)
+            }
+            "replies:set-thread-opening" => inputs::thread_opening_settings(&payload).and_then(|body| {
+                remote.replies(capability::THREAD_OPENING, route::THREAD_OPENING_UPDATE, body, decode_thread_opening)
+            }),
             "replies:read-turn-steps" => inputs::turn_step_details(&payload).and_then(|(agent_id, turn_id)| {
                 let body = json!({ "agentId": agent_id, "turnId": turn_id });
                 remote.replies(capability::TURN_STEP_DETAILS, route::TURN_STEP_DETAILS, body, decode_turn_step_details)
@@ -687,6 +698,12 @@ fn decode_working_style(value: &Value) -> Decoded {
     let accepted = record(value)
         .is_some_and(|settings| nullable_bounded_string(settings.get("style"), WORKING_STYLE_LIMIT).is_some());
     guarded(value, accepted, "working style response")
+}
+
+fn decode_thread_opening(value: &Value) -> Decoded {
+    let accepted =
+        record(value).is_some_and(|settings| one_of(inputs::THREAD_OPENINGS, settings.get("opening")).is_some());
+    guarded(value, accepted, "thread opening response")
 }
 
 /// `TURN_STEP_DETAIL_LIMITS`.

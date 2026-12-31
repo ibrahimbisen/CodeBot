@@ -1378,6 +1378,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "codebot-workflows",
+ "nix 0.30.1",
  "regex",
  "rusqlite",
  "serde",
@@ -1679,6 +1680,7 @@ dependencies = [
  "tracing",
  "user-idle",
  "windows 0.61.3",
+ "x11rb",
  "zbus 5.19.0",
 ]
 

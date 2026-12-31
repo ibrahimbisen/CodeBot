@@ -436,6 +436,10 @@ pub trait AgentService: Send + Sync {
         Ok(())
     }
 
+    fn running_provider_clis(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
     /// `refreshProvider(provider): AgentStatus`: checks one provider again (the Hermes installer after an install).
     async fn refresh_provider(&self, provider: &str) -> Result<Value, ServiceError> {
         not_ready()
@@ -1317,6 +1321,10 @@ pub trait AgentService: Send + Sync {
     /// error }` of the delivery, or none. Not ready: none.
     async fn workflow_delivery(&self, delivery_id: &str) -> Option<Value> {
         None
+    }
+
+    async fn try_workflow_delivery(&self, delivery_id: &str) -> Result<Option<Value>, ServiceError> {
+        Ok(self.workflow_delivery(delivery_id).await)
     }
 
     /// The workflows' `stopDelivery(agentId, deliveryId)` (`stopHandoff` of application-services.ts): a delivery that

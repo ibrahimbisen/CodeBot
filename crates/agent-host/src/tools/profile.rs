@@ -924,6 +924,11 @@ fn asked_creation(hooks: &Hooks<'_>, params: &Value, caller: &Value) -> Fail<Vec
     }])
 }
 
+fn creation_model_note(hooks: &Hooks<'_>, params: &Value, caller: &Value) -> Option<String> {
+    let asked = asked_creation(hooks, params, caller).unwrap_or_default();
+    asked.into_iter().find(|choice| is_below_opus(&choice.provider, &choice.model)).map(|choice| choice.reason)
+}
+
 /// `askedChanges(params, hooks)` (with `requestedChange` and `changedModel`).
 fn asked_changes(hooks: &Hooks<'_>, params: &Value) -> Fail<Vec<Asked>> {
     let tool = s(params, "tool").unwrap_or_default();
@@ -1040,6 +1045,9 @@ pub(super) async fn refused_model_choice(env: &HostEnv, request: &ToolRequest, p
             refused.model,
             opus_id.as_deref().unwrap_or("the current model")
         ))));
+    }
+    if s(params, "tool") == Some("create_agent") {
+        return Ok(None);
     }
     for choice in &asked {
         let approval = json!({

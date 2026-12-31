@@ -39,6 +39,10 @@
   gap: var(--codebot-space-3);
 }
 
+.computers-page-metric {
+  margin-inline-start: auto;
+}
+
 .computers-page-notice {
   display: flex;
   align-items: center;
@@ -216,6 +220,7 @@
 
 .computers-page-stats[data-loading] {
   animation: computers-page-stats-loading 1.4s ease-in-out infinite;
+  animation-play-state: var(--codebot-progress-play-state);
 }
 
 @keyframes computers-page-stats-loading {

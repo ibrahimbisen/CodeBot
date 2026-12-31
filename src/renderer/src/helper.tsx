@@ -1,6 +1,7 @@
 import { installPointerFocusGuard } from "@codebot/ui/pointer-focus";
 import { installAnimationRelease } from "@codebot/ui/release-animations";
 import "./dev-worktree";
+import "./motion-preference";
 
 interface HelperSurface {
   mountHelperSurface(root: HTMLElement, query: URLSearchParams): void;

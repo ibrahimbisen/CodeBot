@@ -3,7 +3,8 @@
 //! service and remote server answers must give the same results, errors with their references, agent service calls,
 //! remote requests and store file. Paths in the folder are written as `<dir>` in the fixture.
 #![cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
+#[path = "../../bridge/tests/support/executable.rs"]
+mod executable;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -126,8 +127,7 @@ async fn the_custom_agent_channels_answer_as_the_recorded_typescript_app() {
     let folder = folder_path.display().to_string();
     for (name, text) in fixture["agents"].as_object().unwrap() {
         let file = folder_path.join(name);
-        std::fs::write(&file, text.as_str().unwrap()).unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        executable::write(&file, text.as_str().unwrap());
     }
     let (service_log, remote_log): (Log, Log) = Default::default();
     let services = AppServices::not_ready();

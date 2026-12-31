@@ -28,7 +28,7 @@ on:
         type: string
         default: windows,linux
       force:
-        description: Build even when the feed has the entry already, the tag is not the newest, or only docs changed
+        description: Build even when the feed has the entry already or the tag is not the newest
         type: boolean
         default: false
       test_fail_before_feed:
@@ -86,14 +86,6 @@ jobs:
             skip "$tag is not the latest release ($latest)."
           fi
           feed="$(gh release download "$tag" --repo "$GITHUB_REPOSITORY" -p tauri-latest.json -O - 2>/dev/null || echo '{}')"
-          # Docs only: no new build when nothing but docs changed since the release before (its builds stay current).
-          if [ "$FORCE" != true ]; then
-            previous="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" --jq "[.[]|select(.draft|not)|select(.prerelease|not)|.tag_name]|map(select(. != \"$tag\"))|.[0] // empty")"
-            if [ -n "$previous" ]; then
-              files="$(gh api "repos/$GITHUB_REPOSITORY/compare/$previous...$tag" --jq '.files[]?.filename' || true)"
-              if [ -n "$files" ] && ! grep -Evq '(^docs/|\.md$)' <<<"$files"; then skip "Only docs changed since $previous."; fi
-            fi
-          fi
           list=()
           for platform in ${PLATFORMS//,/ }; do
             case "$platform" in windows) key=windows-x86_64 ;; linux) key=linux-x86_64 ;; *) echo "::error::Unknown platform $platform"; exit 1 ;; esac
@@ -357,7 +349,7 @@ jobs:
           body="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
           case "$PLATFORM" in
             windows) marker="Windows:"; note="Windows: the installer is not code-signed yet. If SmartScreen warns, choose More info > Run anyway." ;;
-            linux) marker="Linux:"; note="Linux: AppImage (updates in the app) or .deb." ;;
+            linux) marker="Linux:"; note="Linux: AppImage or .deb. Both update in the app." ;;
           esac
           if ! grep -q "^$marker" <<<"$body"; then
             printf '%s\n\n%s\n' "$body" "$note" > "$RUNNER_TEMP/notes.md"

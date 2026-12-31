@@ -10,6 +10,23 @@ pub const BASELINE_SCHEMA_VERSION: i64 = 8;
 pub const PROJECT_SCHEMA_VERSION_TABLE: &str = "cb_schema_migrations";
 /// English text of `error.backend.databaseIntegrity`.
 pub const INTEGRITY_MESSAGE: &str = "CodeBot database failed its integrity check.";
+pub const NO_ROOM_FOR_COPY_MESSAGE: &str = "Before this update changes your data, CodeBot makes a safety copy of it. The copy needs {needed} of free disk space, and your disk has less. Free some disk space, then try again.";
+pub const OLD_COPIES_MESSAGE: &str = "These older copies of your data are in the data folder: {copies}.";
+
+fn disk_size_text(bytes: u64) -> String {
+    let megabytes = bytes.div_ceil(1_000_000);
+    if megabytes < 1_000 {
+        return format!("{megabytes} MB");
+    }
+    let tenths = megabytes.div_ceil(100);
+    format!("{}.{} GB", tenths / 10, tenths % 10)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OldCopy {
+    pub name: String,
+    pub bytes: u64,
+}
 
 #[derive(Debug)]
 pub enum DbError {
@@ -21,6 +38,7 @@ pub enum DbError {
     /// A migration failed: message `CodeBot database migration to version N failed.` plus the cause.
     MigrationFailed { version: i64, project: bool, cause: Box<DbError> },
     Io(std::io::Error),
+    NoRoomForCopy { needed: u64, copies: Vec<OldCopy> },
     /// A memory selection error: `code` is budget, conflict, user-controlled, query or missing.
     Memory { code: &'static str, message: String },
 }
@@ -45,6 +63,14 @@ impl fmt::Display for DbError {
                 write!(f, "CodeBot project table migration to version {version} failed.")
             }
             DbError::Io(error) => write!(f, "{error}"),
+            DbError::NoRoomForCopy { needed, copies } => {
+                f.write_str(&NO_ROOM_FOR_COPY_MESSAGE.replace("{needed}", &disk_size_text(*needed)))?;
+                if copies.is_empty() {
+                    return Ok(());
+                }
+                let list: Vec<String> = copies.iter().map(|copy| format!("{} ({})", copy.name, disk_size_text(copy.bytes))).collect();
+                write!(f, "\n\n{}", OLD_COPIES_MESSAGE.replace("{copies}", &list.join(", ")))
+            }
             DbError::Memory { message, .. } => f.write_str(message),
         }
     }
@@ -187,12 +213,21 @@ fn latest_applied_version(versions: &[i64]) -> i64 {
     versions.iter().rev().find(|v| **v >= BASELINE_SCHEMA_VERSION).copied().unwrap_or(BASELINE_SCHEMA_VERSION - 1)
 }
 
+pub(crate) fn newest_versions(db: &Connection) -> Result<(Option<i64>, Option<i64>)> {
+    let newest = |table: &str| Ok::<_, DbError>(read_versions(db, table)?.last().copied());
+    Ok((newest("schema_migrations")?, newest(PROJECT_SCHEMA_VERSION_TABLE)?))
+}
+
 pub fn needs_migration(db: &Connection) -> Result<bool> {
     if !has_existing_schema(db)? {
         return Ok(true);
     }
     let current = latest_applied_version(&read_applied_versions(db)?);
-    Ok(migrations::registry().iter().any(|m| m.version > current))
+    if migrations::registry().iter().any(|m| m.version > current) {
+        return Ok(true);
+    }
+    let project = read_versions(db, PROJECT_SCHEMA_VERSION_TABLE)?.last().copied().unwrap_or(0);
+    Ok(PROJECT_MIGRATIONS.iter().any(|m| m.version > project))
 }
 
 fn validate_registry(registry: &[&Migration]) -> Result<()> {
@@ -223,26 +258,42 @@ fn validate_applied_versions(versions: &[i64], latest: i64) -> Result<()> {
     Ok(())
 }
 
-/// `withTransaction`: BEGIN IMMEDIATE, or a savepoint inside an open transaction.
-pub fn with_transaction<T>(db: &Connection, work: impl FnOnce() -> Result<T>) -> Result<T> {
-    let nested = !db.is_autocommit();
-    db.execute_batch(if nested { "SAVEPOINT codebot_savepoint" } else { "BEGIN IMMEDIATE" })?;
-    match work() {
-        Ok(value) => {
-            db.execute_batch(if nested { "RELEASE codebot_savepoint" } else { "COMMIT" })?;
-            Ok(value)
-        }
-        Err(error) => {
-            if !db.is_autocommit() {
-                let _ = db.execute_batch(if nested {
-                    "ROLLBACK TO codebot_savepoint; RELEASE codebot_savepoint"
-                } else {
-                    "ROLLBACK"
-                });
-            }
-            Err(error)
+pub struct OpenTransaction<'a> {
+    db: &'a Connection,
+    nested: bool,
+}
+
+impl<'a> OpenTransaction<'a> {
+    pub fn begin(db: &'a Connection) -> rusqlite::Result<Self> {
+        let nested = !db.is_autocommit();
+        db.execute_batch(if nested { "SAVEPOINT codebot_savepoint" } else { "BEGIN IMMEDIATE" })?;
+        Ok(Self { db, nested })
+    }
+
+    pub fn commit(self) -> rusqlite::Result<()> {
+        self.db.execute_batch(if self.nested { "RELEASE codebot_savepoint" } else { "COMMIT" })?;
+        std::mem::forget(self);
+        Ok(())
+    }
+}
+
+impl Drop for OpenTransaction<'_> {
+    fn drop(&mut self) {
+        if !self.db.is_autocommit() {
+            let _ = self.db.execute_batch(if self.nested {
+                "ROLLBACK TO codebot_savepoint; RELEASE codebot_savepoint"
+            } else {
+                "ROLLBACK"
+            });
         }
     }
+}
+
+pub fn with_transaction<T>(db: &Connection, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    let open = OpenTransaction::begin(db)?;
+    let value = work()?;
+    open.commit()?;
+    Ok(value)
 }
 
 fn foreign_key_violations(db: &Connection) -> Result<BTreeMap<String, i64>> {
@@ -297,7 +348,7 @@ fn run_migration(
     result
 }
 
-fn quick_check(db: &Connection) -> Result<()> {
+pub(crate) fn quick_check(db: &Connection) -> Result<()> {
     let mut statement = db.prepare("PRAGMA quick_check(20)")?;
     let problems: Vec<String> =
         statement.query_map([], |row| row.get::<_, String>(0))?.collect::<std::result::Result<_, _>>()?;

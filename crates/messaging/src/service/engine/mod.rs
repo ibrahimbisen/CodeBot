@@ -13,6 +13,7 @@ mod activity;
 mod outbound;
 mod receive;
 
+use receive::Intake;
 pub use outbound::{HistoryScope, OutboundSend, PostOutcome};
 
 use super::drivers::{DriverRegistry, RegisteredDriver};
@@ -28,6 +29,7 @@ use crate::types::{
     MessagingTransport, Platform, RecentMessages, StatusReaction, TransportSink, UploadResult,
 };
 use async_trait::async_trait;
+use futures_util::future::BoxFuture;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -43,6 +45,7 @@ use tokio_util::sync::CancellationToken;
 pub(crate) const APPROVAL_TEXT_LIMIT: usize = 2_500;
 pub(crate) const PROGRESS_TEXT_LIMIT: usize = 1_000;
 const RECENT_MESSAGES: usize = 2_000;
+pub(crate) const RESOLVED_APPROVALS: usize = 200;
 const QUEUED_TRANSPORT_WAIT: Duration = Duration::from_secs(60);
 const IDENTIFY_RETRY: Duration = Duration::from_secs(30);
 const SETTLE_RETRY: Duration = Duration::from_secs(60);
@@ -155,6 +158,7 @@ pub struct LiveUpdate {
 }
 
 pub struct ServiceOptions {
+    pub inbox: Option<PathBuf>,
     /// The messaging tables (in the app: the TypeScript side's, over the bridge).
     pub store: Arc<dyn LoopStore>,
     pub ports: Arc<dyn ServicePorts>,
@@ -250,9 +254,11 @@ pub(crate) struct State {
     pub(crate) status: StatusPosts,
     pub(crate) targets: HashMap<String, MessageTarget>,
     pub(crate) approvals: Vec<(String, Arc<Mutex<PendingApproval>>)>,
+    pub(crate) resolved: VecDeque<Value>,
     chains: HashMap<String, Chain>,
     recent: VecDeque<String>,
     recent_set: HashSet<String>,
+    pub(crate) untaken: HashSet<String>,
     pub(crate) final_failures: HashMap<String, u32>,
     settle_timers: HashSet<String>,
     waiters: HashMap<String, Vec<oneshot::Sender<()>>>,
@@ -274,6 +280,7 @@ pub(crate) struct Inner {
     drivers: Arc<DriverRegistry>,
     vault: Option<Arc<dyn TokenVault>>,
     pub(crate) downloads_root: PathBuf,
+    pub(crate) inbox: Option<PathBuf>,
     status_path: Option<PathBuf>,
     import_path: Option<PathBuf>,
     on_live: Box<dyn Fn(LiveUpdate) + Send + Sync>,
@@ -340,6 +347,7 @@ impl MessagingService {
             drivers: options.drivers,
             vault: options.vault,
             downloads_root: options.downloads_root,
+            inbox: options.inbox,
             status_path: options.status_path,
             import_path: options.import_path,
             on_live: options.on_live,
@@ -350,9 +358,11 @@ impl MessagingService {
                 status: StatusPosts::new(None),
                 targets: HashMap::new(),
                 approvals: Vec::new(),
+                resolved: VecDeque::new(),
                 chains: HashMap::new(),
                 recent: VecDeque::new(),
                 recent_set: HashSet::new(),
+                untaken: HashSet::new(),
                 final_failures: HashMap::new(),
                 settle_timers: HashSet::new(),
                 waiters: HashMap::new(),
@@ -399,7 +409,7 @@ impl MessagingService {
         self.0.ids.fetch_add(1, Ordering::Relaxed)
     }
 
-    fn cancel_token(&self) -> CancellationToken {
+    pub(crate) fn cancel_token(&self) -> CancellationToken {
         self.0
             .cancel
             .lock()
@@ -686,6 +696,9 @@ impl MessagingService {
             tracing::warn!("Messaging work did not end in time and was stopped.");
             tasks.shutdown().await;
         }
+        let mut state = self.state();
+        state.recent.clear();
+        state.recent_set.clear();
     }
 
     /// `hasLiveConnection`.
@@ -951,6 +964,7 @@ impl MessagingService {
         for waiter in ready {
             let _ = waiter.send(());
         }
+        self.take_waiting(&live).await;
         let adapter = Arc::clone(&live.adapter);
         let busy = self.busy();
         self.spawn(async move {
@@ -1365,6 +1379,13 @@ impl MessagingService {
         true
     }
 
+    pub(crate) fn forget_sight(&self, key: &str) {
+        let mut state = self.state();
+        if state.recent_set.remove(key) {
+            state.recent.retain(|known| known != key);
+        }
+    }
+
     pub(crate) fn status_post(&self, key: &str) -> Option<StatusPost> {
         self.state().status.posts.get(key).cloned()
     }
@@ -1422,7 +1443,23 @@ impl TransportSink for LoopSink {
             return;
         };
         let me = service.clone();
-        service.dispatch(async move { me.receive(&live, message).await });
+        service.dispatch(async move {
+            me.take_in(&live, &message, Intake::default()).await;
+            Ok(())
+        });
+    }
+
+    fn take(&self, message: InboundMessage) -> BoxFuture<'static, bool> {
+        let Some((service, live)) = self.parts() else {
+            return Box::pin(std::future::ready(false));
+        };
+        let (answer, taken) = oneshot::channel();
+        let me = service.clone();
+        service.dispatch(async move {
+            me.take_in(&live, &message, Intake::answering(answer)).await;
+            Ok(())
+        });
+        Box::pin(async move { taken.await.unwrap_or(false) })
     }
 
     fn action(&self, action: InboundAction) {

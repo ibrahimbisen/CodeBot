@@ -167,6 +167,10 @@ impl HostBorrowService {
         runtime.loaded = false;
     }
 
+    pub fn owners_known(&self) -> bool {
+        self.store.readable()
+    }
+
     /// True between [`Self::load`] and [`Self::close`]: the agent service reads the person account source here.
     /// Else it uses `NO_PEOPLE` of `person-accounts.ts`.
     pub fn source_active(&self) -> bool {
@@ -394,6 +398,9 @@ impl HostBorrowService {
             .is_some_and(|owner| owner == member.id || contract::can_administer_server(&member.role));
         if !allowed {
             return Err(Failure::plain(text("error.host.borrowAccountNotYours")));
+        }
+        if !self.owners_known() {
+            return Err(Failure::plain(text("error.host.borrowOwnersUnknown")));
         }
         self.services.agents().remove_provider_account(provider, account_id).await.map_err(service_failure)?;
         self.store

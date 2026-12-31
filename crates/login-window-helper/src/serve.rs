@@ -218,6 +218,7 @@ fn network_process(layout: &Layout, log: std::fs::File) -> Result<(tokio::proces
     std::fs::create_dir(&folder).map_err(text)?;
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).map_err(text)?;
     std::os::unix::fs::chown(&folder, Some(user), Some(group)).map_err(text)?;
+    // No console flag: the login window helper exists on macOS only.
     let child = tokio::process::Command::new(layout.program())
         .arg("net")
         .uid(user)

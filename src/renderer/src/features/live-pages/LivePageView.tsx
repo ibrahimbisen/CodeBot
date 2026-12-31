@@ -59,6 +59,16 @@ export function LivePageView(props: {
 
   const phase = () => state.page?.phase ?? "loading";
   const name = () => state.page?.name || props.page.name;
+  const keptChanges = () =>
+    !state.failed && state.page?.keptChanges === true && LIVE_PAGE_PHASE_TONE[phase()] === "good";
+  const statusTone = () => {
+    if (state.failed) return "danger";
+    return keptChanges() ? "warning" : LIVE_PAGE_PHASE_TONE[phase()];
+  };
+  const statusLabel = () => {
+    if (keptChanges()) return t("livePages.keptChanges");
+    return t(LIVE_PAGE_PHASE_LABEL[state.failed ? "failed" : phase()]);
+  };
   const blocked = createMemo(() => {
     if (state.failed) return true;
     const block = LIVE_PAGE_PHASE_BLOCK[phase()];
@@ -150,8 +160,8 @@ export function LivePageView(props: {
 
   const tools = () => (
     <div class="live-page-tools">
-      <span class="live-page-status" role="status" data-tone={state.failed ? "danger" : LIVE_PAGE_PHASE_TONE[phase()]}>
-        {t(LIVE_PAGE_PHASE_LABEL[state.failed ? "failed" : phase()])}
+      <span class="live-page-status" role="status" data-tone={statusTone()}>
+        {statusLabel()}
       </span>
       <Button
         variant="ghost"

@@ -3,6 +3,8 @@
 //! (`not-installed`, as Electron, not `not-started`). The CLIs here are shell scripts in a temp folder under
 //! `$OBC/data/agent-model/`; no real Hermes runs.
 #![cfg(unix)]
+#[path = "../../bridge/tests/support/executable.rs"]
+mod executable;
 use codebot_agent_host::host::HostHooks;
 use codebot_agent_host::providers::cli::{self, CliError, CliInfo, InstalledFirstChoice};
 use codebot_agent_host::providers::runtime::{CliLookup, ProviderRuntimeOptions};
@@ -11,7 +13,6 @@ use codebot_agent_host::{AgentHost, AgentHostConfig};
 use codebot_app_services::AppServices;
 use codebot_db::endpoints::MainDb;
 use serde_json::Value;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -26,8 +27,7 @@ fn folder(name: &str) -> PathBuf {
 
 fn script(folder: &Path, name: &str, body: &str) -> String {
     let path = folder.join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("a script");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    executable::write(&path, format!("#!/bin/sh\n{body}\n"));
     path.display().to_string()
 }
 

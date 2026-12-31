@@ -234,7 +234,9 @@ async fn the_system_reads_a_local_file_and_reports_a_missing_one() {
 async fn a_process_without_cloud_downloads_gets_the_system_policy() {
     use tokio::io::AsyncReadExt;
     let script = r#"my $p = pack("iii", 0, 3, 0); syscall(322, 1, $p); print((unpack("iii", $p))[2]);"#;
-    for refuse in [true, false] {
+    let inherited = std::process::Command::new("/usr/bin/perl").args(["-e", script]).output().unwrap();
+    let inherited = String::from_utf8(inherited.stdout).unwrap();
+    for (refuse, expected) in [(true, "1"), (false, inherited.as_str())] {
         let command = crate::launch::ProcessCommand {
             command: "/usr/bin/perl".into(),
             args: vec!["-e".into(), script.into()],
@@ -248,6 +250,6 @@ async fn a_process_without_cloud_downloads_gets_the_system_policy() {
         let mut spawned = crate::process::spawn(&command, true).unwrap();
         let mut policy = String::new();
         spawned.stdout.read_to_string(&mut policy).await.unwrap();
-        assert_eq!(policy == "1", refuse, "policy {policy}");
+        assert_eq!(policy, expected, "refuse {refuse}");
     }
 }

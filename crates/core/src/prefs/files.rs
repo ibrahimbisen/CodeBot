@@ -39,6 +39,28 @@ pub fn read_text(path: &Path) -> Text {
     }
 }
 
+fn is_kept_already(path: &Path) -> bool {
+    let (Some(folder), Some(name), Ok(damaged)) = (path.parent(), path.file_name().and_then(|name| name.to_str()), std::fs::read(path)) else {
+        return false;
+    };
+    let start = format!("{name}.corrupt-");
+    std::fs::read_dir(folder).into_iter().flatten().flatten().any(|entry| {
+        entry.file_name().to_str().is_some_and(|name| name.starts_with(&start)) && std::fs::read(entry.path()).is_ok_and(|kept| kept == damaged)
+    })
+}
+
+pub fn keep_damaged_file(path: &Path) -> Result<(), Failure> {
+    if is_kept_already(path) {
+        return Ok(());
+    }
+    let mut kept = path.as_os_str().to_owned();
+    kept.push(format!(".corrupt-{}", codebot_db::schema::now_millis()));
+    match std::fs::copy(path, &kept) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(Failure::io(&error, "copyfile", path)),
+        _ => Ok(()),
+    }
+}
+
 /// `JSON.parse` of a read text: `None` for a `SyntaxError`.
 pub fn parse_json(text: &str) -> Option<serde_json::Value> {
     serde_json::from_str(text).ok()
@@ -101,6 +123,24 @@ pub fn write_json_atomically(path: &Path, value: &serde_json::Value) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_damaged_file_is_kept_beside_the_new_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.json");
+        keep_damaged_file(&path).unwrap();
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+        std::fs::write(&path, "{half").unwrap();
+        for _ in 0..3 {
+            keep_damaged_file(&path).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        let mut texts = Vec::new();
+        for entry in std::fs::read_dir(folder.path()).unwrap() {
+            texts.push(std::fs::read_to_string(entry.unwrap().path()).unwrap());
+        }
+        assert_eq!(texts, ["{half", "{half"]);
+    }
 
     #[test]
     fn reads_and_writes_like_node() {

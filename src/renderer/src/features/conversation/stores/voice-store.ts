@@ -133,6 +133,12 @@ export interface VoiceStoreDeps {
   draftIsOpen?: (target: ConversationTarget) => boolean;
   hooks: VoiceSubmitHooks;
   thread?: VoiceThreadHooks;
+  afterClose?: VoiceAfterCloseHooks;
+}
+
+interface VoiceAfterCloseHooks {
+  keepTranscript: (target: ConversationTarget, threadKey: string | undefined, text: string) => void;
+  reportError: (message: string) => void;
 }
 
 interface VoiceThreadHooks {
@@ -428,7 +434,7 @@ export function createVoiceStore(deps: VoiceStoreDeps) {
     stopVoiceStream();
     const heard = watch;
     watch = undefined;
-    if (!targetAgentId || !targetServerId || resources.voiceDisposed) {
+    if (!targetAgentId || !targetServerId || (resources.voiceDisposed && !deps.afterClose)) {
       if (cloud) {
         cloud.stopTranscript();
         void conversationRuntime(deps.props)
@@ -496,6 +502,7 @@ export function createVoiceStore(deps: VoiceStoreDeps) {
       duration_ms: Math.max(0, Math.round(performance.now() - startedAt)),
     });
     let text: string | undefined;
+    const endTranscription = markVoiceInUse();
     try {
       text = await steps.transcribe();
       if (!text.trim()) {
@@ -513,11 +520,16 @@ export function createVoiceStore(deps: VoiceStoreDeps) {
       if (text === undefined) steps.failed(error);
       else reportFailure(recording, error);
     } finally {
+      endTranscription();
       if (!resources.voiceDisposed) {
         deps.setVoiceLiveTranscript(null);
         setPhase("idle");
       }
     }
+  }
+
+  function isAway(recording: FinishedRecording): boolean {
+    return resources.voiceDisposed || deps.draftIsOpen?.(recording.target) === false;
   }
 
   async function deliverTranscript(
@@ -531,8 +543,9 @@ export function createVoiceStore(deps: VoiceStoreDeps) {
   ): Promise<void> {
     const { target: recordingTarget, threadKey } = recording;
     const { submitRequest, sendThread, atLimit } = options;
-    if (resources.voiceDisposed || (threadKey === undefined && deps.draftIsOpen?.(recordingTarget) === false)) {
-      offerTranscriptCopy(text);
+    if (isAway(recording)) {
+      if (deps.afterClose) deps.afterClose.keepTranscript(recordingTarget, threadKey, text);
+      else offerTranscriptCopy(text);
       return;
     }
     if (threadKey !== undefined) {
@@ -582,8 +595,11 @@ export function createVoiceStore(deps: VoiceStoreDeps) {
   }
 
   function reportFailure(recording: FinishedRecording, error: unknown): void {
-    if (resources.voiceDisposed) return;
     const message = voiceTranscriptionError(error);
+    if (isAway(recording)) {
+      deps.afterClose?.reportError(message);
+      return;
+    }
     if (recording.threadKey !== undefined) {
       deps.thread?.reportError(message);
       return;

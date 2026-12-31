@@ -89,7 +89,7 @@ impl ConnectTrace {
             state.attempts.insert(host_id.to_string(), Attempt { id, started_at: Instant::now(), phases: HashMap::new() });
             id
         };
-        inner.write("start", 0.0, "ok");
+        inner.write("start", 0.0, "ok", None);
         id
     }
 
@@ -109,11 +109,11 @@ impl ConnectTrace {
             }
             elapsed
         };
-        inner.write(phase.name(), elapsed, outcome);
+        inner.write(phase.name(), elapsed, outcome, None);
     }
 
     /// `fail(hostId, attemptId, outcome)`: `error` or `cancelled`.
-    pub(crate) fn fail(&self, host_id: &str, attempt_id: u64, outcome: &str) {
+    pub(crate) fn fail(&self, host_id: &str, attempt_id: u64, outcome: &str, reason: Option<&str>) {
         let Some(inner) = &self.0 else { return };
         let elapsed = {
             let mut state = lock(&inner.state);
@@ -123,13 +123,13 @@ impl ConnectTrace {
             let Some(attempt) = state.attempts.remove(host_id) else { return };
             attempt.started_at.elapsed().as_secs_f64() * 1000.0
         };
-        inner.write("failed", elapsed, outcome);
+        inner.write("failed", elapsed, outcome, reason);
     }
 
     /// `directory(durationMs, outcome)`: the read of the account's host list.
     pub(crate) fn directory(&self, duration_ms: f64, outcome: &str) {
         if let Some(inner) = &self.0 {
-            inner.write("directory", duration_ms, outcome);
+            inner.write("directory", duration_ms, outcome, None);
         }
     }
 
@@ -142,14 +142,17 @@ impl ConnectTrace {
 
 impl Inner {
     /// `TraceFile.record(span)` with `kind: "connect"`.
-    fn write(self: &Arc<Self>, name: &str, duration_ms: f64, outcome: &str) {
-        let line = serde_json::json!({
+    fn write(self: &Arc<Self>, name: &str, duration_ms: f64, outcome: &str, reason: Option<&str>) {
+        let mut line = serde_json::json!({
             "at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             "kind": "connect",
             "name": format!("remote-connect:{name}"),
             "durationMs": duration_ms.max(0.0).round() as u64,
             "outcome": outcome,
         });
+        if let Some(reason) = reason {
+            line["reason"] = reason.into();
+        }
         let flush_now = {
             let mut state = lock(&self.state);
             if state.pending.len() + state.writing >= MAX_BUFFERED_LINES {
@@ -223,7 +226,7 @@ mod tests {
         trace.mark("h", Phase::Session, "stored");
         trace.mark("h", Phase::Session, "ok");
         trace.mark("h", Phase::FirstRequest, "ok");
-        trace.fail("h", id, "error");
+        trace.fail("h", id, "error", Some("late"));
         trace.0.as_ref().unwrap().flush();
         let text = std::fs::read_to_string(folder.path().join(FILE_NAME)).unwrap();
         let names: Vec<String> = text
@@ -232,5 +235,19 @@ mod tests {
             .map(|span| format!("{}={}", span["name"].as_str().unwrap(), span["outcome"].as_str().unwrap()))
             .collect();
         assert_eq!(names, ["remote-connect:start=ok", "remote-connect:session=stored", "remote-connect:first-request=ok"]);
+    }
+
+    #[test]
+    fn a_failed_connect_writes_its_reason() {
+        let folder = tempfile::tempdir().unwrap();
+        let trace = ConnectTrace::new(Some(folder.path().to_path_buf()));
+        let id = trace.begin("h");
+        trace.fail("h", id, "error", Some("signal/host_unavailable"));
+        trace.0.as_ref().unwrap().flush();
+        let text = std::fs::read_to_string(folder.path().join(FILE_NAME)).unwrap();
+        let spans: Vec<serde_json::Value> = text.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(spans[0].get("reason"), None);
+        assert_eq!(spans[1]["name"], "remote-connect:failed");
+        assert_eq!(spans[1]["reason"], "signal/host_unavailable");
     }
 }

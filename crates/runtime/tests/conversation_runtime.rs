@@ -276,6 +276,19 @@ fn transaction_commit_and_rollback() {
     assert!(rt.take_events().is_empty());
 }
 
+#[test]
+fn work_that_stops_in_the_middle_leaves_no_open_transaction() {
+    let mut rt = runtime();
+    let outer = rt.begin_transaction("ag", None).unwrap();
+    let inner = rt.begin_transaction("ag", None).unwrap();
+    drop((outer, inner));
+    rt.roll_back_open_transactions();
+    assert_eq!(rt.store.tx_log, ["begin", "rollback"]);
+    let tx = rt.begin_transaction("ag", None).unwrap();
+    rt.end_transaction(tx, true).unwrap();
+    assert_eq!(rt.store.tx_log, ["begin", "rollback", "begin", "commit"]);
+}
+
 fn ids(messages: &Value) -> Vec<&str> {
     messages.as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect()
 }

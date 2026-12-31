@@ -9,16 +9,15 @@
 //!
 //! Errors keep the crate's code and its `data` (`ADAPTER_FAILED` with the platform error, `DIRECT_FAILED` with the
 //! token error code, `UNKNOWN_HANDLE`): the TypeScript proxy turns them back into its own error classes.
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use codebot_bridge::protocol::RpcError;
 use codebot_bridge::server::{EventSink, Registry};
+use codebot_db::endpoints::MainDb;
+use codebot_messaging::db_store::{DbHistoryStore, SharedDb};
 use codebot_messaging::dispatch::MessagingError;
-use codebot_messaging::history::{MessagingHistoryStore, ThreadedEntry};
+use codebot_messaging::history::MessagingHistoryStore;
 use codebot_messaging::host::{HostEvent, MessagingHost};
-use codebot_messaging::types::{ContextEntry, HistoryFilter};
 use tokio::sync::mpsc;
 
 /// `MessagingError` as a JSON-RPC error: same code, same text, `data` passed through.
@@ -41,13 +40,9 @@ pub fn register_messaging(registry: &mut Registry) {
     }
 }
 
-/// The app's messaging history: `codebot.db` of `CODEBOT_USER_DATA`, opened on first use ([`LazyHistory`]). Without
-/// the variable there is no history, like a TS driver without a store. The direct-mode host and the WhatsApp host
-/// share it.
-pub fn app_history() -> Option<Arc<dyn MessagingHistoryStore>> {
-    std::env::var_os("CODEBOT_USER_DATA")
-        .filter(|v| !v.is_empty())
-        .map(|dir| Arc::new(LazyHistory::new(PathBuf::from(dir))) as Arc<dyn MessagingHistoryStore>)
+pub fn app_history(main: &Arc<MainDb>) -> Option<Arc<dyn MessagingHistoryStore>> {
+    std::env::var_os("CODEBOT_USER_DATA").filter(|folder| !folder.is_empty())?;
+    Some(Arc::new(DbHistoryStore::new(SharedDb::over_main(Arc::clone(main)))))
 }
 
 /// The app's direct-mode host: tokens in the OS secret store (`KeyringVault`), history in `history` (the app's is
@@ -151,156 +146,6 @@ pub fn register_messaging_host(
                 host.call(&call.method, call.params).await.map_err(rpc_error)
             }
         });
-    }
-}
-
-/// How long a failed database open is remembered before the next try.
-const RETRY_OPEN: Duration = Duration::from_secs(30);
-
-/// `DbHistoryStore` on its own connection to `codebot.db`, opened on the first history call (not at start, so the
-/// core never touches the database while direct mode is unused). An open failure is logged and the history is empty
-/// (saves report "not new") until a retry after [`RETRY_OPEN`] works.
-pub struct LazyHistory {
-    user_data: PathBuf,
-    state: Mutex<HistoryState>,
-}
-
-enum HistoryState {
-    Closed,
-    Open(Arc<codebot_messaging::db_store::DbHistoryStore>),
-    Failed(Instant),
-}
-
-impl LazyHistory {
-    pub fn new(user_data: PathBuf) -> Self {
-        Self { user_data, state: Mutex::new(HistoryState::Closed) }
-    }
-
-    fn store(&self) -> Option<Arc<codebot_messaging::db_store::DbHistoryStore>> {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        match &*state {
-            HistoryState::Open(store) => return Some(Arc::clone(store)),
-            HistoryState::Failed(at) if at.elapsed() < RETRY_OPEN => return None,
-            _ => {}
-        }
-        match codebot_db::store::CodeBotDb::open(&self.user_data) {
-            Ok(db) => {
-                let store = Arc::new(codebot_messaging::db_store::DbHistoryStore::new(
-                    codebot_messaging::db_store::SharedDb::new(db),
-                ));
-                *state = HistoryState::Open(Arc::clone(&store));
-                Some(store)
-            }
-            Err(error) => {
-                tracing::warn!(user_data = ?self.user_data, %error, "The messaging history could not open codebot.db.");
-                *state = HistoryState::Failed(Instant::now());
-                None
-            }
-        }
-    }
-}
-
-impl MessagingHistoryStore for LazyHistory {
-    fn save(
-        &self,
-        connection_id: &str,
-        platform_channel_id: &str,
-        thread_key: &str,
-        author_id: &str,
-        entry: &ContextEntry,
-        saved_at: &str,
-    ) -> bool {
-        self.store().is_some_and(|s| s.save(connection_id, platform_channel_id, thread_key, author_id, entry, saved_at))
-    }
-
-    fn between(
-        &self,
-        connection_id: &str,
-        platform_channel_id: &str,
-        thread_key: &str,
-        after_id: Option<&str>,
-        before_id: &str,
-    ) -> Vec<ContextEntry> {
-        self.store()
-            .map(|s| s.between(connection_id, platform_channel_id, thread_key, after_id, before_id))
-            .unwrap_or_default()
-    }
-
-    fn latest(&self, connection_id: &str, platform_channel_id: &str, limit: usize) -> Vec<ThreadedEntry> {
-        self.store().map(|s| s.latest(connection_id, platform_channel_id, limit)).unwrap_or_default()
-    }
-
-    fn recent(
-        &self,
-        connection_id: &str,
-        platform_channel_id: &str,
-        thread_key: Option<&str>,
-        limit: usize,
-        filter: &HistoryFilter,
-    ) -> Vec<ContextEntry> {
-        self.store()
-            .map(|s| s.recent(connection_id, platform_channel_id, thread_key, limit, filter))
-            .unwrap_or_default()
-    }
-
-    fn save_file_path(
-        &self,
-        connection_id: &str,
-        platform_channel_id: &str,
-        message_id: &str,
-        file_id: &str,
-        path: &str,
-        size: u64,
-    ) -> bool {
-        self.store()
-            .is_some_and(|s| s.save_file_path(connection_id, platform_channel_id, message_id, file_id, path, size))
-    }
-
-    fn saved_file(
-        &self,
-        connection_id: &str,
-        platform_channel_id: &str,
-        message_id: &str,
-        file_id: &str,
-    ) -> Option<String> {
-        self.store()?.saved_file(connection_id, platform_channel_id, message_id, file_id)
-    }
-
-    fn prune(&self, saved_before: &str) -> Vec<String> {
-        self.store().map(|s| s.prune(saved_before)).unwrap_or_default()
-    }
-
-    fn forget_message(
-        &self,
-        connection_id: &str,
-        platform_channel_id: &str,
-        message_id: &str,
-        author_id: &str,
-    ) -> Vec<String> {
-        self.store()
-            .map(|s| s.forget_message(connection_id, platform_channel_id, message_id, author_id))
-            .unwrap_or_default()
-    }
-
-    fn edit_message(
-        &self,
-        connection_id: &str,
-        platform_channel_id: &str,
-        message_id: &str,
-        author_id: &str,
-        text: &str,
-    ) {
-        if let Some(store) = self.store() {
-            store.edit_message(connection_id, platform_channel_id, message_id, author_id, text);
-        }
-    }
-
-    fn trim_files(&self, connection_id: &str, max_bytes: u64) -> Vec<String> {
-        self.store().map(|s| s.trim_files(connection_id, max_bytes)).unwrap_or_default()
-    }
-
-    fn forget(&self, connection_id: &str) -> Vec<String> {
-        self.store().map(|s| s.forget(connection_id)).unwrap_or_default()
     }
 }
 

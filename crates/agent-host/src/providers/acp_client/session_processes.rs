@@ -593,14 +593,12 @@ mod tests {
 
     /// The fake agent of `tests/support`, which keeps one MCP server for its whole process.
     fn agent(folder: &Path, flavor: &str, version: &str) -> Option<(FacadeSpec, PathBuf)> {
-        use std::os::unix::fs::PermissionsExt;
         if !std::process::Command::new("node").arg("--version").output().is_ok_and(|output| output.status.success()) {
             eprintln!("SKIPPED: the fake agent needs Node on PATH.");
             return None;
         }
         let executable = folder.join("fake-agent");
-        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/fake-acp-agent.cjs"), &executable).unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_executable::write(&executable, std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/fake-acp-agent.cjs")).unwrap());
         let log = folder.join("agent.log");
         let variable = |name: &str, value: &str| (name.to_string(), value.to_string());
         let spec = FacadeSpec {
@@ -656,8 +654,19 @@ mod tests {
     impl App {
         async fn start(client: Arc<dyn RuntimeClient>, folder: &Path) -> Self {
             client.start().unwrap();
-            let events = client.take_events().unwrap();
-            client.request("initialize", json!({ "clientInfo": { "name": "codebot", "title": "CodeBot", "version": "0" } }), None).await.unwrap();
+            let mut events = client.take_events().unwrap();
+            let ready = client.request("initialize", json!({ "clientInfo": { "name": "codebot", "title": "CodeBot", "version": "0" } }), None).await;
+            if let Err(error) = ready {
+                let mut heard = Vec::new();
+                while let Ok(Some(event)) = tokio::time::timeout(Duration::from_secs(5), events.recv()).await {
+                    let ended = matches!(event, RuntimeEvent::Exit { .. });
+                    heard.push(format!("{event:?}"));
+                    if ended {
+                        break;
+                    }
+                }
+                panic!("the agent did not start: {error:?}, {heard:?}");
+            }
             Self { client, events, cwd: folder.to_string_lossy().into_owned() }
         }
 

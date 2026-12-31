@@ -1092,10 +1092,8 @@ mod tests {
     /// A stand-in for git: a shell script that runs `body` with the git arguments in `$*`.
     #[cfg(unix)]
     fn fake_git(dir: &Path, body: &str) -> Git {
-        use std::os::unix::fs::PermissionsExt;
         let path = dir.join("fake-git");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_executable::write(&path, format!("#!/bin/sh\n{body}\n"));
         Git::new(s(&path), None, SlowRefs::default())
     }
 
@@ -1112,6 +1110,9 @@ mod tests {
         let git = fake_git(dir.path(), &format!("echo $$ > '{}'\nexec sleep 30", s(&pid_file)));
         let started = Instant::now();
         let failure = git.run(dir.path(), &arguments(&["status"]), 1_000, Some(Duration::from_millis(300))).await;
+        if let Err(Failure::Error(error)) = &failure {
+            panic!("the fake git did not run: {error:?}");
+        }
         assert!(matches!(&failure, Err(Failure::TimedOut(text)) if text == text::GIT_TIMEOUT), "a plain folder gets the plain text");
         assert!(started.elapsed() < Duration::from_secs(5));
         let pid: i32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();

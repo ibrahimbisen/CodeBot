@@ -39,7 +39,6 @@ pbkdf2 = "0.12"
 sha1 = "0.10"
 rand = "0.9"
 sysinfo = { version = "0.37", default-features = false, features = ["system", "disk"] }
-user-idle = "0.6"
 notify-rust = "4"
 keyring = { version = "3", default-features = false }
 # Linux Secret Service (D-Bus, pure Rust zbus). Optional here so macOS and Windows can compile and test the same code
@@ -48,6 +47,9 @@ secret-service = { version = "5", features = ["rt-tokio-crypto-rust"], optional 
 # KWallet over D-Bus for the Electron safeStorage port (src/safe_storage/keyring.rs); the same zbus 5 that secret-service
 # uses (its tokio feature comes from secret-service).
 zbus = { version = "5", default-features = false, optional = true }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+user-idle = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
@@ -68,6 +70,8 @@ tauri-winrt-notification = "=0.8.1"
 windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dxgi", "Win32_System_Performance"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", features = ["screensaver"] }
+libc = "0.2"
 keyring = { version = "3", features = ["linux-native"] }
 secret-service = { version = "5", features = ["rt-tokio-crypto-rust"] }
 zbus = { version = "5", default-features = false }

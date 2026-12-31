@@ -15,8 +15,10 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::thread::ThreadId;
+use std::time::{Duration, Instant};
 
 pub const METHODS: &[&str] = &[
     "db:init",
@@ -385,6 +387,8 @@ pub const INVALID_PARAMS: i64 = -32602;
 pub const INTERNAL: i64 = -32603;
 pub const METHOD_NOT_FOUND: i64 = -32601;
 
+const CLOSE_PAUSE: Duration = Duration::from_millis(5);
+
 #[derive(Debug, Clone)]
 pub struct EndpointError {
     pub code: i64,
@@ -466,6 +470,7 @@ pub struct MainDb {
     db: Mutex<Option<CodeBotDb>>,
     lease: Mutex<Lease>,
     lease_free: Condvar,
+    closed: AtomicBool,
 }
 
 /// The thread that holds the connection for a multi-call transaction ([`MainDb::begin_lease`]), and how many times.
@@ -483,7 +488,7 @@ impl MainDb {
     }
 
     pub fn with_areas(default_user_data: Option<PathBuf>, areas: Areas) -> Self {
-        Self { areas, default_user_data, db: Mutex::new(None), lease: Mutex::default(), lease_free: Condvar::new() }
+        Self { areas, default_user_data, db: Mutex::new(None), lease: Mutex::default(), lease_free: Condvar::new(), closed: AtomicBool::new(false) }
     }
 
     pub fn from_env() -> Self {
@@ -554,9 +559,43 @@ impl MainDb {
         }
     }
 
+    fn slot_if_free(&self) -> Option<MutexGuard<'_, Option<CodeBotDb>>> {
+        let slot = match self.db.try_lock() {
+            Ok(slot) => slot,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        let lease = self.lease.lock().unwrap_or_else(PoisonError::into_inner);
+        lease.owner.is_none().then_some(slot)
+    }
+
+    pub fn close(&self, limit: Duration) -> bool {
+        let started = Instant::now();
+        loop {
+            if let Some(mut slot) = self.slot_if_free() {
+                self.closed.store(true, Ordering::SeqCst);
+                let Some(db) = slot.take() else { return true };
+                return match db.close() {
+                    Ok(()) => true,
+                    Err(error) => {
+                        tracing::warn!(%error, "the app database did not close");
+                        false
+                    }
+                };
+            }
+            if started.elapsed() >= limit {
+                return false;
+            }
+            std::thread::sleep(CLOSE_PAUSE);
+        }
+    }
+
     fn init(&self, user_data: Option<String>, app_version: Option<String>) -> Reply {
         let mut slot = self.slot();
         if slot.is_none() {
+            if self.closed.load(Ordering::SeqCst) {
+                return Err(EndpointError { code: INTERNAL, message: "The database is closed.".to_string(), reason: None, sqlite_code: None });
+            }
             let folder = user_data
                 .map(PathBuf::from)
                 .or_else(|| self.default_user_data.clone())

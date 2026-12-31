@@ -267,6 +267,7 @@ import {
   MACHINE_RESOURCES_CAPABILITY,
   type MachineAlertEvent,
 } from "@codebot/contracts/team-protocol/machine-resources-v1";
+import { MACHINE_USAGE_CAPABILITY } from "@codebot/contracts/team-protocol/machine-usage-v1";
 import { MCP_ACCESS_CAPABILITY } from "@codebot/contracts/team-protocol/mcp-access-v1";
 import { MCP_MANY_SERVERS_CAPABILITY } from "@codebot/contracts/team-protocol/mcp-many-servers-v1";
 import { MESSAGE_PINS_CAPABILITY } from "@codebot/contracts/team-protocol/message-pins-v1";
@@ -3113,6 +3114,7 @@ export class TeamApiServer {
         if (capability === MACHINE_RESOURCES_CAPABILITY) return this.#options.machine !== undefined;
         if (capability === MACHINE_LOAD_CAPABILITY)
           return this.#options.machine !== undefined && this.#options.hostBorrow !== undefined;
+        if (capability === MACHINE_USAGE_CAPABILITY) return false;
         if (capability === SERVER_SAFE_MODE_CAPABILITY) return false;
         if (capability === EXPLORER_CAPABILITY) return this.#options.explorer !== undefined;
         if (capability === BACKGROUND_PROCESSES_CAPABILITY) return this.#options.backgroundProcesses !== undefined;

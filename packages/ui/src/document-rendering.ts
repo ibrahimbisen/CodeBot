@@ -4,6 +4,8 @@ export const NO_BLUR_ATTRIBUTE = "data-codebot-no-blur";
 
 export const STILL_FACES_ATTRIBUTE = "data-codebot-still-faces";
 
+export const STILL_MOTION_ATTRIBUTE = "data-codebot-still-motion";
+
 function read(): boolean {
   return document.documentElement.hasAttribute(STILL_FACES_ATTRIBUTE);
 }
