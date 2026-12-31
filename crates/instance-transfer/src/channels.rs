@@ -194,7 +194,7 @@ pub async fn export_channels(
         if input.with_messages {
             if let Some(store) = input.parts.channel_store.as_deref() {
                 let (parts, files, bytes) =
-                    export_channel_messages(agents, store, &channel_id, &prefix, input.keys, entries).await?;
+                    export_channel_messages(agents, store, (&channel_id, channel["name"].as_str().unwrap_or_default()), &prefix, input.keys, entries, warnings).await?;
                 out.bytes += bytes;
                 if !parts.is_empty() {
                     item.insert("messages".into(), json!(parts));
@@ -371,6 +371,7 @@ async fn fill_channel(
         store,
         ChannelMessagesImport {
             channel_id,
+            channel_name: name,
             parts: &messages,
             files: decode_channel_files(&source["files"], &prefix),
             prefix: &prefix,
@@ -382,6 +383,7 @@ async fn fill_channel(
             file_owner: lead.or(members.first().map(String::as_str)),
             scratch: input.scratch,
         },
+        warnings,
     )
     .await?;
     let last = store.messages(channel_id, Some(1)).await.map_err(|error| plain(error.message))?;

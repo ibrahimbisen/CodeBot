@@ -118,6 +118,18 @@ pub(super) fn tool_schedule(value: Option<&Value>) -> T<Value> {
         };
         minutes < MINIMUM_INTERVAL_MINUTES
     };
+    let too_long = |amount: i64, unit: IntervalUnit| match unit {
+        IntervalUnit::Minutes => amount > 59,
+        IntervalUnit::Hours => amount > 23,
+        IntervalUnit::Days => false,
+    };
+    if let Schedule::Advanced { time: TimeSelection::Every { amount, unit }, .. } = schedule
+        && too_long(amount, unit)
+    {
+        return input(
+            "In an advanced schedule, time.amount can be 59 minutes or 23 hours at most. For a longer step, use the interval kind with amount, unit and anchorAt.",
+        );
+    }
     let instead = match schedule {
         Schedule::Interval { amount, unit, .. } if too_short(amount, unit) => "a daily, weekly, or cron schedule",
         Schedule::Advanced { time: TimeSelection::Every { amount, unit }, .. } if too_short(amount, unit) => "a fixed time",
@@ -204,6 +216,22 @@ fn mutation_options(env: &HostEnv, agent_id: &str, sender: &str, params: &Value)
         .unwrap_or_default();
     let task = host.conversation().with(host, |runtime| runtime.is_task_thread(Some(&public))).unwrap_or(false);
     if task { json!({ "turnId": text(params, "turnId"), "sideThreadId": public }) } else { json!({ "turnId": text(params, "turnId") }) }
+}
+
+fn askers(env: &HostEnv, sender: &str, turn_id: &str) -> T<Vec<String>> {
+    let mut people = super::turn::member_requesters_in(env, sender, turn_id).map_err(|_| Input("The people of this turn could not be read.".into()))?;
+    people.extend(env.host().member_of_agent(sender));
+    Ok(people)
+}
+
+fn note_webhook_askers(host: &Arc<AgentHost>, routine: &Value, askers: Vec<String>) -> T<()> {
+    let askers: Vec<String> = askers.into_iter().filter(|person| host.has_smaller_rights(person)).collect();
+    if askers.is_empty() {
+        return Ok(());
+    }
+    let suffix = crate::files::random_uuid();
+    crate::routines::routines(host, |store| store.note_askers(text(routine, "id"), &askers, &suffix))?;
+    Ok(())
 }
 
 /// `#lastRun(agentId, routineId)`.
@@ -382,7 +410,7 @@ async fn run_tool(env: &HostEnv, params: &Value, sender: &str, by_person: &dyn F
             body.insert("schedule".into(), tool_schedule(args.get("schedule"))?);
             assign(&mut body, policies(args)?);
             assign(&mut body, run_place(args)?);
-            let options = mutation_options(env, &agent_id, sender, params);
+            let options = routine_crud::options_for(host, mutation_options(env, &agent_id, sender, params), askers(env, sender, turn_id)?);
             Ok(Some(tool_result(&routine_crud::create(host, &Value::Object(body), &options)?)))
         }
         "create_webhook_routine" => {
@@ -409,7 +437,9 @@ async fn run_tool(env: &HostEnv, params: &Value, sender: &str, by_person: &dyn F
             body.insert("filters".into(), filters);
             assign(&mut body, chosen);
             assign(&mut body, run_place(args)?);
+            let askers = askers(env, sender, turn_id)?;
             let routine = webhook_save(host, body).await?;
+            note_webhook_askers(host, &routine, askers)?;
             let turn = (agent_id == sender).then_some(turn_id);
             let recorded = record_webhook_event(host, &agent_id, "created", &routine, turn);
             Ok(Some(tool_result(&webhook_result(&routine, recorded && turn.is_some(), false))))
@@ -453,7 +483,12 @@ async fn run_tool(env: &HostEnv, params: &Value, sender: &str, by_person: &dyn F
             body.insert("filters".into(), filters);
             assign(&mut body, chosen);
             assign(&mut body, run_place(args)?);
+            let askers = askers(env, sender, turn_id)?;
+            let changed = routine_crud::changes_instruction(&current, &instruction);
             let routine = webhook_save(host, body).await?;
+            if changed {
+                note_webhook_askers(host, &routine, askers)?;
+            }
             let turn = (agent_id == sender).then_some(turn_id);
             let recorded = record_webhook_event(host, &agent_id, "updated", &routine, turn);
             Ok(Some(tool_result(&webhook_result(&routine, recorded && turn.is_some(), true))))
@@ -500,7 +535,7 @@ async fn run_tool(env: &HostEnv, params: &Value, sender: &str, by_person: &dyn F
             if is_webhook(&require_tool_routine(host, &agent_id, &routine_id)?) {
                 return input(format!("Routine {routine_id} is a webhook routine. Use update_webhook_routine."));
             }
-            let options = mutation_options(env, &agent_id, sender, params);
+            let options = routine_crud::options_for(host, mutation_options(env, &agent_id, sender, params), askers(env, sender, turn_id)?);
             Ok(Some(tool_result(&routine_crud::update(host, &Value::Object(body), &options)?)))
         }
         "delete_routine" => {

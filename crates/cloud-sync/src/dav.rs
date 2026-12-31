@@ -23,7 +23,7 @@ pub const FOLDERS_PATH: &str = "/.codebot-live-page-folders.json";
 pub const MAX_FOLDERS_BYTES: usize = 512 * 1024;
 const PROPFIND_BODY: &str = concat!(
     r#"<?xml version="1.0" encoding="UTF-8"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop>"#,
-    "<d:getetag/><d:resourcetype/><oc:permissions/></d:prop></d:propfind>"
+    "<d:getetag/><d:resourcetype/><oc:permissions/><oc:fileid/></d:prop></d:propfind>"
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,6 +255,7 @@ pub struct LiveFile {
 pub struct Head {
     pub etag: String,
     pub can_edit: bool,
+    pub file_id: String,
 }
 
 struct DavRequest {
@@ -461,7 +462,7 @@ impl Dav {
         if etag.is_empty() {
             return Err(unexpected());
         }
-        Ok(Head { etag, can_edit: can_write(entry) })
+        Ok(Head { etag, can_edit: can_write(entry), file_id: entry.prop(OWNCLOUD_NAMESPACE, "fileid") })
     }
 
     async fn search_page(&self, record: &Arc<Record>, first: usize, max_bytes: usize) -> Result<(Vec<Entry>, usize), Failure> {

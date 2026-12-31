@@ -243,6 +243,7 @@ async fn a_person_of_another_computer_imports_in_their_own_name() {
         name: "Ann".to_owned(),
         timezone: Some("America/Lima".to_owned()),
         revise_skills: false,
+        member_id: Some(id.to_owned()),
     };
     let (token, keys, channels) = (preview["token"].as_str().unwrap(), ["alpha".to_owned()], ["team".to_owned()]);
     let closed = "The export is no longer open. Choose it again.";
@@ -254,6 +255,10 @@ async fn a_person_of_another_computer_imports_in_their_own_name() {
     assert_eq!((&result["agents"][0]["id"], &result["channels"][0]["name"]), (&json!("agent-1"), &json!("Team")));
     let log = world.log.lock().unwrap().clone();
     let calls = |name: &str| -> Vec<&Value> { log.iter().filter(|call| call[0] == name).collect() };
+    assert_eq!(calls("createAgentProfile")[0][1]["memberId"], "ann", "the agent belongs to the member before it gets its files and routines");
+    let first = |name: &str| log.iter().position(|call| call[0] == name).expect("a call");
+    assert!(first("createAgentProfile") < first("createRoutine"));
+    assert!(calls("createRoutine").iter().all(|call| call[2]["requesterIds"] == json!(["ann"])));
     assert_eq!(calls("channelCommand")[0][2], json!({ "id": "ann", "name": "Ann" }));
     assert_eq!(calls("createRoutine")[1][1]["timezone"], "America/Lima", "a routine without a time zone of its own");
     let kept = json!({ "agentId": "agent-1", "skillId": "skill-7", "revision": 4 });

@@ -30,9 +30,13 @@ pub fn complete(host: &Arc<AgentHost>, channel_id: &str, turn_id: &str, status: 
     }
     let written = super::capture::capture_turn(host, channel_id, &agent_id, turn_id)?;
     if !assignment["pendingRevision"].is_null() {
-        assignment["pendingOutcome"] = json!(status);
-        channels.update(&channels.channel(channel_id)?, ChannelChange { assignments: vec![assignment], ..ChannelChange::default() }, None)?;
-        return Ok(());
+        if host.channels().dispatch.is_corrected(assignment["id"].as_str().unwrap_or_default()) {
+            assignment["pendingOutcome"] = json!(status);
+            channels.update(&channels.channel(channel_id)?, ChannelChange { assignments: vec![assignment], ..ChannelChange::default() }, None)?;
+            return Ok(());
+        }
+        assignment["pendingRevision"] = Value::Null;
+        assignment["pendingOutcome"] = Value::Null;
     }
     let tasks = channels.tasks(channel_id)?;
     let Some(task) = tasks.iter().find(|item| item["id"] == assignment["taskId"]).cloned() else { return Ok(()) };

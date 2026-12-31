@@ -126,6 +126,10 @@ impl ToolEnv for HostEnv {
         self.host.tools().gate()
     }
 
+    fn gate_for(&self, agent_id: &str) -> Gate {
+        self.host.tools().gate_for(&self.host, agent_id)
+    }
+
     fn member_tool_check(&self, agent_id: &str, params: &Value) -> Res<Value> {
         super::member_tools::check(self, agent_id, params)
     }
@@ -498,6 +502,14 @@ impl ToolEnv for HostEnv {
         self.mailbox(|mailbox| mailbox.find_deliveries_by_turn(agent_id, turn_id)).map_err(failed)
     }
 
+    fn origin_deliveries(&self, agent_id: &str, turn_id: &str) -> Res<Vec<Value>> {
+        crate::turn_origins::asked_by_turn(&self.host, agent_id, turn_id).map(|asked| asked.deliveries).map_err(failed)
+    }
+
+    fn asking_deliveries(&self, agent_id: &str, turn_id: &str) -> Res<Vec<Value>> {
+        crate::turn_origins::asked_or_last_askers(&self.host, agent_id, turn_id).map_err(failed)
+    }
+
     fn sender_member(&self, message_id: &str) -> Res<Option<Value>> {
         Ok(self.mailbox(|mailbox| mailbox.sender_member(message_id)))
     }
@@ -645,9 +657,17 @@ impl ToolEnv for HostEnv {
         Ok(self.host.services().host().channel_person_is_remote(person_id))
     }
 
+    fn limited_person(&self, person_id: &str) -> Res<bool> {
+        Ok(self.host.has_smaller_rights(person_id))
+    }
+
     /// `channels.hooks.personAgentLevel`: `HostService.channelPersonAgentLevel`.
     fn person_agent_level(&self, person_id: &str, agent_id: &str) -> Res<String> {
         Ok(self.host.services().host().channel_person_agent_level(person_id, agent_id))
+    }
+
+    fn agent_member(&self, agent_id: &str) -> Res<Option<String>> {
+        Ok(self.host.member_of_agent(agent_id))
     }
 
     fn channel_limited_askers(&self, agent_id: &str, delivery_id: &str) -> Res<Vec<String>> {

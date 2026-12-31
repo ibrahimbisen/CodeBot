@@ -208,6 +208,7 @@ pub struct AgentHost {
     delivery: crate::delivery::Delivery,
     goals: crate::goals::Goals,
     plan_mode: crate::plan_mode::PlanMode,
+    turn_origins: crate::turn_origins::TurnOrigins,
     checkers: crate::checkers::Checkers,
     routine_flows: crate::routine_flows::RoutineFlows,
     /// The first renderer call asked for the start ([`HostHooks::start_on_first_call`]).
@@ -313,6 +314,7 @@ impl AgentHost {
             delivery: crate::delivery::Delivery::default(),
             goals: crate::goals::Goals::default(),
             plan_mode: crate::plan_mode::PlanMode::default(),
+            turn_origins: crate::turn_origins::TurnOrigins::default(),
             checkers: crate::checkers::Checkers::default(),
             routine_flows: crate::routine_flows::RoutineFlows::default(),
             start_requested: std::sync::atomic::AtomicBool::new(false),
@@ -619,6 +621,10 @@ impl AgentHost {
 
     pub fn goals(&self) -> &crate::goals::Goals {
         &self.goals
+    }
+
+    pub fn turn_origins(&self) -> &crate::turn_origins::TurnOrigins {
+        &self.turn_origins
     }
 
     pub fn plan_mode(&self) -> &crate::plan_mode::PlanMode {

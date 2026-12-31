@@ -45,6 +45,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
@@ -281,11 +282,8 @@ fn finish(app: &AppHandle, data: &Path, lock_ignored: bool, outcome: &Outcome, s
     }
     match next {
         Next::Start => {
-            // The main window opens first: with no window left for a moment, the app would quit.
             let started = start(app);
-            if let Some(window) = app.get_webview_window(PROGRESS_LABEL) {
-                let _ = window.destroy();
-            }
+            close_progress_window(app);
             started
         }
         Next::Quit(message) => {
@@ -357,6 +355,66 @@ fn quit_with(app: &AppHandle, message: String) {
         .kind(MessageDialogKind::Error)
         .buttons(MessageDialogButtons::Ok)
         .show(move |_| handle.exit(1));
+}
+
+static DATA_OPENS: AtomicBool = AtomicBool::new(false);
+
+fn close_progress_window(app: &AppHandle) {
+    if DATA_OPENS.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(window) = app.get_webview_window(PROGRESS_LABEL) else { return };
+    let _ = if crate::features::start_recovery::waiting() { window.hide() } else { window.destroy() };
+}
+
+pub fn open_data_then<T: Send + 'static>(
+    app: &AppHandle,
+    open: impl FnOnce() -> T + Send + 'static,
+    then: impl FnOnce(&AppHandle, T) -> tauri::Result<()> + Send + 'static,
+) -> tauri::Result<()> {
+    let (sender, receiver) = mpsc::channel();
+    let work = std::thread::Builder::new().name("codebot-open-data".into()).spawn(move || {
+        let _ = sender.send(open());
+    })?;
+    match receiver.recv_timeout(PROGRESS_AFTER) {
+        Ok(opened) => {
+            let done = then(app, opened);
+            close_progress_window(app);
+            return done;
+        }
+        Err(RecvTimeoutError::Disconnected) => stop_with(work),
+        Err(RecvTimeoutError::Timeout) => {}
+    }
+    DATA_OPENS.store(true, Ordering::SeqCst);
+    if let Err(error) = open_progress_window(app) {
+        tracing::warn!(%error, "the window for the update of the data did not open");
+    }
+    let handle = app.clone();
+    std::thread::Builder::new().name("codebot-open-data-wait".into()).spawn(move || {
+        let opened = receiver.recv();
+        let main = handle.clone();
+        let posted = handle.run_on_main_thread(move || {
+            DATA_OPENS.store(false, Ordering::SeqCst);
+            let Ok(opened) = opened else { stop_with(work) };
+            if let Err(error) = then(&main, opened) {
+                tracing::error!(%error, "the app did not start");
+                main.exit(1);
+                return;
+            }
+            close_progress_window(&main);
+        });
+        if let Err(error) = posted {
+            tracing::error!(%error, "the start could not go to the main thread");
+        }
+    })?;
+    Ok(())
+}
+
+fn stop_with(work: std::thread::JoinHandle<()>) -> ! {
+    match work.join() {
+        Err(panic) => std::panic::resume_unwind(panic),
+        Ok(()) => unreachable!("the data opened without a result"),
+    }
 }
 
 /// The page of the progress window. It has no script and needs no app API.

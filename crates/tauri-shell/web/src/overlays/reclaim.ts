@@ -31,6 +31,7 @@ function text(element: Editable): string {
 
 /** Whether the page holds nothing to keep. */
 export function pageHoldsNothing(): boolean {
+  if (document.documentElement.hasAttribute("data-voice-in-use")) return false;
   for (const element of edited) {
     if (text(element).trim() !== "") return false;
   }

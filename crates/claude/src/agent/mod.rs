@@ -129,7 +129,7 @@ pub trait ClaudeHost: Send + Sync {
         None
     }
     fn process_environment(&self) -> Vec<(String, String)> {
-        std::env::vars().collect()
+        codebot_bridge::process::environment().collect()
     }
     fn os_home(&self) -> PathBuf {
         std::env::home_dir().unwrap_or_default()
@@ -319,6 +319,7 @@ pub(crate) struct ActiveTurn {
     pub host_requests: u64,
     pub person_requests: u64,
     pub stop_requested: bool,
+    pub stop_sent: bool,
 }
 
 impl ActiveTurn {
@@ -1255,6 +1256,7 @@ impl ClaudeAgentClient {
     async fn resume_thread(&self, thread_id: &str, config: ThreadConfig) -> Result<(), ClaudeFailure> {
         let gate = self.opening(thread_id);
         let _opening = gate.lock().await;
+        let mut closed = false;
         {
             let mut state = self.inner.lock();
             if let Some(current) = state.threads.get_mut(thread_id) {
@@ -1277,9 +1279,21 @@ impl ClaudeAgentClient {
                 }
                 tracing::info!(thread_id, reason = "configuration-change", "Restarting a Claude query.");
                 closing::close_runtime(&self.inner, &mut state, thread_id, closing::End::Closed, false, "settings changed");
+                closed = true;
             }
         }
-        self.start_thread(thread_id, config, Opening::Resume).await
+        if closed { self.reopen_thread(thread_id, config).await } else { self.start_thread(thread_id, config, Opening::Resume).await }
+    }
+
+    async fn reopen_thread(&self, thread_id: &str, config: ThreadConfig) -> Result<(), ClaudeFailure> {
+        let opened = self.start_thread(thread_id, config.clone(), Opening::Resume).await;
+        if opened.is_err() {
+            let mut state = self.inner.lock();
+            if state.running && !state.threads.contains_key(thread_id) {
+                state.released.insert(thread_id.to_string(), config);
+            }
+        }
+        opened
     }
 
     /// Settings that waited for background work: the chat opens with them before its next turn.
@@ -1299,7 +1313,7 @@ impl ClaudeAgentClient {
             closing::close_runtime(&self.inner, &mut state, thread_id, closing::End::Closed, false, "settings changed");
             config
         };
-        self.start_thread(thread_id, config, Opening::Resume).await
+        self.reopen_thread(thread_id, config).await
     }
 
     /// TS `IdleThreadPool.wake`: a thread whose query was released (idle or ended) opens its session again.
@@ -1789,7 +1803,11 @@ impl ClaudeAgentClient {
                     turn.stop_requested = true;
                     Some(turn.id.clone())
                 }
-                _ => None,
+                Some(turn) => {
+                    turn.stop_sent = true;
+                    None
+                }
+                None => None,
             };
             (runtime.query.clone(), stopped, runtime.serial)
         };

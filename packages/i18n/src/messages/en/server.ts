@@ -853,6 +853,8 @@ export const messages = defineMessages("server", {
   "server.update.reason.browserView": "a browser view",
   "server.update.reason.fileTransfer": "a file transfer",
   "server.update.reason.browserControl": "browser control by an agent",
+  "server.update.reason.voice": "a voice recording or voice chat",
+  "server.update.reason.terminal": "a command in the terminal",
   "server.update.reason.updateOperation": "another update step",
   "server.update.reason.initialization": "the start of CodeBot",
   "server.update.reason.other": "other work",

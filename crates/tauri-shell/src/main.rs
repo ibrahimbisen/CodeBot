@@ -315,14 +315,18 @@ fn spike_report(kind: String, data: String) -> Result<Value, String> {
 /// [`start`]; a start that fails is a failed start attempt (Electron `startAttempts.failed("error")`).
 fn tracked_start(handle: &AppHandle) -> tauri::Result<()> {
     let version = handle.package_info().version.to_string();
-    if let Err(error) = codebot_db::store::CodeBotDb::open_for_app(&user_data_dir(handle), &version) {
-        return features::start_recovery::data_did_not_open(handle, &error, tracked_start);
-    }
-    let started = start(handle);
-    if started.is_err() {
-        features::start_attempts::failed(features::start_attempts::Failure::Error);
-    }
-    started
+    let folder = user_data_dir(handle);
+    let open = move || codebot_db::store::CodeBotDb::open_for_app(&folder, &version).map(drop);
+    migration::open_data_then(handle, open, |handle, opened| {
+        if let Err(error) = opened {
+            return features::start_recovery::data_did_not_open(handle, &error, tracked_start);
+        }
+        let started = start(handle);
+        if started.is_err() {
+            features::start_attempts::failed(features::start_attempts::Failure::Error);
+        }
+        started
+    })
 }
 
 /// The start of the app after the first-run migration (`migration::before_start`): the core, the app state, deep

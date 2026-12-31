@@ -7,6 +7,7 @@
 use crate::js::now_iso;
 use crate::types::Platform;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::sync::Mutex;
 
 const LINK_LIST_LIMIT: usize = 200;
@@ -133,6 +134,45 @@ pub enum StoreError {
 
 pub trait MessagingStore: Send + Sync {
     fn connections(&self) -> Vec<ConnectionRecord>;
+    fn try_connections(&self) -> Result<Vec<ConnectionRecord>, StoreError> {
+        Ok(self.connections())
+    }
+    fn try_connection_ids(&self) -> Result<HashSet<String>, StoreError> {
+        Ok(self
+            .try_connections()?
+            .into_iter()
+            .map(|record| record.connection_id)
+            .collect())
+    }
+    fn try_connection_for_workspace(
+        &self,
+        platform: Platform,
+        workspace_id: &str,
+    ) -> Result<Option<ConnectionRecord>, StoreError> {
+        Ok(self.connection_for_workspace(platform, workspace_id))
+    }
+    fn try_connection(&self, connection_id: &str) -> Result<Option<ConnectionRecord>, StoreError> {
+        Ok(self.connection(connection_id))
+    }
+    fn try_allowed_roles(&self, connection_id: &str) -> Result<Vec<AllowedRole>, StoreError> {
+        Ok(self.allowed_roles(connection_id))
+    }
+    fn try_pings(
+        &self,
+        connection_id: &str,
+        platform_channel_id: &str,
+        thread_key: &str,
+    ) -> Result<Vec<Ping>, StoreError> {
+        Ok(self.pings(connection_id, platform_channel_id, thread_key))
+    }
+    fn try_link_by_key(
+        &self,
+        connection_id: &str,
+        platform_channel_id: &str,
+        thread_key: &str,
+    ) -> Result<Option<Link>, StoreError> {
+        Ok(self.link_by_key(connection_id, platform_channel_id, thread_key))
+    }
     fn connection_for_workspace(
         &self,
         platform: Platform,

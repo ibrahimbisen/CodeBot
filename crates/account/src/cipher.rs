@@ -24,6 +24,7 @@ pub trait SessionCipher: Send + Sync {
     fn store_silent(&self) -> bool {
         false
     }
+    fn read_again(&self) {}
 }
 
 /// The app's cipher: Electron's `safeStorage` key and `<userData>/secret-storage.key`, the same bytes as Electron.
@@ -81,6 +82,10 @@ impl SessionCipher for AppSessionCipher {
 
     fn store_silent(&self) -> bool {
         self.cipher.store_silent()
+    }
+
+    fn read_again(&self) {
+        self.cipher.read_again();
     }
 
     fn keyring_changed(&self) -> bool {

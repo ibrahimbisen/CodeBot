@@ -53,6 +53,7 @@ pub mod start_recovery;
 pub mod text;
 pub mod tray;
 pub mod update_feed;
+pub mod voice_in_use;
 pub mod workflow_notices;
 pub mod window_rebuild;
 pub mod window_state;
@@ -199,6 +200,13 @@ pub fn accept_link(app: &AppHandle, link: deep_links::DeepLink) {
             crate::service_links::messaging_install(app, platform, nonce, grant);
         }
     }
+}
+
+pub fn main_page_listens(app: &AppHandle) -> bool {
+    app.try_state::<Early>().is_some_and(|early| {
+        !early.main_loading.load(Ordering::SeqCst)
+            && early.links.lock().unwrap_or_else(|e| e.into_inner()).receiver_ready()
+    })
 }
 
 /// `Builder::on_page_load`: the main page's load makes the link receiver not ready (`onRendererLoadStarted`).

@@ -848,7 +848,7 @@ async fn the_gate_for_tools_that_the_provider_runs_itself_follows_the_askers_of_
     world.share(&[]).await;
     world.ends("the turn of Ben stops").await;
     assert_eq!(world.say("olga", "please hang", None).await, 202);
-    wait_for("the owner's turn runs", || !world.of("olga").is_empty()).await;
+    running_turn_of(&world, "olga").await;
     let (thread, turn) = last();
     let thread = thread.as_str().unwrap_or_default().to_string();
     assert_eq!(gate.refusal(&thread, &turn), None, "a turn with no limited asker is open");

@@ -83,7 +83,7 @@ pub async fn resolve_attachment(host: &AgentHost, attachment_id: &str) -> AgentR
 }
 
 /// The workflows' and routine flows' `delivery(deliveryId)`: `{ status, turnId, error }` of the delivery, or none.
-pub async fn workflow_delivery(host: &AgentHost, delivery_id: &str) -> Option<Value> {
+pub async fn workflow_delivery(host: &AgentHost, delivery_id: &str) -> AgentResult<Option<Value>> {
     let id = delivery_id.to_string();
     on_agent_thread(host, move |host| async move {
         let found = host.mailbox().with(|m| m.get_delivery(&id))?;
@@ -97,8 +97,6 @@ pub async fn workflow_delivery(host: &AgentHost, delivery_id: &str) -> Option<Va
         }))
     })
     .await
-    .ok()
-    .flatten()
 }
 
 /// The workflows' `filePath(attachmentId)`: the path of the stored file, or none.

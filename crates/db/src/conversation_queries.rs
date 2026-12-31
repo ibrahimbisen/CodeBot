@@ -921,8 +921,22 @@ fn escape_like(value: &str) -> String {
     out
 }
 
+const AGENTS_FILTER: &str = " AND thread.agent_id IN (SELECT value FROM json_each(?))";
+
 /// `searchConversationMessages(query, agentId, cursor, limit, includeSideThreads)`.
 pub fn search_conversation_messages(conn: &Connection, query: &str, agent_id: Option<&str>, cursor: Option<&str>, requested: i64, include_side: bool) -> Result<Value> {
+    search_messages_of_agents(conn, query, agent_id, None, cursor, requested, include_side)
+}
+
+pub fn search_messages_of_agents(
+    conn: &Connection,
+    query: &str,
+    agent_id: Option<&str>,
+    agents: Option<&[String]>,
+    cursor: Option<&str>,
+    requested: i64,
+    include_side: bool,
+) -> Result<Value> {
     let normalized = normalize_query(query);
     if normalized.is_empty() {
         return Ok(json!({ "results": [], "total": 0, "nextCursor": null }));
@@ -951,9 +965,14 @@ pub fn search_conversation_messages(conn: &Connection, query: &str, agent_id: Op
         (text_match, vec![Sql::Text(pattern)])
     };
     let agent = agent_id.filter(|a| !a.is_empty());
-    let filter = if agent.is_some() { "AND thread.agent_id = ?" } else { "" };
+    let mut filter = String::new();
     if let Some(agent) = agent {
+        filter.push_str("AND thread.agent_id = ?");
         args.push(Sql::Text(agent.into()));
+    }
+    if let Some(agents) = agents {
+        filter.push_str(AGENTS_FILTER);
+        args.push(Sql::Text(json!(agents).to_string()));
     }
     args.push(Sql::Integer(limit));
     args.push(Sql::Integer(offset));
@@ -1009,6 +1028,10 @@ pub fn search_conversation_messages(conn: &Connection, query: &str, agent_id: Op
 
 /// `searchConversationFiles(query, cursor, limit)`.
 pub fn search_conversation_files(conn: &Connection, query: &str, cursor: Option<&str>, requested: i64) -> Result<Value> {
+    search_files_of_agents(conn, query, None, cursor, requested)
+}
+
+pub fn search_files_of_agents(conn: &Connection, query: &str, agents: Option<&[String]>, cursor: Option<&str>, requested: i64) -> Result<Value> {
     let normalized = normalize_query(query);
     let limit = page_limit(requested)? as i64;
     let offset = match cursor.filter(|c| !c.is_empty()) {
@@ -1026,6 +1049,10 @@ pub fn search_conversation_files(conn: &Connection, query: &str, cursor: Option<
     if !normalized.is_empty() {
         args.push(Sql::Text(format!("%{}%", escape_like(&normalized))));
     }
+    let agents_filter = if agents.is_some() { AGENTS_FILTER } else { "" };
+    if let Some(agents) = agents {
+        args.push(Sql::Text(json!(agents).to_string()));
+    }
     args.push(Sql::Integer(limit + 1));
     args.push(Sql::Integer(offset));
     let sql = format!(
@@ -1038,6 +1065,7 @@ pub fn search_conversation_files(conn: &Connection, query: &str, cursor: Option<
              AND instr(attachment.owner_id, ':') > 1
              AND COALESCE(json_extract(message.message_json, '$.delivery.status'), '') NOT IN ('queued', 'cancelled')
              {name_filter}
+             {agents_filter}
              {SIDE_THREAD_EXCLUSION}
            ORDER BY attachment.created_at DESC, attachment.attachment_id DESC
            LIMIT ? OFFSET ?"

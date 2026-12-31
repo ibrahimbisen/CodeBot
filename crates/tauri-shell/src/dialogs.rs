@@ -273,10 +273,39 @@ fn builder(
         dialog = dialog.add_filter(&filter.name, &extensions);
     }
     dialog = dialog.set_can_create_directories(request.create_directories);
-    if let Some(window) = app.get_webview_window(crate::shell::MAIN_LABEL) {
+    if let Some(window) = front_window(app) {
         dialog = dialog.set_parent(&window);
     }
     dialog
+}
+
+struct Candidate {
+    label: String,
+    shown: bool,
+    focused: bool,
+}
+
+fn parent_of(windows: &[Candidate]) -> Option<&str> {
+    let mut shown = windows.iter().filter(|window| window.shown && crate::shell::is_app_window(&window.label));
+    let main = shown.clone().find(|window| window.label == crate::shell::MAIN_LABEL);
+    shown.find(|window| window.focused).or(main).map(|window| window.label.as_str())
+}
+
+fn is_shown(window: &tauri::WebviewWindow) -> bool {
+    window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false)
+}
+
+fn front_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    let mut windows = app.webview_windows();
+    let candidates: Vec<Candidate> = windows
+        .iter()
+        .map(|(label, window)| Candidate {
+            label: label.clone(),
+            shown: is_shown(window),
+            focused: window.is_focused().unwrap_or(false),
+        })
+        .collect();
+    windows.remove(parent_of(&candidates)?)
 }
 
 /// Open dialog. Returns the chosen paths; empty when canceled.
@@ -313,10 +342,18 @@ pub async fn save(app: &AppHandle, request: &FileRequest) -> Result<Option<Strin
 
 /// Message box. Returns the index of the clicked button.
 pub async fn message(app: &AppHandle, request: &MessageRequest) -> Result<usize, String> {
-    message_in(app, crate::shell::MAIN_LABEL, request).await
+    message_over(app, front_window(app), request).await
 }
 
 pub async fn message_in(app: &AppHandle, window: &str, request: &MessageRequest) -> Result<usize, String> {
+    message_over(app, app.get_webview_window(window).filter(is_shown), request).await
+}
+
+async fn message_over(
+    app: &AppHandle,
+    parent: Option<tauri::WebviewWindow>,
+    request: &MessageRequest,
+) -> Result<usize, String> {
     let mut dialog = app
         .dialog()
         .message(request.text.clone())
@@ -325,7 +362,7 @@ pub async fn message_in(app: &AppHandle, window: &str, request: &MessageRequest)
     if let Some(title) = &request.title {
         dialog = dialog.title(title);
     }
-    if let Some(window) = app.get_webview_window(window) {
+    if let Some(window) = parent {
         dialog = dialog.parent(&window);
     }
     let (tx, rx) = oneshot::channel();
@@ -339,6 +376,18 @@ pub async fn message_in(app: &AppHandle, window: &str, request: &MessageRequest)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dialog_belongs_to_the_window_in_front_and_never_to_a_hidden_one() {
+        let window = |label: &str, shown: bool, focused: bool| Candidate { label: label.to_owned(), shown, focused };
+        let main = crate::shell::MAIN_LABEL;
+        let chat = format!("{}1", crate::shell::CHAT_PREFIX);
+        assert_eq!(parent_of(&[window(main, true, false), window(&chat, true, true)]), Some(chat.as_str()));
+        assert_eq!(parent_of(&[window(main, true, false), window(&chat, true, false)]), Some(main));
+        assert_eq!(parent_of(&[window(main, false, false), window(&chat, true, true)]), Some(chat.as_str()));
+        assert_eq!(parent_of(&[window(main, false, false), window(&chat, true, false)]), None);
+        assert_eq!(parent_of(&[window(main, true, false), window("dock-1", true, true)]), Some(main));
+    }
 
     /// The plugin's button type has no `PartialEq`; its `Debug` text is enough to compare.
     fn shown(buttons: MessageDialogButtons) -> String {

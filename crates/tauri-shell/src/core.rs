@@ -72,6 +72,8 @@ pub fn configured_folders() -> Vec<String> {
     }
 }
 
+const DATABASE_CLOSE_LIMIT: Duration = Duration::from_millis(1_500);
+
 impl Core {
     pub fn start(config: ServicesConfig, on_event: EventHandler) -> Arc<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -243,6 +245,9 @@ impl Core {
         self.runtime.block_on(async move {
             let _ = tokio::time::timeout(Duration::from_secs(4), cleanup).await;
         });
+        if !self.background.close_database(DATABASE_CLOSE_LIMIT) {
+            tracing::warn!("the app database did not close in time; the next start checks it");
+        }
     }
 }
 

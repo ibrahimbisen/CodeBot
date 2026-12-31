@@ -88,6 +88,7 @@
  "error.agent.noStartingModelInSettings": "{provider} has no model available, and no other signed-in provider has one. Sign in to a provider, or change the default provider in Server settings → Providers.",
  "error.agent.oldRoleField": "Stored agent profiles use the old role field; update the data before starting CodeBot.",
  "error.agent.onlyUserWidensSettings": "Only the user can give an agent Full access or turn Computer Use on. Ask the user to change it in the agent's settings.",
+ "error.agent.ownerNotKnown": "CodeBot cannot read who made the agents of this server, so this agent has only the tools of a member's agent. The owner can restore the file codebot-agent-access-v1.json from a backup and start CodeBot again.",
  "error.agent.profileDisconnected": "The provider disconnected while generating the profile.",
  "error.agent.profileEndpointsChanged": "The custom endpoints changed while this was generating. Try again.",
  "error.agent.profileFailed": "The provider could not generate a profile. Try again.",
@@ -886,6 +887,7 @@
  "error.host.borrowMemberFullAccess": "Members cannot give an agent full access to this computer.",
  "error.host.borrowNoOwnAccount": "Your agents on this computer need your own {provider} account. Sign in to it in Server settings > Sharing. The owner did not let your agents use their accounts.",
  "error.host.borrowOtherPersonAccount": "This {provider} account belongs to another person on this computer. Only their agents can use it.",
+ "error.host.borrowOwnersUnknown": "CodeBot cannot read the file codebot-host-borrow-v1.json in its data folder. This file keeps the owner of each added account, so CodeBot does not use the added accounts now. Put the file back from a backup, or move it away if no other person uses this computer. Then start CodeBot again.",
  "error.host.borrowUnsupported": "This server cannot share its computer yet. Update the server.",
  "error.host.borrowUseOwnAccount": "This agent uses an account of the owner of this computer. Pick your own {provider} account for it in the agent settings.",
  "error.host.iceServersMissing": "Remote Signal has not supplied ICE servers.",
@@ -974,6 +976,14 @@
  "error.import.transferChannelInstructionsCut": "{name}: only the first {limit} characters of the channel instructions are in the file, because a new channel can have {limit}.",
  "error.import.transferChannelInvalid": "Channel {number} in the file is invalid, so it is skipped.",
  "error.import.transferChannelLimit": "Only the first {limit} channels are in the file.",
+ "error.import.transferChatFilesSkipped": {
+  "one": "{name}: {count} file of a chat was not found or could not be saved, so it is not copied.",
+  "other": "{name}: {count} files of chats were not found or could not be saved, so they are not copied."
+ },
+ "error.import.transferChatPartsSkipped": {
+  "one": "{name}: {count} part of a chat is damaged, so its messages are not imported.",
+  "other": "{name}: {count} parts of chats are damaged, so their messages are not imported."
+ },
  "error.import.transferChatsSkipped": {
   "one": "{name}: {count} chat is not imported.",
   "other": "{name}: {count} chats are not imported."
@@ -995,6 +1005,10 @@
  "error.import.transferMemberPreferencesSkipped": {
   "one": "The choices of {count} member could not be saved.",
   "other": "The choices of {count} members could not be saved."
+ },
+ "error.import.transferMessagesSkipped": {
+  "one": "{name}: {count} message could not be read, so it is not imported.",
+  "other": "{name}: {count} messages could not be read, so they are not imported."
  },
  "error.import.transferModelMissing": "{name}: the model \"{model}\" is not available here yet, so the agent uses the default model. Choose the model again when its provider is ready.",
  "error.import.transferNewer": "A newer version of CodeBot made this file. Update CodeBot and try again.",
@@ -1502,6 +1516,7 @@
  "error.provider.instanceArgumentsUnsupported": "{provider} does not take launch arguments.",
  "error.provider.instanceCliPathInvalid": "{path} is not a program file. Enter the full path of the CLI.",
  "error.provider.ipv6Missing": "This provider needs IPv6, and IPv6 is off on this computer. Turn on IPv6, then try again. On WSL, remove ipv6.disable=1 from .wslconfig and run wsl --shutdown.",
+ "error.provider.keyFileUnreadable": "CodeBot cannot read the file with your saved provider keys, so it did not change it. Move the file {path} to another folder, then save the key again.",
  "error.provider.keyInvalidCharacters": "The provider key contains a space or a character that a key cannot contain.",
  "error.provider.keyProviderLowCredit": "The {provider} account of the saved API key does not have enough credit for a reply from this model. Add credit to the account, or select a different model, then try again.",
  "error.provider.keyProviderNoBalance": "The {provider} account of the saved API key has no balance. Add credit to the account, then try again.",
@@ -1998,6 +2013,7 @@
  "error.team.activeQueuesUnsupported": "This connection cannot show the queues of all agents.",
  "error.team.adminRequired": "Administrator access is required.",
  "error.team.agentAccessStale": "Someone changed the roles. Open them again and make your change.",
+ "error.team.agentAccessUnreadable": "CodeBot cannot read who may use the agents of this server, so nothing was saved. Restore the file codebot-agent-access-v1.json from a backup, or restart CodeBot and try again.",
  "error.team.agentAccessUnsupported": "Roles are not supported by this connection.",
  "error.team.agentAnalyticsUnsupported": "Agent analytics is not supported by this client.",
  "error.team.agentColorsUnsupported": "Agent colors are not supported by this connection.",
@@ -2034,6 +2050,7 @@
  "error.team.cacheExpiryCompactionUnsupported": "This connection does not support compaction before the cache expires.",
  "error.team.channelContextUnsupported": "This connection does not support a new conversation or compaction in a channel.",
  "error.team.channelDeleteUnsupported": "Channel deletion is not supported by this connection.",
+ "error.team.channelFoldersAddAgent": "This channel has folders. Ask an admin to add the agent.",
  "error.team.channelFoldersUnsupported": "The channel folders are not supported by this connection.",
  "error.team.channelPictureUnsupported": "Channel pictures are not supported by this connection.",
  "error.team.channelTaskCancelUnsupported": "Cancelling channel tasks is not supported by this connection.",
@@ -2317,6 +2334,7 @@
  "error.voice.transcriptionTimedOut": "Voice transcription timed out.",
  "error.voice.videoModelMissing": "No speech recognition model for recordings is set up in Settings → Voice.",
  "error.voice.videoModelMissingServer": "No speech recognition model is set up on this server. An owner or an admin can set up a model in the server settings, in Speech recognition.",
+ "error.workflow.agentAnswerUnread": "CodeBot could not read the agent's answer to this step. Look in the chat of the agent before you run the step again.",
  "error.workflow.agentMissing": "Choose an agent for this step.",
  "error.workflow.agentStepEnded": "The agent's message for this step was removed before it answered.",
  "error.workflow.agentStepStopped": "The agent stopped before it answered this step. Run the step again.",

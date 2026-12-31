@@ -45,6 +45,8 @@ export const messages = defineMessages("error.provider", {
     "An address must be an http:// or https:// URL with no password, and a folder must be an absolute path.",
   "error.provider.detectionEntriesTooMany": "There are too many addresses or folders.",
   "error.provider.credentialFileUnreadable": "The provider credential file is unreadable.",
+  "error.provider.keyFileUnreadable":
+    "CodeBot cannot read the file with your saved provider keys, so it did not change it. Move the file {path} to another folder, then save the key again.",
   "error.provider.credentialFileTooLarge": "The provider credential file is too large.",
   "error.provider.environmentNameInvalid":
     "{name} is not a valid variable name. Use letters, digits and _, and do not start with a digit.",

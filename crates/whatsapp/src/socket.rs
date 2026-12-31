@@ -39,6 +39,7 @@ pub mod reason {
     pub const RESTART_REQUIRED: u16 = 515;
     pub const MULTIDEVICE_MISMATCH: u16 = 411;
     pub const FORBIDDEN: u16 = 403;
+    pub const CLIENT_TOO_OLD: u16 = 405;
     pub const UNAVAILABLE_SERVICE: u16 = 503;
 }
 

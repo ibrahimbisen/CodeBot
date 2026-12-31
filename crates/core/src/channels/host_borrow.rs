@@ -57,16 +57,14 @@ fn make(context: &Context) -> Arc<HostBorrowService> {
         idle_seconds: Arc::new(idle_seconds),
         now: None,
     });
-    // Electron does not start when the file cannot be read (`await runCauseEffect(hostBorrow.load())`); here the
-    // other channels go on, and this rule keeps its defaults.
-    match borrow.load() {
-        Ok(()) => set_person_accounts_source(Some(Arc::new(BorrowPeople {
-            borrow: Arc::clone(&borrow),
-            context: context.clone(),
-            parts: OnceLock::new(),
-        }))),
-        Err(error) => tracing::error!(error = %error, "the sharing rule of this computer could not be read"),
+    if let Err(error) = borrow.load() {
+        tracing::error!(error = %error, "the sharing rule of this computer could not be read");
     }
+    set_person_accounts_source(Some(Arc::new(BorrowPeople {
+        borrow: Arc::clone(&borrow),
+        context: context.clone(),
+        parts: OnceLock::new(),
+    })));
     let closing = Arc::clone(&borrow);
     context.on_shutdown(TEARDOWN_ORDER, "The sharing rule of this computer", move || async move {
         set_person_accounts_source(None);
@@ -110,6 +108,10 @@ impl BorrowPeople {
 impl PersonAccountsSource for BorrowPeople {
     fn owner_of(&self, account_id: &str) -> Option<String> {
         self.borrow.owner_of(account_id).filter(|owner| !owner.is_empty())
+    }
+
+    fn owners_known(&self) -> bool {
+        self.borrow.owners_known()
     }
 
     fn pending_owner(&self, provider: &str) -> Option<String> {

@@ -624,6 +624,20 @@ impl MailboxStore {
         self.idempotency_changed();
     }
 
+    pub fn command_message_id(&self, key: &str, run_after_ms: f64) -> Option<String> {
+        let (at, message_id) = self.state.idempotency_get(key)?.split_once(':')?;
+        (at.parse::<f64>().ok()? >= run_after_ms).then(|| message_id.to_string())
+    }
+
+    pub fn note_command(&mut self, prefix: &str, key: &str, message_id: &str, now_ms: f64, run_after_ms: f64) -> AgentResult<()> {
+        self.replace_idempotency(|key, value| {
+            let at = value.split_once(':').and_then(|(at, _)| at.parse::<f64>().ok());
+            !key.starts_with(prefix) || at.is_some_and(|at| at >= run_after_ms)
+        });
+        self.remember_idempotency_key(key, &format!("{now_ms}:{message_id}"));
+        self.persist_event("mailbox.updated")
+    }
+
     /// `taskIdForKey(key)`.
     pub fn task_id_for_key(&self, key: &str) -> Option<String> {
         let message_id = self.state.idempotency_get(key).filter(|id| !id.is_empty())?;
@@ -1071,6 +1085,14 @@ impl MailboxStore {
     pub fn restore_queued(&mut self, delivery_id: &str) -> AgentResult<()> {
         let patch = json!({ "status": "queued", "turnId": null, "error": null });
         self.update_delivery(delivery_id, &["starting"], object(patch))
+    }
+
+    pub fn requeue_cancelled(&mut self, agent_id: &str, delivery_id: &str) -> AgentResult<()> {
+        if self.agent_delivery_index(agent_id, delivery_id).is_none() {
+            return Err(AgentError::text("error.backend.queuedMessageNotFound"));
+        }
+        let patch = json!({ "status": "queued", "turnId": null, "error": null });
+        self.update_delivery(delivery_id, &["cancelled"], object(patch))
     }
 
     /// `requeueRefused(deliveryId, resumeAfterUsageLimit, finished)`.

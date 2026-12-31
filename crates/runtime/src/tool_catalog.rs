@@ -118,13 +118,14 @@ pub struct Gate {
     pub features: std::collections::HashMap<String, bool>,
     pub browser: bool,
     pub threads_on_request: bool,
+    pub hidden: HashSet<String>,
 }
 
 impl Gate {
     pub fn from_json(v: &Value) -> Gate {
         let features = v.get("features").and_then(Value::as_object).map(|o| o.iter().map(|(k, b)| (k.clone(), b.as_bool() == Some(true))).collect()).unwrap_or_default();
         let on = |key: &str| v.get(key).and_then(Value::as_bool) == Some(true);
-        Gate { features, browser: on("browser"), threads_on_request: on("threadsOnRequest") }
+        Gate { features, browser: on("browser"), threads_on_request: on("threadsOnRequest"), hidden: HashSet::new() }
     }
 }
 
@@ -143,7 +144,19 @@ fn description_of<'a>(name: &str, description: &'a str, gate: &Gate) -> &'a str 
 
 /// `toolHiddenByAdvancedFeature`.
 pub fn tool_hidden(name: &str, gate: &Gate) -> bool {
-    data().tool_features.iter().find(|(n, _)| n == name).is_some_and(|(_, fs)| fs.iter().any(|f| !gate.features.get(f).copied().unwrap_or(false)))
+    gate.hidden.contains(name) || data().tool_features.iter().find(|(n, _)| n == name).is_some_and(|(_, fs)| fs.iter().any(|f| !gate.features.get(f).copied().unwrap_or(false)))
+}
+
+pub fn builtin_tools() -> impl Iterator<Item = &'static str> {
+    data().catalog.iter().filter(|entry| entry.namespace == CODEBOT).map(|entry| entry.tool.as_str())
+}
+
+pub fn missing_tools(gate: &Gate) -> Vec<&'static str> {
+    let mut missing: Vec<&str> = builtin_tools().filter(|tool| tool_hidden(tool, gate)).collect();
+    if !gate.browser {
+        missing.push("save_vault_item");
+    }
+    missing
 }
 
 fn is_own(provider: &str) -> bool {

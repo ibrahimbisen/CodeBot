@@ -801,6 +801,14 @@ the answer. Every answer comes from CodeBot.
   nothing. Reconnect opens the Slack install page, which links the workspace to this host. A new
   workspace opens a new socket before its connection starts, so an older list does not judge it.
 
+**Intake.** A service gets its confirmation only after CodeBot keeps the message
+(`TransportSink::take` in `crates/messaging`). The message is one private file in
+`<userData>/messaging-inbox` until its agent has it, and a restart hands it over again (24 hours, 30
+minutes for WhatsApp). The dedup key drops a copy. When the handover fails, CodeBot tries again after
+0.5, 2, 10 and 30 seconds, then the conversation gets one note that asks to send the message again.
+A transport that could not keep a message answers 503: Slack sends the event again, the Telegram poll
+keeps its offset, and a delivery from Signal is tried again for 10 minutes before its confirmation.
+
 Telegram uses the same socket with one difference: one CodeBot bot serves every user, so its token
 must not reach any host. Only Signal has it (`TELEGRAM_BOT_TOKENS`), and the contract is
 `@codebot/contracts/signal-protocol/telegram-route`.
@@ -1043,7 +1051,9 @@ is one linked number (`workspace_id` is the number in digits).
   that long. After the third stalled handler in an hour, the session drops the socket and shows
   `error` until Reconnect or a wake of the computer. When WhatsApp does not confirm a post within 10
   seconds after the send, and no other post waits for its ack, the session reconnects too; this does
-  not count as a stall. Posts wait up to 5 minutes
+  not count as a stall. The post goes out again with the same message id, so the receiver drops a
+  copy. After the last attempt it is `not_confirmed`: the agent's thread gets a note and CodeBot does
+  not send it again. Posts wait up to 5 minutes
   for the socket, keep at least a second between posts to one chat, and get their message id before
   the send, so an echo in the owner's own chat is never read as a request.
 - **Link.** `WhatsAppConnect` pairs a new device in a new store (QR code, or a pairing code for a
@@ -1061,7 +1071,7 @@ is one linked number (`workspace_id` is the number in digits).
   its message id and a reply continues it. The transport reads messages one at a time, journals each
   before it hands it on and joins a burst of short messages of one person. A crash replays the journal;
   the mailbox idempotency key drops a copy. Approvals are numbered text answers (`1`, `2`), matched to
-  the quoted menu or the newest one of the conversation.
+  the quoted menu, or to the newest one of the conversation when nothing is quoted.
 - **Saved history.** WhatsApp sends no history to a linked device. `WhatsAppArchive` saves each
   message of an allowed chat, also one that does not mention the number, in
   `projection_messaging_history` (migration 62, `MessagingHistoryStore`), and downloads its file one at

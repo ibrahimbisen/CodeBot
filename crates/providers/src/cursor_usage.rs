@@ -318,7 +318,7 @@ impl Default for CursorAccount {
 
 impl CursorAccount {
     pub fn read_rate_limits(&self) -> Result<Value, String> {
-        self.read_rate_limits_in(&std::env::vars().collect(), Path::new(&home_directory()))
+        self.read_rate_limits_in(&codebot_bridge::process::environment().collect(), Path::new(&home_directory()))
     }
 
     pub fn read_rate_limits_in(&self, env: &Env, home: &Path) -> Result<Value, String> {

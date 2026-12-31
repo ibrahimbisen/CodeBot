@@ -65,6 +65,17 @@ struct Pending {
     due: Instant,
 }
 
+struct Handed {
+    due: Instant,
+    taken: Option<bool>,
+}
+
+enum Notice {
+    Pairing { chat_jid: String, text: String },
+    OtherCodeBot { chat_jid: String },
+    Paused { chat_jid: String },
+}
+
 struct Read {
     message: WaMessage,
     live: bool,
@@ -76,7 +87,8 @@ struct State {
     started: bool,
     seen: IndexSet<String>,
     pending: HashMap<String, Pending>,
-    handed: HashMap<String, Instant>,
+    handed: HashMap<String, Handed>,
+    notices: VecDeque<Notice>,
     self_chat_limit: WhatsAppSelfChatLimit,
     told_other_codebot: bool,
     next_prune: Instant,
@@ -92,6 +104,7 @@ struct Shared {
     /// Wakes the reader (new reads) and the timer loop (new deadlines).
     reads_added: Notify,
     timers_changed: Notify,
+    notices_added: Notify,
 }
 
 /// `WhatsAppTransport`.
@@ -142,6 +155,7 @@ impl WhatsAppTransport {
                     seen: IndexSet::new(),
                     pending: HashMap::new(),
                     handed: HashMap::new(),
+                    notices: VecDeque::new(),
                     self_chat_limit: WhatsAppSelfChatLimit::new(),
                     told_other_codebot: false,
                     next_prune: Instant::now() + PRUNE_INTERVAL,
@@ -149,6 +163,7 @@ impl WhatsAppTransport {
                 }),
                 reads_added: Notify::new(),
                 timers_changed: Notify::new(),
+                notices_added: Notify::new(),
             }),
             task: Mutex::new(None),
         }
@@ -233,12 +248,24 @@ impl MessagingTransport for WhatsAppTransport {
                 tasks.abort_all();
             }
         }
-        let handed: Vec<String> = {
+        let (handed, unread) = {
             let mut state = self.shared.lock();
             state.pending.clear();
-            state.reads.clear();
-            state.handed.drain().map(|(key, _)| key).collect()
+            state.notices.clear();
+            let unread = std::mem::take(&mut state.reads);
+            let handed: Vec<String> = state
+                .handed
+                .drain()
+                .filter(|(_, handed)| handed.taken == Some(true))
+                .map(|(key, _)| key)
+                .collect();
+            (handed, unread)
         };
+        for read in unread.into_iter().filter(|read| read.live) {
+            if let Some(dedup_key) = whatsapp_dedup_key(&read.message) {
+                self.shared.journal(&dedup_key, &read.message);
+            }
+        }
         for dedup_key in handed {
             self.shared.mark_handled(&dedup_key);
         }
@@ -261,6 +288,17 @@ impl Shared {
         }
     }
 
+    fn journal(&self, dedup_key: &str, message: &WaMessage) {
+        let entry = InboxEntry {
+            dedup_key: dedup_key.to_string(),
+            payload: encode_journal(message),
+            received_at: now_ms(),
+        };
+        if let Err(error) = self.handle.store.journal(&entry) {
+            tracing::warn!("WhatsApp: a message could not be journaled: {error}");
+        }
+    }
+
     async fn run(self: Arc<Self>, mut events: mpsc::UnboundedReceiver<SessionEvent>, cancel: CancellationToken) {
         let pump = async {
             while let Some(event) = events.recv().await {
@@ -269,7 +307,7 @@ impl Shared {
         };
         tokio::select! {
             _ = cancel.cancelled() => {}
-            _ = async { tokio::join!(pump, self.reader(), self.timers()) } => {}
+            _ = async { tokio::join!(pump, self.reader(), self.timers(), self.notifier()) } => {}
         }
     }
 
@@ -299,7 +337,7 @@ impl Shared {
         }
     }
 
-    async fn reader(&self) {
+    async fn reader(self: &Arc<Self>) {
         loop {
             let next = self.lock().reads.pop_front();
             match next {
@@ -310,7 +348,7 @@ impl Shared {
     }
 
     /// `#read`.
-    async fn read(&self, message: WaMessage, live: bool, history_only: bool) {
+    async fn read(self: &Arc<Self>, message: WaMessage, live: bool, history_only: bool) {
         let Some(dedup_key) = whatsapp_dedup_key(&message) else { return };
         if message.is_ciphertext_stub() {
             return;
@@ -347,8 +385,8 @@ impl Shared {
                 if self.lock().told_other_codebot {
                     return;
                 }
-                let told = self.tell(&chat_jid, Text::OtherCodeBot).await;
-                self.lock().told_other_codebot = told;
+                self.lock().told_other_codebot = true;
+                self.notice(Notice::OtherCodeBot { chat_jid });
                 return;
             }
             WhatsAppEvent::Action(action) => {
@@ -364,7 +402,7 @@ impl Shared {
             match verdict {
                 SelfChatVerdict::Pause => {
                     tracing::warn!("The owner's own WhatsApp chat got too many requests; it gets no answers for a while.");
-                    self.tell(&chat_jid, Text::Paused).await;
+                    self.notice(Notice::Paused { chat_jid });
                     return;
                 }
                 SelfChatVerdict::Paused => return,
@@ -372,14 +410,7 @@ impl Shared {
             }
         }
         if live {
-            let entry = InboxEntry {
-                dedup_key: dedup_key.clone(),
-                payload: encode_journal(&message),
-                received_at: now_ms(),
-            };
-            if let Err(error) = self.handle.store.journal(&entry) {
-                tracing::warn!("WhatsApp: a message could not be journaled: {error}");
-            }
+            self.journal(&dedup_key, &message);
         }
         if is_group {
             let post = PostRecord { chat_jid: chat_jid.clone(), thread_key: inbound.thread_key.clone() };
@@ -396,7 +427,7 @@ impl Shared {
 
     /// `#queue`: a text-only message waits 1.5 s for text-only follow-ups of the same author in the same
     /// conversation; they join it.
-    fn queue(&self, message: InboundMessage, dedup_key: String) {
+    fn queue(self: &Arc<Self>, message: InboundMessage, dedup_key: String) {
         let key = format!("{}:{}:{}", message.platform_channel_id, message.thread_key, message.author_id);
         let text_only = message.files.is_empty() && message.reply_to.is_none();
         {
@@ -434,37 +465,54 @@ impl Shared {
     }
 
     /// `#flush`.
-    fn flush(&self, key: &str) {
+    fn flush(self: &Arc<Self>, key: &str) {
         let (sink, pending) = {
             let mut state = self.lock();
             let pending = state.pending.remove(key);
             let Some(pending) = pending else { return };
             let Some(sink) = state.sink.clone() else { return };
-            state.handed.insert(pending.head.clone(), Instant::now() + HANDLED_AFTER);
             (sink, pending)
         };
-        self.timers_changed.notify_one();
-        sink.message(pending.message);
-        for follower in &pending.followers {
-            self.mark_handled(follower);
+        let mut dedup_keys = pending.followers;
+        dedup_keys.push(pending.head);
+        self.give(&sink, pending.message, dedup_keys);
+    }
+
+    fn give(self: &Arc<Self>, sink: &Arc<dyn TransportSink>, message: InboundMessage, dedup_keys: Vec<String>) {
+        {
+            let mut state = self.lock();
+            let due = Instant::now() + HANDLED_AFTER;
+            for dedup_key in &dedup_keys {
+                state.handed.insert(dedup_key.clone(), Handed { due, taken: None });
+            }
         }
+        self.timers_changed.notify_one();
+        let taken = sink.take(message);
+        let shared = Arc::downgrade(self);
+        tokio::spawn(async move {
+            let taken = taken.await;
+            let Some(shared) = shared.upgrade() else { return };
+            let mut state = shared.lock();
+            for dedup_key in &dedup_keys {
+                if let Some(handed) = state.handed.get_mut(dedup_key) {
+                    handed.taken = Some(taken);
+                }
+                if !taken {
+                    state.seen.shift_remove(dedup_key);
+                }
+            }
+        });
     }
 
     /// `#hand`.
-    fn hand(&self, message: InboundMessage, dedup_key: String) {
-        let sink = {
-            let mut state = self.lock();
-            state.handed.insert(dedup_key, Instant::now() + HANDLED_AFTER);
-            state.sink.clone()
-        };
-        self.timers_changed.notify_one();
-        if let Some(sink) = sink {
-            sink.message(message);
+    fn hand(self: &Arc<Self>, message: InboundMessage, dedup_key: String) {
+        if let Some(sink) = self.sink() {
+            self.give(&sink, message, vec![dedup_key]);
         }
     }
 
     /// The debounce flushes, the handled marks and the hourly prune.
-    async fn timers(&self) {
+    async fn timers(self: &Arc<Self>) {
         loop {
             let next = {
                 let state = self.lock();
@@ -472,7 +520,7 @@ impl Shared {
                     .pending
                     .values()
                     .map(|pending| pending.due)
-                    .chain(state.handed.values().copied())
+                    .chain(state.handed.values().map(|handed| handed.due))
                     .fold(state.next_prune, Instant::min)
             };
             tokio::select! {
@@ -484,11 +532,18 @@ impl Shared {
                 let mut state = self.lock();
                 let flushes: Vec<String> =
                     state.pending.iter().filter(|(_, pending)| pending.due <= now).map(|(key, _)| key.clone()).collect();
-                let handled: Vec<String> =
-                    state.handed.iter().filter(|(_, due)| **due <= now).map(|(key, _)| key.clone()).collect();
-                for key in &handled {
-                    state.handed.remove(key);
-                }
+                let mut handled = Vec::new();
+                state.handed.retain(|key, handed| {
+                    if handed.due > now {
+                        return true;
+                    }
+                    match handed.taken {
+                        Some(true) => handled.push(key.clone()),
+                        Some(false) => {}
+                        None => handed.due = now + HANDLED_AFTER,
+                    }
+                    handed.taken.is_none()
+                });
                 let prune = state.next_prune <= now;
                 if prune {
                     state.next_prune = now + PRUNE_INTERVAL;
@@ -514,8 +569,31 @@ impl Shared {
         if !request.created {
             return;
         }
-        let outgoing = Outgoing::new(compose::text(&pairing_code_text(&request.code), &[]));
-        let _ = self.handle.session.send(chat_jid, outgoing).await;
+        self.notice(Notice::Pairing { chat_jid: chat_jid.to_string(), text: pairing_code_text(&request.code) });
+    }
+
+    fn notice(&self, notice: Notice) {
+        self.lock().notices.push_back(notice);
+        self.notices_added.notify_one();
+    }
+
+    async fn notifier(&self) {
+        loop {
+            let next = self.lock().notices.pop_front();
+            match next {
+                Some(Notice::Pairing { chat_jid, text }) => {
+                    let _ = self.handle.session.send(&chat_jid, Outgoing::new(compose::text(&text, &[]))).await;
+                }
+                Some(Notice::OtherCodeBot { chat_jid }) => {
+                    let told = self.tell(&chat_jid, Text::OtherCodeBot).await;
+                    self.lock().told_other_codebot = told;
+                }
+                Some(Notice::Paused { chat_jid }) => {
+                    self.tell(&chat_jid, Text::Paused).await;
+                }
+                None => self.notices_added.notified().await,
+            }
+        }
     }
 
     /// `#tell`: true when the text was sent.

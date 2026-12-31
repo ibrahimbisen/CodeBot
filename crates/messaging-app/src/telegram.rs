@@ -248,31 +248,38 @@ impl MessagingApp {
         chat_id: &str,
         delivery: IngressDelivery,
         queued: bool,
-    ) -> AppResult<()> {
+    ) -> AppResult<bool> {
         let IngressDelivery::Telegram { bot_id, body, linked } = &delivery else {
-            return Ok(());
+            return Ok(true);
         };
         let Some(update) = parse_telegram_update(body) else {
-            return Ok(());
+            return Ok(true);
         };
         let bot_id = bot_id.clone();
         if *linked && let Some(link) = telegram_link(&update) {
-            return self.link_telegram_chat(&bot_id, chat_id, &link.title).await;
+            if let Err(error) = self.link_telegram_chat(&bot_id, chat_id, &link.title).await {
+                warn(&error);
+            }
+            return Ok(true);
         }
-        let Some(record) = self.store.connection_for_workspace(Platform::Telegram, chat_id) else {
-            return Ok(());
+        let Some(record) =
+            self.store.try_connection_for_workspace(Platform::Telegram, chat_id).map_err(store_error)?
+        else {
+            return Ok(true);
         };
         if record.app_id.as_deref().is_some_and(|app_id| !app_id.is_empty() && app_id != bot_id) {
-            return Ok(());
+            return Ok(true);
         }
-        if self.engine.deliver_to_transport(&record, delivery, queued).await.is_some() {
-            return Ok(());
+        if let Some(answer) = self.engine.deliver_to_transport(&record, delivery, queued).await {
+            return Ok(answer.status < 500);
         }
         if record.last_error_code.as_deref() == Some("removed")
             || self.credentials.status(&record.connection_id) == CredentialState::Missing
-            || !telegram_removal(&update, &bot_id, chat_id)
         {
-            return Ok(());
+            return Ok(true);
+        }
+        if !telegram_removal(&update, &bot_id, chat_id) {
+            return Ok(!record.enabled);
         }
         self.stop_connection(&record.connection_id).await;
         self.store.update_connection(
@@ -286,7 +293,7 @@ impl MessagingApp {
         if let Err(error) = self.unlink_relay("telegram", chat_id).await {
             warn(&error);
         }
-        Ok(())
+        Ok(true)
     }
 
     /// `#linkTelegramChat`: the chat of a link code becomes a connection of this host and the bot says so there.

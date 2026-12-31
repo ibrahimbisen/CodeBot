@@ -83,5 +83,5 @@ bytes = "1"
 nix = { version = "0.30", features = ["signal", "user", "fs"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "test-util"] }
 tempfile = "3"

@@ -6,6 +6,7 @@
 //! Field names follow the TypeScript objects (camelCase), so the values cross the bridge unchanged.
 use crate::store::{
     AllowedRole, ConnectionChanges, ConnectionRecord, Link, MessagingStore, Ping, PingInput,
+    StoreError,
 };
 use crate::types::{AnswerFile, Decision, InboundFile, Platform};
 use async_trait::async_trait;
@@ -19,6 +20,10 @@ use std::collections::HashMap;
 pub struct PortError(pub String);
 
 pub type PortResult<T> = Result<T, PortError>;
+
+fn port_error(error: StoreError) -> PortError {
+    PortError(error.to_string())
+}
 
 /// `replyTo` of `MessagingOrigin`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -337,7 +342,7 @@ pub trait LoopStore: Send + Sync {
 #[async_trait]
 impl<T: MessagingStore + ?Sized> LoopStore for T {
     async fn connection(&self, connection_id: &str) -> PortResult<Option<ConnectionRecord>> {
-        Ok(MessagingStore::connection(self, connection_id))
+        MessagingStore::try_connection(self, connection_id).map_err(port_error)
     }
     async fn update_connection(
         &self,
@@ -348,7 +353,7 @@ impl<T: MessagingStore + ?Sized> LoopStore for T {
         Ok(())
     }
     async fn allowed_roles(&self, connection_id: &str) -> PortResult<Vec<AllowedRole>> {
-        Ok(MessagingStore::allowed_roles(self, connection_id))
+        MessagingStore::try_allowed_roles(self, connection_id).map_err(port_error)
     }
     async fn link_by_key(
         &self,
@@ -356,12 +361,8 @@ impl<T: MessagingStore + ?Sized> LoopStore for T {
         platform_channel_id: &str,
         thread_key: &str,
     ) -> PortResult<Option<Link>> {
-        Ok(MessagingStore::link_by_key(
-            self,
-            connection_id,
-            platform_channel_id,
-            thread_key,
-        ))
+        MessagingStore::try_link_by_key(self, connection_id, platform_channel_id, thread_key)
+            .map_err(port_error)
     }
     async fn link_for_thread(&self, thread_id: &str) -> PortResult<Option<Link>> {
         Ok(MessagingStore::link_for_thread(self, thread_id))
@@ -372,12 +373,8 @@ impl<T: MessagingStore + ?Sized> LoopStore for T {
         platform_channel_id: &str,
         thread_key: &str,
     ) -> PortResult<Vec<Ping>> {
-        Ok(MessagingStore::pings(
-            self,
-            connection_id,
-            platform_channel_id,
-            thread_key,
-        ))
+        MessagingStore::try_pings(self, connection_id, platform_channel_id, thread_key)
+            .map_err(port_error)
     }
     async fn save_pings(&self, input: &PingInput) -> PortResult<()> {
         MessagingStore::save_pings(self, input);

@@ -50,6 +50,17 @@ pub fn statement(op: &str) -> Option<(Mode, String)> {
                  last_error_code = ?, updated_at = ?
              WHERE connection_id = ?",
         ),
+        "changeConnection" => run(
+            "UPDATE projection_messaging_connections
+             SET enabled = CASE WHEN ? THEN ? ELSE enabled END,
+                 workspace_name = CASE WHEN ? THEN ? ELSE workspace_name END,
+                 bot_user_id = CASE WHEN ? THEN ? ELSE bot_user_id END,
+                 app_id = CASE WHEN ? THEN ? ELSE app_id END,
+                 orchestrator_agent_id = CASE WHEN ? THEN ? ELSE orchestrator_agent_id END,
+                 last_error_code = CASE WHEN ? THEN ? ELSE last_error_code END,
+                 updated_at = ?
+             WHERE connection_id = ?",
+        ),
         "allowedRoles" => all(
             "SELECT role_id, role_name FROM projection_messaging_allowed_roles
              WHERE connection_id = ? ORDER BY created_at, role_name, role_id",

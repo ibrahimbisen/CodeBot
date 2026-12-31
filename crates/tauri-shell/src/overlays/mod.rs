@@ -283,6 +283,8 @@ impl Controllers {
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX));
                 self.dock.on_renderer_gone(host, &label, now_ms);
+                self.island.on_renderer_gone(host, &label, now_ms);
+                self.pip.on_renderer_gone(host, &label);
             }
             Event::HideIsland => {
                 if let Err(error) = self.island.hide(host) {
@@ -371,8 +373,6 @@ pub fn cloak(app: &AppHandle, windows: Vec<String>) {
     Arc::clone(overlays.inner()).run(Box::new(move |_, host| host.cloak(&windows)));
 }
 
-/// The web content process of a web view ended (macOS): the dock closes that window and opens a new one, at most
-/// three times a minute (`render-process-gone` of `AgentDockWindowController`).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn renderer_gone(webview: &tauri::Webview) {
     run_event(webview.app_handle(), Event::RendererGone(webview.label().to_owned()));

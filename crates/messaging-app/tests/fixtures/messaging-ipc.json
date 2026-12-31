@@ -2803,7 +2803,7 @@
                 "workspaceId": "T0007"
               }
             },
-            "unreadable": [],
+            "unreadable": ["messaging-discord-1", "messaging-telegram-1"],
             "forgotten": [],
             "agents": ["agent-other", "agent-tg"],
             "sidebar": {
@@ -2844,7 +2844,20 @@
           "payload": null,
           "result": {
             "ok": {
-              "connections": []
+              "connections": [
+                {
+                  "workspaceId": "100000000000000001",
+                  "platform": "discord",
+                  "enabled": true,
+                  "state": "secret_storage_unavailable",
+                  "workspaceName": "Guild One",
+                  "botUserId": null,
+                  "missingScopes": [],
+                  "retryAt": null,
+                  "credentials": "unreadable",
+                  "orchestratorAgentId": null
+                }
+              ]
             }
           },
           "calls": []

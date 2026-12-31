@@ -113,7 +113,7 @@ works on the path that the engine sees, so mount the Nextcloud folders before th
 
 The lock level of a project is a field of the project and the engine enforces it, so a client cannot
 bypass it. Open, Normal and Strict apply to the agents on the server as on a computer (see
-`folder-lock.md`). With Strict the engine uses one container per project on Linux when Docker or
+`folder-lock.md`). With Strict the engine uses a container for the Claude agents of a project on Linux when Docker or
 Podman is installed (`CODEBOT_LOCK_CONTAINER=auto`, the default, uses a container on Linux; set
 `CODEBOT_LOCK_CONTAINER=always` to require it, or `never`). The container image comes from
 `CODEBOT_LOCK_CONTAINER_IMAGE`. If the engine itself runs in the Docker install above, the container
@@ -275,7 +275,11 @@ of the Mac listens only on `127.0.0.1`; there is no LAN port. It serves:
 Each request runs as its team member: a message, a reaction, a prompt answer and a channel command have
 the member as sender, reads are per member, and the agent access levels (Server Settings > Agent access)
 are checked. A member does not see an agent with access "none", or a channel with only such agents, in
-answers or live events.
+answers or live events. In a channel, a message, a save and task control need `chat` on at least one of its agents.
+The agents that the member may not chat with take no work from this member. A change of the instructions, the memories
+or the routines needs `manage` on every agent of the channel, because all of them read these. Only its maker, an owner
+or an admin changes a channel without agents. Only an owner or admin adds an agent to a channel with folders. When an
+owner or admin adds a folder to a channel, all of its agents get that folder, also the agents of members.
 
 - Provider accounts (`provider-accounts-v1`, `provider-account-pool-v1`, `provider-account-code-v1`,
   `provider-many-accounts-v1`, admins only): the list, the usage, the sign-in on the host (its page in a private tab),

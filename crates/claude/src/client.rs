@@ -538,18 +538,18 @@ fn respond(tx: &mpsc::UnboundedSender<Out>, request_id: &str, result: Result<Val
 }
 
 async fn read_loop(stdout: tokio::process::ChildStdout, ctx: ReaderCtx) {
-    let mut lines = BufReader::with_capacity(1 << 20, stdout).lines();
+    let mut lines = BufReader::with_capacity(1 << 20, stdout).split(b'\n');
     let inflight: Arc<Mutex<HashMap<String, JoinHandle<()>>>> = Arc::default();
     let mut exited = false;
     loop {
         let next = if exited {
-            match tokio::time::timeout(STDOUT_DRAIN_AFTER_EXIT, lines.next_line()).await {
+            match tokio::time::timeout(STDOUT_DRAIN_AFTER_EXIT, lines.next_segment()).await {
                 Ok(next) => next,
                 Err(_) => break,
             }
         } else {
             tokio::select! {
-                next = lines.next_line() => next,
+                next = lines.next_segment() => next,
                 _ = ctx.process.wait_exit() => {
                     exited = true;
                     continue;
@@ -557,13 +557,15 @@ async fn read_loop(stdout: tokio::process::ChildStdout, ctx: ReaderCtx) {
             }
         };
         let Ok(Some(line)) = next else { break };
+        let line = String::from_utf8_lossy(&line);
+        let line = line.strip_suffix('\r').unwrap_or(&line);
         if line.trim().is_empty() {
             continue;
         }
         if let Some(t) = &ctx.trace {
-            t.record("out", &line);
+            t.record("out", line);
         }
-        match protocol::parse_line(&line) {
+        match protocol::parse_line(line) {
             Err(e) => {
                 // Answer unknown control requests so the CLI does not wait forever.
                 if let Ok(v) = codebot_bridge::line_json::parse_value(line.as_bytes())

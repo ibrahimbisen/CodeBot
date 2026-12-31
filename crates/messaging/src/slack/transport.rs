@@ -162,7 +162,8 @@ impl MessagingTransport for SlackEventsTransport {
         if event_body.get("api_app_id").and_then(Value::as_str) != Some(identity.app_id.as_str()) {
             return IngressAnswer::status(404);
         }
-        if let Some(event_id) = event_body.get("event_id").and_then(Value::as_str)
+        let event_id = event_body.get("event_id").and_then(Value::as_str);
+        if let Some(event_id) = event_id
             && inner
                 .parts
                 .lock()
@@ -192,8 +193,17 @@ impl MessagingTransport for SlackEventsTransport {
         }
         if let Some(message) =
             slack_inbound_message(&event_body, &identity.workspace_id, &identity.bot_user_id)
+            && !sink.take(message).await
         {
-            sink.message(message);
+            if let Some(event_id) = event_id {
+                inner
+                    .parts
+                    .lock()
+                    .unwrap()
+                    .seen
+                    .forget(&event_id.to_string());
+            }
+            return IngressAnswer::status(503);
         }
         IngressAnswer::OK
     }

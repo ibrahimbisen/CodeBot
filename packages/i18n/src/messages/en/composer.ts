@@ -98,6 +98,9 @@ export const messages = defineMessages("composer", {
   "composer.voice.microphoneUnavailable":
     "CodeBot could not open the microphone. Close other apps that use it, make sure that it is connected and allowed in system settings, then try again.",
   "composer.voice.transcribeFailed": "CodeBot could not transcribe this recording.",
+  "composer.voice.kept": "CodeBot keeps the recording until you close the app, for up to 24 hours.",
+  "composer.voice.discard": "Discard",
+  "composer.voice.textReady": "The text of your voice recording is ready.",
   "composer.reply.toYou": "Replying to your message",
   "composer.reply.toAgent": "Replying to Agent",
   "composer.reply.attachment": "Attachment",

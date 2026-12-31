@@ -3,9 +3,6 @@
 //! encrypted with the app's secret cipher and kept as base64:
 //! `{"version":1,"connections":{"<connectionId>":"<base64>"}}` and a line break. Writes are atomic and one at a time;
 //! an empty store removes the file.
-//!
-//! When the file cannot be read or decrypted, nothing is changed: the connections it names are `unreadable`, a new
-//! value replaces the whole file (as in TypeScript), and `clear` removes only that connection's entry.
 use base64::Engine as _;
 use codebot_services::Cipher;
 use serde::{Deserialize, Serialize};
@@ -54,6 +51,13 @@ impl State {
     fn get(&self, connection_id: &str) -> Option<&Values> {
         self.values.iter().find(|(id, _)| id == connection_id).map(|(_, values)| values)
     }
+}
+
+#[derive(Default)]
+struct Decrypted {
+    values: Vec<(String, Values)>,
+    unread: Vec<(String, String)>,
+    error: Option<String>,
 }
 
 pub struct CredentialStore {
@@ -148,17 +152,15 @@ impl CredentialStore {
         state.load_error = None;
         state.undecrypted = None;
         let decrypted = match &envelope {
-            Ok(None) => Ok(Vec::new()),
+            Ok(None) => Decrypted::default(),
             Ok(Some(entries)) => self.decrypt(entries),
-            Err(error) => Err(error.clone()),
+            Err(error) => Decrypted { error: Some(error.clone()), ..Decrypted::default() },
         };
-        match decrypted {
-            Ok(values) => state.values = values,
-            Err(error) => {
-                state.load_error = Some(if error.is_empty() { texts::CREDENTIAL_FILE_UNREADABLE.to_string() } else { error });
-                if let Ok(Some(entries)) = envelope {
-                    state.undecrypted = Some(entries);
-                }
+        state.values = decrypted.values;
+        if let Some(error) = decrypted.error {
+            state.load_error = Some(if error.is_empty() { texts::CREDENTIAL_FILE_UNREADABLE.to_string() } else { error });
+            if envelope.is_ok() {
+                state.undecrypted = Some(decrypted.unread);
             }
         }
         state.loaded = true;
@@ -177,18 +179,26 @@ impl CredentialStore {
         parse_envelope(&source).map(Some)
     }
 
-    fn decrypt(&self, entries: &[(String, String)]) -> Result<Vec<(String, Values)>, String> {
-        let mut values = Vec::with_capacity(entries.len());
+    fn decrypt(&self, entries: &[(String, String)]) -> Decrypted {
+        let mut found = Decrypted::default();
         for (connection_id, encrypted) in entries {
-            let text = self.cipher.decrypt(&node_base64(encrypted)).map_err(|error| error.message)?;
-            let decoded = parse_values(&text)?;
-            register(&self.secrets, &decoded);
-            match values.iter_mut().find(|(id, _): &&mut (String, Values)| id == connection_id) {
-                Some(entry) => entry.1 = decoded,
-                None => values.push((connection_id.clone(), decoded)),
+            let decoded = self
+                .cipher
+                .decrypt(&node_base64(encrypted))
+                .map_err(|error| error.message)
+                .and_then(|text| parse_values(&text));
+            match decoded {
+                Ok(values) => {
+                    register(&self.secrets, &values);
+                    found.values.push((connection_id.clone(), values));
+                }
+                Err(error) => {
+                    found.error.get_or_insert(error);
+                    found.unread.push((connection_id.clone(), encrypted.clone()));
+                }
             }
         }
-        Ok(values)
+        found
     }
 
     /// `get(connectionId)`: a copy of the saved values.
@@ -220,7 +230,8 @@ impl CredentialStore {
     pub async fn set(&self, connection_id: &str, values: Values) -> AppResult<()> {
         register(&self.secrets, &values);
         let id = connection_id.to_string();
-        self.edit(move |next| {
+        self.edit(move |next, unread| {
+            unread.retain(|(key, _)| *key != id);
             match next.iter_mut().find(|(key, _)| *key == id) {
                 Some(entry) => entry.1 = values,
                 None => next.push((id, values)),
@@ -232,75 +243,69 @@ impl CredentialStore {
 
     /// `clear(connectionId)`.
     pub async fn clear(&self, connection_id: &str) -> AppResult<()> {
-        let _permit = self.writes.lock().await;
-        let undecrypted = {
-            let state = self.lock();
-            if state.load_error.is_some() { state.undecrypted.clone() } else { None }
-        };
-        let Some(undecrypted) = undecrypted else {
-            let id = connection_id.to_string();
-            return self
-                .apply(move |next| {
-                    let before = next.len();
-                    next.retain(|(key, _)| *key != id);
-                    next.len() != before
-                })
-                .await;
-        };
-        if !undecrypted.iter().any(|(id, _)| id == connection_id) {
-            return Ok(());
-        }
-        let rest: Vec<(String, String)> = undecrypted.into_iter().filter(|(id, _)| id != connection_id).collect();
-        self.write_envelope(rest.clone()).await?;
-        let mut state = self.lock();
-        let empty = rest.is_empty();
-        state.undecrypted = Some(rest);
-        if empty {
-            state.load_error = None;
-        }
-        Ok(())
+        self.edit(|next, unread| {
+            let before = next.len() + unread.len();
+            next.retain(|(id, _)| id != connection_id);
+            unread.retain(|(id, _)| id != connection_id);
+            next.len() + unread.len() != before
+        })
+        .await
     }
 
     /// `retain(connectionIds)`.
     pub async fn retain(&self, connection_ids: &HashSet<String>) -> AppResult<()> {
-        let keep = connection_ids.clone();
-        self.edit(move |next| {
+        self.edit(|next, _| {
             let before = next.len();
-            next.retain(|(id, _)| keep.contains(id));
+            next.retain(|(id, _)| connection_ids.contains(id));
             next.len() != before
         })
         .await
     }
 
-    async fn edit(&self, change: impl FnOnce(&mut Vec<(String, Values)>) -> bool) -> AppResult<()> {
+    async fn edit(
+        &self,
+        change: impl FnOnce(&mut Vec<(String, Values)>, &mut Vec<(String, String)>) -> bool,
+    ) -> AppResult<()> {
         let _permit = self.writes.lock().await;
-        self.apply(change).await
-    }
-
-    /// `#apply`: the change on a copy (an empty one after a failed load); written, then kept.
-    async fn apply(&self, change: impl FnOnce(&mut Vec<(String, Values)>) -> bool) -> AppResult<()> {
-        let mut next = {
+        self.read_again_after_a_failure()?;
+        let (mut next, mut unread) = {
             let state = self.lock();
             if !state.loaded {
                 return Err(AppError::new(texts::CREDENTIALS_NOT_LOADED));
             }
-            if state.load_error.is_some() { Vec::new() } else { state.values.clone() }
+            (state.values.clone(), state.undecrypted.clone().unwrap_or_default())
         };
-        if !change(&mut next) {
+        if !change(&mut next, &mut unread) {
             return Ok(());
         }
-        let mut encrypted = Vec::with_capacity(next.len());
+        let mut encrypted = Vec::with_capacity(next.len() + unread.len());
         for (connection_id, values) in &next {
             let text = serde_json::to_string(values).map_err(|error| AppError::new(error.to_string()))?;
             let sealed = self.cipher.encrypt(&text).map_err(|error| AppError::new(error.message))?;
             encrypted.push((connection_id.clone(), base64::engine::general_purpose::STANDARD.encode(sealed)));
         }
+        encrypted.extend(unread.iter().cloned());
         self.write_envelope(encrypted).await?;
         let mut state = self.lock();
         state.values = next;
-        state.load_error = None;
-        state.undecrypted = None;
+        if unread.is_empty() {
+            state.load_error = None;
+            state.undecrypted = None;
+        } else {
+            state.undecrypted = Some(unread);
+        }
         Ok(())
+    }
+
+    fn read_again_after_a_failure(&self) -> AppResult<()> {
+        if self.lock().load_error.is_none() {
+            return Ok(());
+        }
+        self.load();
+        match std::fs::read(&self.path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(AppError::io(&error, "open", &self.path)),
+            _ => Ok(()),
+        }
     }
 
     /// `#writeEnvelope`: the file, or no file when nothing is left.
@@ -396,6 +401,26 @@ mod tests {
         store.set("n", values(&[("mode", "direct")])).await.unwrap();
         assert_eq!(store.status("any"), CredentialState::Missing);
         assert_eq!(store.get("n"), Some(values(&[("mode", "direct")])));
+    }
+
+    #[tokio::test]
+    async fn a_new_login_keeps_the_logins_that_cannot_be_read_now() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CREDENTIAL_FILE);
+        std::fs::write(&path, r#"{"version":1,"connections":{"a":"bm90LWVuY3J5cHRlZA==","b":"eHg="}}"#).unwrap();
+        let first = CredentialStore::new(path.clone(), Arc::new(FakeCipher { persist: true }), None);
+        assert!(first.load().is_some());
+        first.set("n", values(&[("mode", "direct")])).await.unwrap();
+        first.set("b", values(&[("mode", "direct")])).await.unwrap();
+        first.retain(&HashSet::from(["n".to_string(), "b".to_string()])).await.unwrap();
+        for store in [first, CredentialStore::new(path.clone(), Arc::new(FakeCipher { persist: true }), None)] {
+            store.load();
+            assert_eq!(store.status("a"), CredentialState::Unreadable);
+            assert_eq!(store.status("b"), CredentialState::Saved);
+            assert_eq!(store.get("n"), Some(values(&[("mode", "direct")])));
+        }
+        let kept: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(kept["connections"]["a"], "bm90LWVuY3J5cHRlZA==");
     }
 
     #[test]

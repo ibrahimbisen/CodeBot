@@ -39,6 +39,7 @@ pub struct DispatchState {
     waiting_for_agents: Mutex<HashSet<String>>,
     /// `#tryTasks`.
     try_tasks: Mutex<HashSet<String>>,
+    corrections: Mutex<Vec<String>>,
     /// `#stopped`.
     stopped: AtomicBool,
     /// `#assignmentTerminalWaiters`.
@@ -63,6 +64,13 @@ impl DispatchState {
     /// `#tryTasks.has(taskId)`.
     pub fn has_try_task(&self, task_id: &str) -> bool {
         lock(&self.try_tasks).contains(task_id)
+    }
+    pub(super) fn correct(&self, assignment_id: &str) -> CorrectionInFlight<'_> {
+        lock(&self.corrections).push(assignment_id.to_string());
+        CorrectionInFlight { state: self, assignment_id: assignment_id.to_string() }
+    }
+    pub(super) fn is_corrected(&self, assignment_id: &str) -> bool {
+        lock(&self.corrections).iter().any(|id| id == assignment_id)
     }
     /// `#wakeAgain.add(channelId)`.
     pub fn wake_again(&self, channel_id: &str) {
@@ -115,6 +123,20 @@ impl DispatchState {
         let (sender, receiver) = tokio::sync::oneshot::channel();
         lock(&self.terminal_waiters).entry(assignment_id.to_string()).or_default().push(sender);
         receiver
+    }
+}
+
+pub(super) struct CorrectionInFlight<'a> {
+    state: &'a DispatchState,
+    assignment_id: String,
+}
+
+impl Drop for CorrectionInFlight<'_> {
+    fn drop(&mut self) {
+        let mut corrections = lock(&self.state.corrections);
+        if let Some(at) = corrections.iter().position(|id| *id == self.assignment_id) {
+            corrections.swap_remove(at);
+        }
     }
 }
 

@@ -5,6 +5,7 @@ use super::file::{
 use super::scope::{TaskScope, within};
 use super::text::decode_live_text;
 use super::types::{AppPage, HIDDEN_POLL, LiveDav, Session, Status, StatusListener, TryLive};
+use super::unsaved::{Rest, Unsaved, merge_kept};
 use crate::dav::{Failure, LiveFile, MAX_FILE_BYTES, Reason, phase_of_failure};
 use crate::js;
 use async_trait::async_trait;
@@ -65,6 +66,10 @@ struct State {
     page: Storage,
     unconfirmed: Vec<Unconfirmed>,
     can_edit: bool,
+    could_edit: bool,
+    document: String,
+    refused: Option<Storage>,
+    left: Option<(Storage, Storage)>,
     busy: bool,
     syncs: u64,
     page_gen: u64,
@@ -91,10 +96,29 @@ impl State {
     fn accept(&mut self, storage: Storage) -> bool {
         self.oversize = live_storage_size(&storage) > LIVE_STORAGE_MAX_BYTES;
         if self.oversize {
+            self.refused = Some(storage).filter(|storage| !(storage.len() == 1 && storage.contains_key("")));
             return false;
         }
+        self.refused = None;
         self.page = storage;
         true
+    }
+
+    fn leave_edit(&mut self) {
+        let may_have_edited = self.can_edit || self.could_edit;
+        if may_have_edited && !same_live_storage(&merge_live_storage(&self.base, &self.page, &self.server), &self.server) {
+            self.left = Some((self.base.clone(), self.page.clone()));
+        }
+    }
+
+    fn edit(&self) -> Option<(Storage, Storage)> {
+        if let Some(refused) = &self.refused {
+            return Some((self.base.clone(), refused.clone()));
+        }
+        if !same_live_storage(&self.page, &self.server) {
+            return Some((self.base.clone(), self.page.clone()));
+        }
+        self.left.clone()
     }
 }
 
@@ -106,6 +130,8 @@ struct Inner {
     poll: Duration,
     scope: TaskScope,
     busy: watch::Sender<bool>,
+    restored: bool,
+    lost: Vec<bool>,
     state: Mutex<State>,
 }
 
@@ -116,6 +142,7 @@ pub struct AppSessionOptions {
     pub file: LiveFile,
     pub on_status: StatusListener,
     pub poll: Option<Duration>,
+    pub restore: Vec<(Storage, Storage)>,
 }
 
 #[derive(Clone)]
@@ -140,14 +167,20 @@ impl AppSession {
             Contents::Unreadable { html } => (Storage::new(), true, html),
             Contents::Page => (Storage::new(), false, text),
         };
+        let restored = !options.restore.is_empty() && !unreadable;
+        let (page, lost) = if restored { merge_kept(&server, &options.restore) } else { (server.clone(), Vec::new()) };
         let state = State {
             html,
             etag: options.file.etag,
             base: server.clone(),
-            page: server.clone(),
+            page,
             server,
             unconfirmed: Vec::new(),
             can_edit: true,
+            could_edit: false,
+            document: String::new(),
+            refused: None,
+            left: None,
             busy: false,
             syncs: 0,
             page_gen: 0,
@@ -173,6 +206,8 @@ impl AppSession {
             poll: options.poll.unwrap_or(Duration::from_millis(1000)),
             scope: TaskScope::new(),
             busy: watch::channel(false).0,
+            restored,
+            lost,
             state: Mutex::new(state),
         }))
     }
@@ -183,6 +218,9 @@ impl AppSession {
             let mut state = self.0.lock();
             if state.gone {
                 return;
+            }
+            if state.page_stale {
+                state.leave_edit();
             }
             let load = if state.page_stale || (!state.busy && same_live_storage(&state.page, &state.server)) {
                 let server = state.server.clone();
@@ -262,8 +300,8 @@ impl Session for AppSession {
     async fn start(&self) {
         let load = {
             let mut state = self.0.lock();
-            let server = state.server.clone();
-            Inner::load(&mut state, server, None, false)
+            let page = state.page.clone();
+            Inner::load(&mut state, page, None, self.0.restored)
         };
         self.0.show(load);
         {
@@ -297,6 +335,30 @@ impl Session for AppSession {
         }
         inner.sync(false).await;
         inner.when_idle().await;
+    }
+
+    async fn rest(&self) -> Rest {
+        let state = self.0.lock();
+        if state.gone || !(state.can_edit || state.could_edit) {
+            return Rest::Unknown;
+        }
+        if let Some((base, page)) = state.edit() {
+            return Rest::Unsaved(Unsaved::App { base, page });
+        }
+        let unsure = state.unreadable || state.page_stale || state.oversize || state.block_missing || !state.can_edit;
+        if unsure { Rest::Unknown } else { Rest::Saved }
+    }
+
+    fn lost(&self) -> Vec<bool> {
+        self.0.lost.clone()
+    }
+
+    fn document(&self) -> String {
+        self.0.lock().document.clone()
+    }
+
+    fn restored(&self) -> bool {
+        self.0.restored
     }
 
     async fn dispose(&self) {
@@ -346,6 +408,7 @@ impl Inner {
         state.documents += 1;
         state.page = data.clone();
         state.oversize = false;
+        state.refused = None;
         state.page_stale = state.unreadable;
         state.code_changed = false;
         state.reload_pending = keep_base
@@ -471,6 +534,7 @@ impl Inner {
                 }
                 let Some(answer) = answer else { return };
                 if answer == TryLive::Live {
+                    state.leave_edit();
                     state.base = next.clone();
                     state.page = next.clone();
                     state.page_gen += 1;
@@ -515,6 +579,7 @@ impl Inner {
             if moved(&state) {
                 return;
             }
+            state.leave_edit();
             let load = Inner::load(&mut state, next, restore, false);
             self.idle_status(&mut state, "live");
             load
@@ -528,7 +593,7 @@ impl Inner {
             tokio::time::sleep(self.poll).await;
             let unsaved = {
                 let state = self.lock();
-                state.can_edit && !state.unreadable && state.unsaved()
+                (state.can_edit || state.could_edit) && state.unsaved()
             };
             if checked.elapsed() >= HIDDEN_POLL || unsaved || !self.page.hidden().await {
                 return;
@@ -571,6 +636,10 @@ impl Inner {
                 Ok(head) => {
                     state.missing = 0;
                     state.can_edit = head.can_edit;
+                    state.could_edit |= head.can_edit;
+                    if state.document.is_empty() {
+                        state.document = head.file_id;
+                    }
                     if head.etag != state.etag {
                         Some(true)
                     } else if state.can_edit && !state.unreadable && state.unsaved() {
@@ -738,5 +807,121 @@ impl Inner {
             }
         })
         .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dav::{Head, List};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    #[derive(Default)]
+    struct Cloud {
+        checks: AtomicUsize,
+        locked: AtomicBool,
+        refuses: AtomicBool,
+        saved: Mutex<Vec<String>>,
+    }
+
+    impl Cloud {
+        fn has(&self, note: &str) -> bool {
+            self.saved.lock().unwrap().last().is_some_and(|text| text.contains(note))
+        }
+    }
+
+    #[async_trait]
+    impl LiveDav for Cloud {
+        async fn search(&self) -> Result<List, Failure> {
+            unimplemented!()
+        }
+
+        async fn get(&self, _path: &str, _max_bytes: usize) -> Result<LiveFile, Failure> {
+            unimplemented!()
+        }
+
+        async fn head(&self, _path: &str) -> Result<Head, Failure> {
+            self.checks.fetch_add(1, Ordering::SeqCst);
+            Ok(Head { etag: "1".into(), can_edit: !self.locked.load(Ordering::SeqCst), file_id: "7".into() })
+        }
+
+        async fn put(&self, _path: &str, text: &str, _if_match: Option<&str>) -> Result<String, Failure> {
+            if self.refuses.load(Ordering::SeqCst) {
+                return Err(Failure { reason: Reason::Unreachable, message: "offline".into() });
+            }
+            self.saved.lock().unwrap().push(text.to_owned());
+            Ok("1".into())
+        }
+    }
+
+    #[derive(Default)]
+    struct Page {
+        hidden: AtomicBool,
+    }
+
+    #[async_trait]
+    impl AppPage for Page {
+        fn load(&self, _html: &str, _storage: &Storage, _restore: Option<&str>) {}
+
+        async fn dump(&self) -> Option<Storage> {
+            None
+        }
+
+        async fn editing(&self) -> bool {
+            false
+        }
+
+        async fn try_live(&self, _next: &Storage, _previous: &Storage) -> TryLive {
+            TryLive::Reload
+        }
+
+        async fn ui_state(&self) -> Option<String> {
+            None
+        }
+
+        async fn hidden(&self) -> bool {
+            self.hidden.load(Ordering::SeqCst)
+        }
+    }
+
+    fn note(text: &str) -> Storage {
+        [("note".to_owned(), text.to_owned())].into_iter().collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_hidden_page_sends_an_edit_that_waited_at_the_next_normal_check() {
+        let (cloud, page) = (Arc::new(Cloud::default()), Arc::new(Page::default()));
+        let session = AppSession::new(AppSessionOptions {
+            dav: Arc::clone(&cloud) as Arc<dyn LiveDav>,
+            page: Arc::clone(&page) as Arc<dyn AppPage>,
+            path: "a.live".into(),
+            file: LiveFile { etag: "1".into(), bytes: encode_live_app("<p>app</p>", &note("old")).into_bytes() },
+            on_status: Arc::new(|_| {}),
+            poll: None,
+            restore: Vec::new(),
+        });
+        let seconds = |count: u64| tokio::time::sleep(Duration::from_millis(count * 1000 + 100));
+        session.start().await;
+        seconds(2).await;
+        cloud.locked.store(true, Ordering::SeqCst);
+        seconds(2).await;
+        page.hidden.store(true, Ordering::SeqCst);
+        session.storage_changed(note("while-locked"));
+        seconds(2).await;
+        assert!(cloud.saved.lock().unwrap().is_empty());
+        cloud.locked.store(false, Ordering::SeqCst);
+        seconds(2).await;
+        assert!(cloud.has("while-locked"));
+        cloud.refuses.store(true, Ordering::SeqCst);
+        session.storage_changed(note("while-offline"));
+        seconds(2).await;
+        assert!(!cloud.has("while-offline"));
+        cloud.refuses.store(false, Ordering::SeqCst);
+        seconds(2).await;
+        assert!(cloud.has("while-offline"));
+        let before = cloud.checks.load(Ordering::SeqCst);
+        seconds(60).await;
+        assert!(cloud.checks.load(Ordering::SeqCst) - before <= 4, "a hidden page without an edit asks less often");
+        session.dispose().await;
     }
 }
