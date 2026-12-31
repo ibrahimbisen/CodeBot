@@ -3,7 +3,7 @@ import type { TeamProtocolV2Json } from "./webrtc-framing";
 
 export const CONVERSATION_CHANGES_CAPABILITY = "conversation-changes-v1";
 const CONVERSATION_CHANGES_EVENT = "conversation-changes";
-const AGENT_LIST_EVENT = "agents-changed";
+const AGENT_LIST_EVENT = "bots-changed";
 const RECEIVED_CHATS_LIMIT = 64;
 
 export type ReceivedConversation =
@@ -64,7 +64,7 @@ function withList(
   event: { [key: string]: TeamProtocolV2Json },
   list: readonly TeamProtocolV2Json[],
 ): TeamProtocolV2Json | null {
-  if (event.type === AGENT_LIST_EVENT) return Array.isArray(event.agents) ? { ...event, agents: [...list] } : null;
+  if (event.type === AGENT_LIST_EVENT) return Array.isArray(event.bots) ? { ...event, bots: [...list] } : null;
   const { snapshot } = event;
   if (!isDynamicRecord(snapshot) || !Array.isArray(snapshot.messages)) return null;
   return { ...event, snapshot: { ...snapshot, messages: [...list] } };

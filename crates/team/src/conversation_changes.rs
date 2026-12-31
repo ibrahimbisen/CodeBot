@@ -7,7 +7,7 @@ use crate::js::stringify;
 
 pub const CONVERSATION_CHANGES_CAPABILITY: &str = "conversation-changes-v1";
 pub const CONVERSATION_CHANGES_EVENT: &str = "conversation-changes";
-const AGENT_LIST_EVENT: &str = "agents-changed";
+const AGENT_LIST_EVENT: &str = "bots-changed";
 
 const SENT_CHATS_LIMIT: usize = 48;
 const SENT_BYTES_LIMIT: usize = 8 * 1024 * 1024;
@@ -54,13 +54,13 @@ pub fn carries_conversation(event: &Value) -> bool {
 }
 
 fn list_of(event: &Value) -> Option<&Vec<Value>> {
-    let owner = if event.get("type")? == AGENT_LIST_EVENT { event.get("agents") } else { event.get("snapshot")?.get("messages") };
+    let owner = if event.get("type")? == AGENT_LIST_EVENT { event.get("bots") } else { event.get("snapshot")?.get("messages") };
     owner?.as_array()
 }
 
 fn list_mut(event: &mut Value) -> Option<&mut Value> {
     if event.get("type")? == AGENT_LIST_EVENT {
-        event.get_mut("agents")
+        event.get_mut("bots")
     } else {
         event.get_mut("snapshot")?.get_mut("messages")
     }
@@ -217,7 +217,7 @@ mod tests {
     }
 
     fn conversation(agent: &str, revision: usize, messages: Vec<Value>) -> Value {
-        json!({ "type": "conversation", "snapshot": { "agentId": agent, "threadId": "th1", "activeTurnId": null,
+        json!({ "type": "conversation", "snapshot": { "botId": agent, "threadId": "th1", "activeTurnId": null,
             "revision": revision, "messages": messages } })
     }
 
@@ -271,7 +271,7 @@ mod tests {
                 let preview = if id == 7 { preview } else { "old" };
                 json!({ "id": format!("a{id}"), "name": "Agent", "preview": preview, "instructions": "x".repeat(1_400) })
             };
-            json!({ "type": "agents-changed", "agents": (0..30).map(agent).collect::<Vec<_>>() })
+            json!({ "type": "bots-changed", "bots": (0..30).map(agent).collect::<Vec<_>>() })
         };
         let mut sizes = Vec::new();
         for event in [list("one"), list("two"), list("two")] {
@@ -302,8 +302,8 @@ mod tests {
         let mut sent = SentConversations::default();
         let mut received = ReceivedConversations::default();
         let agent = |id: &str| json!({ "id": id, "preview": format!("text of {id}") });
-        let all = json!({ "type": "agents-changed", "agents": [agent("a"), agent("secret"), agent("b")] });
-        let fewer = json!({ "type": "agents-changed", "agents": [agent("a"), agent("b")] });
+        let all = json!({ "type": "bots-changed", "bots": [agent("a"), agent("secret"), agent("b")] });
+        let fewer = json!({ "type": "bots-changed", "bots": [agent("a"), agent("b")] });
         assert_eq!(received.read(&changes(&mut sent, &all)), Received::Event(all.clone()));
         let change = changes(&mut sent, &fewer);
         assert!(!stringify(&change).contains("secret"));

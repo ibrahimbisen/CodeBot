@@ -3,7 +3,7 @@
     "event": {
       "type": "conversation",
       "snapshot": {
-        "agentId": "a1",
+        "botId": "a1",
         "threadId": "th-a1",
         "activeTurnId": null,
         "revision": 1,
@@ -13,6 +13,7 @@
             "turnId": "t1",
             "author": "assistant",
             "text": "Hello",
+            "createdAt": "2026-12-30T10:00:00.000Z",
             "status": "completed"
           },
           {
@@ -20,6 +21,7 @@
             "turnId": "t1",
             "author": "assistant",
             "text": "Grüße 👋 \"quoted\"\nline",
+            "createdAt": "2026-12-30T10:00:00.000Z",
             "status": "completed"
           },
           {
@@ -27,6 +29,7 @@
             "turnId": "t1",
             "author": "assistant",
             "text": "Three",
+            "createdAt": "2026-12-30T10:00:00.000Z",
             "status": "completed"
           }
         ]
@@ -35,11 +38,11 @@
     "changes": {
       "type": "conversation-changes",
       "base": null,
-      "state": "9a519db2c0c7a8d9fa77115d71c7a1f4",
+      "state": "e188f2f6cbac0fad0b94c47cfc65fb04",
       "event": {
         "type": "conversation",
         "snapshot": {
-          "agentId": "a1",
+          "botId": "a1",
           "threadId": "th-a1",
           "activeTurnId": null,
           "revision": 1,
@@ -52,6 +55,7 @@
           "turnId": "t1",
           "author": "assistant",
           "text": "Hello",
+          "createdAt": "2026-12-30T10:00:00.000Z",
           "status": "completed"
         },
         {
@@ -59,6 +63,7 @@
           "turnId": "t1",
           "author": "assistant",
           "text": "Grüße 👋 \"quoted\"\nline",
+          "createdAt": "2026-12-30T10:00:00.000Z",
           "status": "completed"
         },
         {
@@ -66,6 +71,7 @@
           "turnId": "t1",
           "author": "assistant",
           "text": "Three",
+          "createdAt": "2026-12-30T10:00:00.000Z",
           "status": "completed"
         }
       ]
@@ -75,7 +81,7 @@
     "event": {
       "type": "conversation",
       "snapshot": {
-        "agentId": "a1",
+        "botId": "a1",
         "threadId": "th-a1",
         "activeTurnId": null,
         "revision": 2,
@@ -85,6 +91,7 @@
             "turnId": "t1",
             "author": "assistant",
             "text": "Grüße 👋 \"quoted\"\nline",
+            "createdAt": "2026-12-30T10:00:00.000Z",
             "status": "completed"
           },
           {
@@ -92,6 +99,7 @@
             "turnId": "t1",
             "author": "assistant",
             "text": "Three",
+            "createdAt": "2026-12-30T10:00:00.000Z",
             "status": "completed"
           },
           {
@@ -99,6 +107,7 @@
             "turnId": "t1",
             "author": "assistant",
             "text": "Four",
+            "createdAt": "2026-12-30T10:00:00.000Z",
             "status": "completed"
           }
         ]
@@ -106,12 +115,12 @@
     },
     "changes": {
       "type": "conversation-changes",
-      "base": "9a519db2c0c7a8d9fa77115d71c7a1f4",
-      "state": "81e283741ccdb2fd44485eb3a1a172d0",
+      "base": "e188f2f6cbac0fad0b94c47cfc65fb04",
+      "state": "375cd779d9af534dff4b4c20f2f3fe26",
       "event": {
         "type": "conversation",
         "snapshot": {
-          "agentId": "a1",
+          "botId": "a1",
           "threadId": "th-a1",
           "activeTurnId": null,
           "revision": 2,
@@ -128,6 +137,7 @@
           "turnId": "t1",
           "author": "assistant",
           "text": "Four",
+          "createdAt": "2026-12-30T10:00:00.000Z",
           "status": "completed"
         }
       ]
@@ -137,7 +147,7 @@
     "event": {
       "type": "conversation",
       "snapshot": {
-        "agentId": "a2",
+        "botId": "a2",
         "threadId": "th-a2",
         "activeTurnId": null,
         "revision": 1,
@@ -147,6 +157,7 @@
             "turnId": "t1",
             "author": "assistant",
             "text": "Hello",
+            "createdAt": "2026-12-30T10:00:00.000Z",
             "status": "completed"
           }
         ]
@@ -155,11 +166,11 @@
     "changes": {
       "type": "conversation-changes",
       "base": null,
-      "state": "e0a008ad2c6184c13c8d5f5591c8f469",
+      "state": "a7c3dda514957be395a9056e638ed65a",
       "event": {
         "type": "conversation",
         "snapshot": {
-          "agentId": "a2",
+          "botId": "a2",
           "threadId": "th-a2",
           "activeTurnId": null,
           "revision": 1,
@@ -172,6 +183,7 @@
           "turnId": "t1",
           "author": "assistant",
           "text": "Hello",
+          "createdAt": "2026-12-30T10:00:00.000Z",
           "status": "completed"
         }
       ]
@@ -181,7 +193,7 @@
     "event": {
       "type": "conversation",
       "snapshot": {
-        "agentId": "a1",
+        "botId": "a1",
         "threadId": "th-a1",
         "activeTurnId": null,
         "revision": 3,
@@ -191,6 +203,7 @@
             "turnId": "t1",
             "author": "assistant",
             "text": "Grüße 👋 \"quoted\"\nline",
+            "createdAt": "2026-12-30T10:00:00.000Z",
             "status": "completed"
           },
           {
@@ -198,6 +211,7 @@
             "turnId": "t1",
             "author": "assistant",
             "text": "Three, changed",
+            "createdAt": "2026-12-30T10:00:00.000Z",
             "status": "completed"
           },
           {
@@ -205,6 +219,7 @@
             "turnId": "t1",
             "author": "assistant",
             "text": "Four",
+            "createdAt": "2026-12-30T10:00:00.000Z",
             "status": "completed"
           }
         ]
@@ -212,12 +227,12 @@
     },
     "changes": {
       "type": "conversation-changes",
-      "base": "81e283741ccdb2fd44485eb3a1a172d0",
-      "state": "53d66156da28e42cd553831efbe25656",
+      "base": "375cd779d9af534dff4b4c20f2f3fe26",
+      "state": "c2885eda37a4b8fb74472440140e01e0",
       "event": {
         "type": "conversation",
         "snapshot": {
-          "agentId": "a1",
+          "botId": "a1",
           "threadId": "th-a1",
           "activeTurnId": null,
           "revision": 3,
@@ -234,6 +249,7 @@
           "turnId": "t1",
           "author": "assistant",
           "text": "Three, changed",
+          "createdAt": "2026-12-30T10:00:00.000Z",
           "status": "completed"
         },
         [
@@ -245,38 +261,86 @@
   },
   {
     "event": {
-      "type": "agents-changed",
-      "agents": [
+      "type": "bots-changed",
+      "bots": [
         {
           "id": "a1",
+          "provider": "codex",
           "name": "A1",
-          "preview": "x"
+          "title": "Helper",
+          "description": "",
+          "notifications": true,
+          "model": "gpt-5.1",
+          "reasoningEffort": "high",
+          "threadId": "th-a1",
+          "workspacePath": "/w",
+          "preview": "x",
+          "updatedAt": "2026-12-30T10:00:00.000Z",
+          "avatarSeed": "seed:1",
+          "avatarHue": 30,
+          "avatarUrl": null
         },
         {
           "id": "a2",
+          "provider": "codex",
           "name": "A2",
-          "preview": "y"
+          "title": "Helper",
+          "description": "",
+          "notifications": true,
+          "model": "gpt-5.1",
+          "reasoningEffort": "high",
+          "threadId": "th-a2",
+          "workspacePath": "/w",
+          "preview": "y",
+          "updatedAt": "2026-12-30T10:00:00.000Z",
+          "avatarSeed": "seed:1",
+          "avatarHue": 30,
+          "avatarUrl": null
         }
       ]
     },
     "changes": {
       "type": "conversation-changes",
       "base": null,
-      "state": "b76a1148d69695b16a0878420595699c",
+      "state": "68633caf7b84ff5b6ebe4839675777a6",
       "event": {
-        "type": "agents-changed",
-        "agents": []
+        "type": "bots-changed",
+        "bots": []
       },
       "messages": [
         {
           "id": "a1",
+          "provider": "codex",
           "name": "A1",
-          "preview": "x"
+          "title": "Helper",
+          "description": "",
+          "notifications": true,
+          "model": "gpt-5.1",
+          "reasoningEffort": "high",
+          "threadId": "th-a1",
+          "workspacePath": "/w",
+          "preview": "x",
+          "updatedAt": "2026-12-30T10:00:00.000Z",
+          "avatarSeed": "seed:1",
+          "avatarHue": 30,
+          "avatarUrl": null
         },
         {
           "id": "a2",
+          "provider": "codex",
           "name": "A2",
-          "preview": "y"
+          "title": "Helper",
+          "description": "",
+          "notifications": true,
+          "model": "gpt-5.1",
+          "reasoningEffort": "high",
+          "threadId": "th-a2",
+          "workspacePath": "/w",
+          "preview": "y",
+          "updatedAt": "2026-12-30T10:00:00.000Z",
+          "avatarSeed": "seed:1",
+          "avatarHue": 30,
+          "avatarUrl": null
         }
       ]
     }
@@ -287,12 +351,16 @@
       "taskId": "task-1",
       "snapshot": {
         "agentId": "a1",
+        "threadId": "th-task-1",
+        "activeTurnId": null,
+        "revision": 1,
         "messages": [
           {
             "id": "m1",
             "turnId": "t1",
             "author": "assistant",
             "text": "Hello",
+            "createdAt": "2026-12-30T10:00:00.000Z",
             "status": "completed"
           },
           {
@@ -300,6 +368,7 @@
             "turnId": "t1",
             "author": "assistant",
             "text": "Grüße 👋 \"quoted\"\nline",
+            "createdAt": "2026-12-30T10:00:00.000Z",
             "status": "completed"
           }
         ]
@@ -308,12 +377,15 @@
     "changes": {
       "type": "conversation-changes",
       "base": null,
-      "state": "c2ff1483bbfc767f9c05aa64c1ae5292",
+      "state": "6f0634f863dadf1482cd0f6d3d39833b",
       "event": {
         "type": "agent-task-conversation",
         "taskId": "task-1",
         "snapshot": {
           "agentId": "a1",
+          "threadId": "th-task-1",
+          "activeTurnId": null,
+          "revision": 1,
           "messages": []
         }
       },
@@ -323,6 +395,7 @@
           "turnId": "t1",
           "author": "assistant",
           "text": "Hello",
+          "createdAt": "2026-12-30T10:00:00.000Z",
           "status": "completed"
         },
         {
@@ -330,6 +403,7 @@
           "turnId": "t1",
           "author": "assistant",
           "text": "Grüße 👋 \"quoted\"\nline",
+          "createdAt": "2026-12-30T10:00:00.000Z",
           "status": "completed"
         }
       ]
@@ -337,33 +411,69 @@
   },
   {
     "event": {
-      "type": "agents-changed",
-      "agents": [
+      "type": "bots-changed",
+      "bots": [
         {
           "id": "a1",
+          "provider": "codex",
           "name": "A1",
-          "preview": "new"
+          "title": "Helper",
+          "description": "",
+          "notifications": true,
+          "model": "gpt-5.1",
+          "reasoningEffort": "high",
+          "threadId": "th-a1",
+          "workspacePath": "/w",
+          "preview": "new",
+          "updatedAt": "2026-12-30T10:00:00.000Z",
+          "avatarSeed": "seed:1",
+          "avatarHue": 30,
+          "avatarUrl": null
         },
         {
           "id": "a2",
+          "provider": "codex",
           "name": "A2",
-          "preview": "y"
+          "title": "Helper",
+          "description": "",
+          "notifications": true,
+          "model": "gpt-5.1",
+          "reasoningEffort": "high",
+          "threadId": "th-a2",
+          "workspacePath": "/w",
+          "preview": "y",
+          "updatedAt": "2026-12-30T10:00:00.000Z",
+          "avatarSeed": "seed:1",
+          "avatarHue": 30,
+          "avatarUrl": null
         }
       ]
     },
     "changes": {
       "type": "conversation-changes",
-      "base": "b76a1148d69695b16a0878420595699c",
-      "state": "72c5fe8048812d5eb861be0e1409cecb",
+      "base": "68633caf7b84ff5b6ebe4839675777a6",
+      "state": "e35d8e127e5e5a43b26fe5cae5354b66",
       "event": {
-        "type": "agents-changed",
-        "agents": []
+        "type": "bots-changed",
+        "bots": []
       },
       "messages": [
         {
           "id": "a1",
+          "provider": "codex",
           "name": "A1",
-          "preview": "new"
+          "title": "Helper",
+          "description": "",
+          "notifications": true,
+          "model": "gpt-5.1",
+          "reasoningEffort": "high",
+          "threadId": "th-a1",
+          "workspacePath": "/w",
+          "preview": "new",
+          "updatedAt": "2026-12-30T10:00:00.000Z",
+          "avatarSeed": "seed:1",
+          "avatarHue": 30,
+          "avatarUrl": null
         },
         [
           1,
@@ -376,7 +486,7 @@
     "event": {
       "type": "conversation",
       "snapshot": {
-        "agentId": "a1",
+        "botId": "a1",
         "threadId": "th-a1",
         "activeTurnId": null,
         "revision": 4,
@@ -386,6 +496,7 @@
             "turnId": "t1",
             "author": "assistant",
             "text": "Four",
+            "createdAt": "2026-12-30T10:00:00.000Z",
             "status": "completed"
           },
           {
@@ -393,6 +504,7 @@
             "turnId": "t1",
             "author": "assistant",
             "text": "Grüße 👋 \"quoted\"\nline",
+            "createdAt": "2026-12-30T10:00:00.000Z",
             "status": "completed"
           }
         ]
@@ -400,12 +512,12 @@
     },
     "changes": {
       "type": "conversation-changes",
-      "base": "53d66156da28e42cd553831efbe25656",
-      "state": "024d35396312bba5261b78747d98c721",
+      "base": "c2885eda37a4b8fb74472440140e01e0",
+      "state": "642559a5405acdd06299caedb22775a0",
       "event": {
         "type": "conversation",
         "snapshot": {
-          "agentId": "a1",
+          "botId": "a1",
           "threadId": "th-a1",
           "activeTurnId": null,
           "revision": 4,
@@ -430,12 +542,16 @@
       "taskId": "task-1",
       "snapshot": {
         "agentId": "a1",
+        "threadId": "th-task-1",
+        "activeTurnId": null,
+        "revision": 2,
         "messages": [
           {
             "id": "m2",
             "turnId": "t1",
             "author": "assistant",
             "text": "Grüße 👋 \"quoted\"\nline",
+            "createdAt": "2026-12-30T10:00:00.000Z",
             "status": "completed"
           }
         ]
@@ -443,13 +559,16 @@
     },
     "changes": {
       "type": "conversation-changes",
-      "base": "c2ff1483bbfc767f9c05aa64c1ae5292",
-      "state": "480c3213cfbedcf43fa43876a8e83a79",
+      "base": "6f0634f863dadf1482cd0f6d3d39833b",
+      "state": "ae16931211cc3807aaf9213e8413f9c3",
       "event": {
         "type": "agent-task-conversation",
         "taskId": "task-1",
         "snapshot": {
           "agentId": "a1",
+          "threadId": "th-task-1",
+          "activeTurnId": null,
+          "revision": 2,
           "messages": []
         }
       },
@@ -465,7 +584,7 @@
     "event": {
       "type": "conversation",
       "snapshot": {
-        "agentId": "a1",
+        "botId": "a1",
         "threadId": "th-a1",
         "activeTurnId": null,
         "revision": 5,
@@ -474,12 +593,12 @@
     },
     "changes": {
       "type": "conversation-changes",
-      "base": "024d35396312bba5261b78747d98c721",
-      "state": "2a805c9cc0640d539b1d75596c1c5c71",
+      "base": "642559a5405acdd06299caedb22775a0",
+      "state": "42a772a5525bdd4b896f11aab83b0d04",
       "event": {
         "type": "conversation",
         "snapshot": {
-          "agentId": "a1",
+          "botId": "a1",
           "threadId": "th-a1",
           "activeTurnId": null,
           "revision": 5,
@@ -493,7 +612,7 @@
     "event": {
       "type": "conversation",
       "snapshot": {
-        "agentId": "a1",
+        "botId": "a1",
         "threadId": "th-a1",
         "activeTurnId": null,
         "revision": 6,
@@ -503,6 +622,7 @@
             "turnId": "t1",
             "author": "assistant",
             "text": "Hello",
+            "createdAt": "2026-12-30T10:00:00.000Z",
             "status": "completed"
           }
         ]
@@ -510,12 +630,12 @@
     },
     "changes": {
       "type": "conversation-changes",
-      "base": "2a805c9cc0640d539b1d75596c1c5c71",
-      "state": "0b6558d020d54233dacec5e4f0b3acdf",
+      "base": "42a772a5525bdd4b896f11aab83b0d04",
+      "state": "182e20f8c01f1fd76484a7b5e13895c7",
       "event": {
         "type": "conversation",
         "snapshot": {
-          "agentId": "a1",
+          "botId": "a1",
           "threadId": "th-a1",
           "activeTurnId": null,
           "revision": 6,
@@ -528,6 +648,7 @@
           "turnId": "t1",
           "author": "assistant",
           "text": "Hello",
+          "createdAt": "2026-12-30T10:00:00.000Z",
           "status": "completed"
         }
       ]

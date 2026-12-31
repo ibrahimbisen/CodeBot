@@ -1249,6 +1249,29 @@ mod tests {
     }
 
     #[test]
+    fn the_shared_example_of_changed_lists_is_what_the_host_sends() {
+        use codebot_team::event_adapter::decode_current_event;
+        use codebot_team::v1_http::events::EventDecode;
+        let example = include_str!("../../team/tests/fixtures/conversation-changes.json");
+        let example: Vec<Value> = serde_json::from_str(example).unwrap();
+        let mut sent = SentConversations::default();
+        let mut kinds = HashSet::new();
+        for step in &example {
+            let wire = &step["event"];
+            let event = match decode_current_event(Version::V8, wire).unwrap() {
+                EventDecode::Known(event) => event,
+                _ => wire.clone(),
+            };
+            let text = encode_for(&event, &capabilities(&["open-providers-v1", TASKS_CAPABILITY])).expect("an event");
+            assert_eq!(text, codebot_team::js::stringify(wire));
+            let list = ListEvent::of(serde_json::from_str(&text).unwrap()).expect("an event with a list");
+            assert_eq!(sent.changes(&list), step["changes"]);
+            kinds.insert(event["type"].as_str().unwrap_or_default().to_string());
+        }
+        assert_eq!(kinds, capabilities(&["conversation", "agent-task-conversation", "agents-changed"]));
+    }
+
+    #[test]
     fn a_joined_computer_that_reads_the_vault_hears_its_changes() {
         let changed = json!({ "type": "vault-changed" });
         assert_eq!(sent(&changed, &["vault-v1"]), Some(changed.clone()));

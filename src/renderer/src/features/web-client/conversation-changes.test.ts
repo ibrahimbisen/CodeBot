@@ -10,7 +10,7 @@ function message(id: string): TeamProtocolV2Json {
 }
 
 function conversation(revision: number, messages: TeamProtocolV2Json[]): TeamProtocolV2Json {
-  return { type: "conversation", snapshot: { agentId: "a1", threadId: "t1", revision, messages } };
+  return { type: "conversation", snapshot: { botId: "a1", threadId: "t1", revision, messages } };
 }
 
 function changes(
@@ -42,7 +42,7 @@ it("puts the whole chat together from the changes", () => {
 
 it("puts the agent list together from the changes", () => {
   const received = new ReceivedConversations();
-  const list = (agents: TeamProtocolV2Json[]): TeamProtocolV2Json => ({ type: "agents-changed", agents });
+  const list = (agents: TeamProtocolV2Json[]): TeamProtocolV2Json => ({ type: "bots-changed", bots: agents });
   received.read(changes(null, "s1", list([]), [message("1"), message("2")]));
   expect(received.read(changes("s1", "s2", list([]), [[0, 1], message("new")]))).toEqual({
     status: "event",

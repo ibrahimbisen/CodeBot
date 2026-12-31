@@ -384,7 +384,7 @@ Capabilities describe additive behavior. The client sends its capability list wh
 
 The optional `conversation-changes-v1` capability (protocol 10) adds no route, so a host does not
 advertise it. A client that declares it gets `conversation-changes` in place of `conversation`,
-`agent-task-conversation` and `agents-changed`. The event has `state` (the name of this state), `base`
+`agent-task-conversation` and `bots-changed` (the agent list). The event has `state` (the name of this state), `base`
 (the name of the state that it changes, or `null` for a whole list), `event` (the original event with an
 empty list), `messages` (the new list: an object is a new item, `[from, count]` is a range of the base
 list) and an optional `forget` (states that the host does not use again). The states belong to one
