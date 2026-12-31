@@ -151,6 +151,7 @@ function createTasksVoice(controls: TasksVoiceControls): TasksVoiceAdapter {
     clearConversationError: () => {},
     setConversationError: (_target, message) => showError(message),
     viewIsMounted: () => mounted,
+    draftIsOpen: (recorded) => recorded.serverId === controls.serverId(),
     hooks: {
       saveEdit: async () => false,
       submit: async (override) => controls.start(override?.text ?? controls.draft()),

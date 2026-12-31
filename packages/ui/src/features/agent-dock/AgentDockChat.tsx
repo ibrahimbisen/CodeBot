@@ -84,6 +84,11 @@ export interface AgentDockChatAnswers {
   usageLimitWait: (limit: AgentDockUsageLimit) => void;
 }
 
+export interface AgentDockKeptRecording {
+  onRetry: () => void;
+  onDiscard: () => void;
+}
+
 export interface AgentDockChatVoice {
   phase: VoicePhase;
   levels: readonly number[];
@@ -95,6 +100,7 @@ export interface AgentDockChatVoice {
   onCancel: () => void;
   onFinish: () => void;
   onSend: () => void;
+  kept: AgentDockKeptRecording | undefined;
 }
 
 /** The text of a message without the names of its pictures: a picture shows once, as its thumbnail. */
@@ -752,6 +758,19 @@ export function AgentDockChat(props: {
         )}
       </Show>
       <Show when={props.error}>{(error) => <p class="agent-dock-error">{error()}</p>}</Show>
+      <Show when={props.voice?.kept}>
+        {(kept) => (
+          <div class="agent-dock-wait" role="status">
+            <span class="agent-dock-wait-title">{t("composer.voice.kept")}</span>
+            <Button variant="ghost" size="sm" onClick={() => kept().onDiscard()}>
+              {t("composer.voice.discard")}
+            </Button>
+            <Button variant="secondary" size="sm" disabled={voicePhase() !== "idle"} onClick={() => kept().onRetry()}>
+              {t("common.tryAgain")}
+            </Button>
+          </div>
+        )}
+      </Show>
 
       <div class="composer-wrap agent-dock-composer-wrap">
         <form
