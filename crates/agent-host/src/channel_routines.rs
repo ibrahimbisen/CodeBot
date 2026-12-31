@@ -390,25 +390,29 @@ fn made_long_ago(run: &Value) -> bool {
 /// `resumePendingRuns()`: runs that had no request when the app stopped go into their channels.
 pub async fn resume_pending_runs(host: &Arc<AgentHost>) -> AgentResult<()> {
     for run in routines(host, |store| store.queued_runs())? {
-        let channel_id = text(&run, "ownerId").to_owned();
-        if requested(host, &channel_id, &run)? {
-            continue;
-        }
-        let excluded = store(host).archived_ids()?.contains(&channel_id);
-        if excluded || !store(host).exists(&channel_id)? {
-            settle(host, &run, "cancelled", None)?;
-            continue;
-        }
-        if handle(&run).is_some() && made_long_ago(&run) {
-            settle(host, &run, "failed", Some(&crate::texts::text("error.backend.channelStartTooLate")))?;
-            changed(host, &channel_id);
-            continue;
-        }
-        if let Err(error) = issue_run(host, &run).await {
-            tracing::warn!(error = %error.message, "A pending channel routine run could not be queued again.");
+        if let Err(error) = resume_run(host, &run).await {
+            tracing::warn!(run_id = text(&run, "id"), error = %error.message, "A pending channel routine run could not be queued again.");
         }
     }
     Ok(())
+}
+
+async fn resume_run(host: &Arc<AgentHost>, run: &Value) -> AgentResult<()> {
+    let channel_id = text(run, "ownerId").to_owned();
+    if requested(host, &channel_id, run)? {
+        return Ok(());
+    }
+    let excluded = store(host).archived_ids()?.contains(&channel_id);
+    if excluded || !store(host).exists(&channel_id)? {
+        settle(host, run, "cancelled", None)?;
+        return Ok(());
+    }
+    if handle(run).is_some() && made_long_ago(run) {
+        settle(host, run, "failed", Some(&crate::texts::text("error.backend.channelStartTooLate")))?;
+        changed(host, &channel_id);
+        return Ok(());
+    }
+    issue_run(host, run).await.map(|_| ())
 }
 
 /// `skipMissed(now, held)` of the channel routines at the start. `held` is the window of an update restart.

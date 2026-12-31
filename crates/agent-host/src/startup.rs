@@ -147,6 +147,7 @@ pub async fn initialize(host: &Arc<AgentHost>) -> AgentResult<()> {
         tracing::warn!(error = %error.message, "The pending channel routine runs could not be resumed.");
     }
     crate::channel_routines::reconcile_all(host);
+    crate::channels::returns::send_late(host);
     // `routineFlowRuntime.sweep()`: the answers of the runs that ended when the app stopped.
     host.spawn(crate::routine_flows::sweep);
     if let Some(timer) = host.routine_timer() {

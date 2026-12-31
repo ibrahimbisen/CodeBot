@@ -839,10 +839,23 @@ async fn a_channel_result_that_could_not_be_saved_is_sent_again_once() {
     assert!(turns_with_any(&factory.log, returned).is_empty(), "the result could not be saved");
 
     host.with_db(|db| db.connection().execute_batch("DROP TRIGGER full_disk")).expect("the database").expect("space again");
-    for _ in 0..2 {
-        host.run(|host| async move { codebot_agent_host::channels::returns::reconcile(&host, "c1") }).await.expect("the host runs");
-    }
+    let restart = |host: Arc<AgentHost>| async move {
+        codebot_agent_host::channels::returns::restore(&host).expect("the results are read");
+        codebot_agent_host::channels::returns::send_late(&host);
+        codebot_agent_host::channels::returns::send_late(&host);
+    };
+    host.run(restart).await.expect("the host runs");
     until("the asking agent gets the result", || !turns_with_any(&factory.log, returned).is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    let forget = |host: Arc<AgentHost>| async move {
+        host.mailbox().with(|mailbox| {
+            for key in mailbox.idempotency_keys().into_iter().filter(|key| key.starts_with("channel-request-result:")) {
+                mailbox.forget_idempotency_key(&key);
+            }
+        });
+    };
+    host.run(forget).await.expect("the host runs");
+    host.run(restart).await.expect("the host runs");
     tokio::time::sleep(Duration::from_millis(1000)).await;
     assert_eq!(turns_with_any(&factory.log, returned).len(), 1, "the result came more than once");
 }

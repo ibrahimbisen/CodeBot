@@ -7,7 +7,8 @@ use crate::tools::channel_agent::HANDOFF_AUTHOR_PREFIX;
 use crate::tools::host_env::HostEnv;
 use codebot_runtime::js_text::js_trim;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -16,7 +17,8 @@ const RETURNED_STATES: [&str; 4] = ["completed", "failed", "cancelled", "paused"
 const RECENT_MESSAGES: i64 = 400;
 const ERROR_CHARACTERS: usize = 2_000;
 const ANSWER_CHARACTERS: usize = 90_000;
-const RETRY: Duration = Duration::from_secs(30);
+const RETRY_AFTER_SECONDS: [u64; 10] = [30, 60, 120, 240, 480, 960, 1_800, 3_600, 7_200, 14_400];
+const DONE_FILE: &str = "codebot-channel-results-v1.json";
 
 #[derive(Default)]
 pub struct ReturnState(Mutex<Returned>);
@@ -26,7 +28,9 @@ struct Returned {
     restored: bool,
     handled: HashSet<String>,
     noted: HashSet<String>,
-    retrying: HashSet<String>,
+    done: HashSet<String>,
+    retrying: HashMap<String, String>,
+    late: Vec<String>,
 }
 
 impl ReturnState {
@@ -46,18 +50,51 @@ fn s<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
 
+fn done_file(host: &AgentHost) -> PathBuf {
+    host.user_data().join(DONE_FILE)
+}
+
+fn read_done(host: &AgentHost) -> Option<HashSet<String>> {
+    let text = std::fs::read_to_string(done_file(host)).ok()?;
+    let file: Value = serde_json::from_str(&text).ok()?;
+    Some(file["done"].as_array()?.iter().filter_map(Value::as_str).map(str::to_string).collect())
+}
+
+fn save_done(host: &AgentHost, done: &HashSet<String>) {
+    let mut keys: Vec<&String> = done.iter().collect();
+    keys.sort();
+    if let Err(error) = codebot_services::fsutil::write_atomically(&done_file(host), &json!({ "version": 1, "done": keys }).to_string(), true) {
+        tracing::warn!(%error, "The list of sent channel results was not saved.");
+    }
+}
+
 pub fn restore(host: &Arc<AgentHost>) -> AgentResult<()> {
     let channels = store(host);
-    let mut handled = HashSet::new();
-    let mut noted = HashSet::new();
+    let saved = read_done(host);
+    let mut state = Returned { restored: true, ..Returned::default() };
     for channel_id in channels.ids()? {
         for task in channels.tasks(&channel_id)?.iter().filter(|task| returned(task)) {
-            handled.insert(return_key(task));
-            noted.insert(s(task, "id").to_string());
+            let key = return_key(task);
+            let sent = saved.as_ref().is_none_or(|saved| saved.contains(&key)) || host.mailbox().with(|mailbox| mailbox.receipt_for_key(&key))?.is_some();
+            if sent {
+                state.handled.insert(key.clone());
+                state.noted.insert(s(task, "id").to_string());
+                state.done.insert(key);
+            } else if !state.late.contains(&channel_id) {
+                state.late.push(channel_id.clone());
+            }
         }
     }
-    *host.channels().returns.lock() = Returned { restored: true, handled, noted, retrying: HashSet::new() };
+    save_done(host, &state.done);
+    *host.channels().returns.lock() = state;
     Ok(())
+}
+
+pub fn send_late(host: &Arc<AgentHost>) {
+    let late = std::mem::take(&mut host.channels().returns.lock().late);
+    for channel_id in late {
+        reconcile(host, &channel_id);
+    }
 }
 
 pub fn reconcile(host: &Arc<AgentHost>, channel_id: &str) {
@@ -67,25 +104,40 @@ pub fn reconcile(host: &Arc<AgentHost>, channel_id: &str) {
     let channel_id = channel_id.to_string();
     host.spawn(move |host| async move {
         let Err(error) = return_results(&host, &channel_id).await else { return };
-        report(&host, &error);
-        if !host.channels().returns.lock().retrying.insert(channel_id.clone()) {
+        let known = host.channels().returns.lock().retrying.insert(channel_id.clone(), error.clone());
+        if known.as_ref() != Some(&error) {
+            report(&host, &error);
+        }
+        if known.is_some() {
             return;
         }
-        loop {
-            tokio::time::sleep(RETRY).await;
-            match return_results(&host, &channel_id).await {
-                Ok(()) => break,
-                Err(error) => tracing::warn!(%error, "A channel result is not sent yet."),
-            }
-        }
+        let sent = retry(&host, &channel_id).await;
         host.channels().returns.lock().retrying.remove(&channel_id);
+        if sent {
+            tracing::info!(channel_id, "The waiting channel results are sent.");
+        } else {
+            tracing::warn!(channel_id, "A channel result could not be sent. The next change in the channel or the next start tries again.");
+        }
     });
+}
+
+async fn retry(host: &Arc<AgentHost>, channel_id: &str) -> bool {
+    for seconds in RETRY_AFTER_SECONDS {
+        tokio::time::sleep(Duration::from_secs(seconds)).await;
+        let Err(error) = return_results(host, channel_id).await else { return true };
+        let known = host.channels().returns.lock().retrying.insert(channel_id.to_string(), error.clone());
+        if known.as_ref() != Some(&error) {
+            tracing::warn!(channel_id, %error, "A channel result is not sent yet.");
+        }
+    }
+    false
 }
 
 async fn return_results(host: &Arc<AgentHost>, channel_id: &str) -> Result<(), String> {
     let channels = store(host);
     let tasks = channels.exists(channel_id).and_then(|exists| if exists { channels.tasks(channel_id) } else { Ok(Vec::new()) });
     let mut failure = None;
+    let before = host.channels().returns.lock().done.len();
     for task in tasks.map_err(|error| error.message)? {
         let key = return_key(&task);
         if !take(&mut host.channels().returns.lock(), &task, &key) {
@@ -96,10 +148,20 @@ async fn return_results(host: &Arc<AgentHost>, channel_id: &str) -> Result<(), S
             Ok(None) => Ok(()),
             Err(error) => Err(error.message),
         };
-        if let Err(error) = sent {
-            give_back(&mut host.channels().returns.lock(), &task, &key);
-            failure = Some(error);
+        let mut state = host.channels().returns.lock();
+        match sent {
+            Ok(()) => {
+                state.done.insert(key);
+            }
+            Err(error) => {
+                give_back(&mut state, &task, &key);
+                failure = Some(error);
+            }
         }
+    }
+    let done = host.channels().returns.lock().done.clone();
+    if done.len() != before {
+        save_done(host, &done);
     }
     failure.map_or(Ok(()), Err)
 }
@@ -130,7 +192,14 @@ fn take(state: &mut Returned, task: &Value, key: &str) -> bool {
         state.noted.remove(id);
         return false;
     }
-    state.handled.insert(key.to_string()) && (state.noted.insert(id.to_string()) || task["state"] != "paused")
+    if !state.handled.insert(key.to_string()) {
+        return false;
+    }
+    let send = state.noted.insert(id.to_string()) || task["state"] != "paused";
+    if !send {
+        state.done.insert(key.to_string());
+    }
+    send
 }
 
 fn returned(task: &Value) -> bool {
