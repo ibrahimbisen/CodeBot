@@ -1291,6 +1291,26 @@ impl Setup {
         assert_eq!(opened.0, 200, "{}", opened.1);
     }
 
+    fn own_people(&self, link: Arc<Link>) -> Arc<HostService> {
+        let service = HostService::new(HostConfig {
+            store: self.api.store(),
+            services: codebot_app_services::AppServices::not_ready(),
+            policy: None,
+            ports: HostPorts {
+                screen: Arc::new(IdleRemoteScreen::new("darwin", false, false, None)),
+                api: self.api.clone(),
+                webrtc: Some(link),
+                browser: Arc::new(NoBrowser),
+                locked: None,
+                members: Arc::new(NoMemberStores),
+            },
+            options: HostOptions { local_development_host: true, ..HostOptions::default() },
+            on_status: None,
+        });
+        self.api.attach(&service);
+        service
+    }
+
     fn records_of(&self, who: &str) -> Vec<&'static str> {
         let records = self.records.lock().unwrap();
         records.iter().filter(|record| record.member_id == self.ids[who]).map(|record| record.action.kind()).collect()
@@ -1302,6 +1322,7 @@ impl Setup {
 async fn a_person_without_the_right_loses_the_terminal_and_the_dev_servers_at_once() {
     for (method, body) in [("DELETE", None), ("PATCH", Some(json!({ "role": "member" }))), ("PATCH", Some(json!({ "disabled": true })))] {
         let setup = setup().await;
+        let _service = setup.own_people(Arc::default());
         setup.let_admins_use_the_tools();
         setup.open_terminal("admin").await;
         let start = json!({ "cwd": "/w", "command": "bun run dev" });
@@ -1370,21 +1391,7 @@ async fn a_change_on_a_host_with_its_own_people_closes_the_connection_of_the_per
         setup.let_admins_use_the_tools();
         let store = setup.api.store();
         let link = Arc::new(Link::default());
-        let service = HostService::new(HostConfig {
-            store: store.clone(),
-            services: codebot_app_services::AppServices::not_ready(),
-            policy: None,
-            ports: HostPorts {
-                screen: Arc::new(IdleRemoteScreen::new("darwin", false, false, None)),
-                api: setup.api.clone(),
-                webrtc: Some(link.clone()),
-                browser: Arc::new(NoBrowser),
-                locked: None,
-                members: Arc::new(NoMemberStores),
-            },
-            options: HostOptions { local_development_host: true, ..HostOptions::default() },
-            on_status: None,
-        });
+        let service = setup.own_people(link.clone());
         let connected = store
             .lock()
             .open_remote_session(RemoteSessionInput {

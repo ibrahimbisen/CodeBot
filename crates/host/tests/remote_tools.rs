@@ -508,7 +508,8 @@ async fn fast_output_comes_whole_to_a_reader() {
     let after = setup.ready(&id).await;
     setup.type_text(&id, 2, "yes abcdefg | head -n 400000; printf '<%s>\\n' end\r");
     let (text, _) = setup.read_until(&id, after, "<end>").await;
-    assert!(text.matches("abcdefg\r\n").count() >= 399_999);
+    let lines = text.replace('\r', "").matches("abcdefg\n").count();
+    assert_eq!(lines, 400_000);
     setup.tools.end_all();
 }
 
