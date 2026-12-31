@@ -1,6 +1,6 @@
 //! Idle time (replaces `powerMonitor.getSystemIdleTime()` in computer-idle.ts).
 //!
-//! Uses the `user-idle` crate (IOKit on macOS, GetLastInputInfo on Windows, the X11 screensaver on Linux) and, on
+//! Uses the `user-idle` crate (IOKit on macOS, GetLastInputInfo on Windows), on X11 the screensaver extension and, on
 //! Wayland, GNOME's idle monitor.
 //! Not covered (need OS event loops, so they belong to the Tauri shell): `suspend`/`resume`/`shutdown` events,
 //! `getSystemIdleState(...) === "locked"` (screen lock).
@@ -38,16 +38,29 @@ fn system_idle() -> Result<Duration, IdleError> {
     match linux_session(|name| std::env::var(name).ok()) {
         // XWayland counts only the input to its own windows, so its number is not used.
         LinuxSession::Wayland => mutter_idle(),
-        LinuxSession::X11 => crate_idle(),
-        // `user-idle` crashes without an X display.
+        LinuxSession::X11 => x11_idle(None),
         LinuxSession::None => Err(IdleError::Unavailable("no display".into())),
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 fn crate_idle() -> Result<Duration, IdleError> {
     user_idle::UserIdle::get_time()
         .map(|idle| idle.duration())
         .map_err(|error| IdleError::Unavailable(error.to_string()))
+}
+
+#[cfg(target_os = "linux")]
+fn x11_idle(display: Option<&str>) -> Result<Duration, IdleError> {
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::screensaver::ConnectionExt as _;
+    fn said(error: impl std::fmt::Display) -> IdleError {
+        IdleError::Unavailable(error.to_string())
+    }
+    let (connection, number) = x11rb::connect(display).map_err(said)?;
+    let root = connection.setup().roots.get(number).ok_or_else(|| said("no screen"))?.root;
+    let answer = connection.screensaver_query_info(root).map_err(said)?.reply().map_err(said)?;
+    Ok(Duration::from_millis(u64::from(answer.ms_since_user_input)))
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -135,6 +148,12 @@ mod tests {
         assert_eq!(session(&[]), LinuxSession::None);
         assert_eq!(mutter_answer("(uint64 1500,)\n"), Some(Duration::from_millis(1500)));
         assert_eq!(mutter_answer(""), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_display_that_does_not_answer_gives_an_error() {
+        assert!(x11_idle(Some(":9999")).is_err());
     }
 
     #[test]
