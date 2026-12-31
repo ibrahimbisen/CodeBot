@@ -151,6 +151,10 @@ impl RpcPeer {
         self.shared.closed.lock().unwrap().is_some()
     }
 
+    pub fn closed_reason(&self) -> Option<RpcError> {
+        self.shared.closed.lock().unwrap().clone()
+    }
+
     /// Fails every pending request with `reason` and refuses new ones.
     pub fn abort(&self, reason: RpcError) {
         close(&self.shared, reason);

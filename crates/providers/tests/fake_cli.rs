@@ -239,6 +239,9 @@ async fn acp_crash_then_restart() {
     let AcpEvent::Exit { message, detail } = next_acp(&mut events).await else { panic!() };
     assert!(message.contains("101"));
     assert_eq!(detail.as_deref(), Some("fatal: fake acp crashed"));
+    let refused = client.new_session(".", json!([])).await.unwrap_err().to_string();
+    assert!(refused.starts_with("ACP client is not running. Fake ACP agent exited with code 101."), "{refused}");
+    assert!(refused.ends_with("fatal: fake acp crashed"), "{refused}");
     client.start().unwrap();
     client.initialize("test", "0").await.unwrap();
     client.stop().await;
