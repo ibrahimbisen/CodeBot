@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use codebot_team::auth::TeamRole;
 use codebot_team::error::HttpError;
 use codebot_team::host::{IDENTIFIER_LIMIT, nullable_string, string_field};
 use serde_json::{Map, Value, json};
@@ -9,7 +10,7 @@ use super::agent_view::AgentView;
 use super::browser::{TeamBrowser, open_page};
 use super::{RouteAnswer, RouteRequest, ServiceFailure};
 use crate::ports::BoxFuture;
-use crate::remote_tools::{OpenTerminal, RemoteTools, ToolsError};
+use crate::remote_tools::{OpenTerminal, RemoteTools, ToolAction, ToolsError};
 use crate::texts::text;
 
 pub const TERMINALS_CAPABILITY: &str = "remote-terminals-v1";
@@ -20,16 +21,23 @@ const COMMAND_LIMIT: usize = 4_000;
 const NAME_LIMIT: usize = 80;
 const PAGE_LIMIT: usize = 2_000;
 
+pub struct StartedServer {
+    pub server: Value,
+    pub new: bool,
+}
+
 pub trait TeamDevServers: Send + Sync {
     fn list(&self) -> Vec<Value>;
-    fn start(&self, input: Value) -> BoxFuture<'_, Result<Value, ServiceFailure>>;
+    fn start(&self, input: Value, person: Option<String>) -> BoxFuture<'_, Result<StartedServer, ServiceFailure>>;
     fn stop<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
-    fn restart<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
+    fn restart<'a>(&'a self, id: &'a str, person: Option<String>) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
     fn remove<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), ServiceFailure>>;
     fn logs(&self, id: &str) -> Result<String, ServiceFailure>;
     fn set_path(&self, id: &str, path: &str) -> Result<Value, ServiceFailure>;
     fn scripts<'a>(&'a self, folder: &'a str) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
     fn save_scripts<'a>(&'a self, folder: &'a str, scripts: Value) -> BoxFuture<'a, Result<Value, ServiceFailure>>;
+    fn starters(&self) -> Vec<String>;
+    fn stop_started_by(&self, member_id: &str);
 }
 
 fn refused(error: ToolsError) -> HttpError {
@@ -40,6 +48,7 @@ fn refused(error: ToolsError) -> HttpError {
         ToolsError::InputOrder => (409, "error.team.terminalInputOrder"),
         ToolsError::InputFull => (409, "error.team.terminalInputFull"),
         ToolsError::InputTooLong => (413, "error.team.terminalInputFull"),
+        ToolsError::NoFolder => (400, "error.team.terminalNoFolder"),
         ToolsError::Failed => (500, "error.team.terminalFailed"),
     };
     HttpError::new(status, text(key))
@@ -134,6 +143,8 @@ pub async fn route_dev_servers(
     };
     tools.require(request.member).map_err(refused)?;
     let body = request.body()?;
+    let member = request.member;
+    let person = || (member.role != TeamRole::Owner).then(|| member.id.clone());
     let id = || string_field(&body, "id", false, IDENTIFIER_LIMIT);
     let folder = || string_field(&body, "folder", false, PATH_LIMIT);
     let answer = match operation {
@@ -145,10 +156,20 @@ pub async fn route_dev_servers(
                 "name": nullable_string(&body, "name", NAME_LIMIT)?,
                 "scriptId": nullable_string(&body, "scriptId", IDENTIFIER_LIMIT)?,
             });
-            wire_server(&servers.start(input).await.map_err(failure)?)
+            let started = servers.start(input, person()).await.map_err(failure)?;
+            if started.new {
+                tools.record(ToolAction::DevServerStarted, member);
+            }
+            tools.require(member).map_err(refused)?;
+            wire_server(&started.server)
         }
         "stop" => wire_server(&servers.stop(&id()?).await.map_err(failure)?),
-        "restart" => wire_server(&servers.restart(&id()?).await.map_err(failure)?),
+        "restart" => {
+            let server = servers.restart(&id()?, person()).await.map_err(failure)?;
+            tools.record(ToolAction::DevServerRestarted, member);
+            tools.require(member).map_err(refused)?;
+            wire_server(&server)
+        }
         "remove" => {
             servers.remove(&id()?).await.map_err(failure)?;
             done()
@@ -176,7 +197,9 @@ pub async fn route_dev_servers(
         "scripts" => servers.scripts(&folder()?).await.map_err(failure)?,
         _ => {
             let scripts = body.get("scripts").cloned().unwrap_or(Value::Null);
-            servers.save_scripts(&folder()?, scripts).await.map_err(failure)?
+            let saved = servers.save_scripts(&folder()?, scripts).await.map_err(failure)?;
+            tools.record(ToolAction::ScriptsSaved, member);
+            saved
         }
     };
     Ok(Some(RouteAnswer::Json(200, answer)))

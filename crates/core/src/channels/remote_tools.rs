@@ -8,7 +8,7 @@ use codebot_app_services::servers::RemoteRequestInit;
 use codebot_bridge::protocol::RpcError;
 use codebot_bridge::server::Registry;
 use codebot_host::api_routes::ServiceFailure;
-use codebot_host::api_routes::remote_tools::{DEV_SERVERS_CAPABILITY, TERMINALS_CAPABILITY, TeamDevServers};
+use codebot_host::api_routes::remote_tools::{DEV_SERVERS_CAPABILITY, StartedServer, TERMINALS_CAPABILITY, TeamDevServers};
 use codebot_host::ports::BoxFuture;
 use codebot_host::remote_tools::{RemoteTools, parse_policy};
 use codebot_host::texts::text;
@@ -101,7 +101,9 @@ pub fn remote_tools(context: &Context) -> Arc<RemoteTools> {
     let shared = context.shared(|context| {
         let tools = RemoteTools::new(&context.user_data);
         let ending = Arc::clone(&tools);
-        context.on_shutdown(SHUTDOWN_ORDER, "the terminals of other devices", move || async move { ending.end_all() });
+        context.on_shutdown(SHUTDOWN_ORDER, "the terminals of other devices", move || async move {
+            let _ = tokio::task::spawn_blocking(move || ending.end_all().wait()).await;
+        });
         AppRemoteTools(tools)
     });
     Arc::clone(&shared.0)
@@ -167,7 +169,7 @@ impl TeamDevServers for AppDevServers {
         dev_servers().list(None)
     }
 
-    fn start(&self, input: Value) -> BoxFuture<'_, Result<Value, ServiceFailure>> {
+    fn start(&self, input: Value, person: Option<String>) -> BoxFuture<'_, Result<StartedServer, ServiceFailure>> {
         Box::pin(async move {
             let launch = Launch {
                 name: optional(&input, "name").unwrap_or_default(),
@@ -178,7 +180,8 @@ impl TeamDevServers for AppDevServers {
                 path: None,
                 confinement: None,
             };
-            dev_servers().start(launch).await.map_err(ServiceFailure::Failed)
+            let (server, new) = dev_servers().start_for(launch, person).await.map_err(ServiceFailure::Failed)?;
+            Ok(StartedServer { server, new })
         })
     }
 
@@ -186,8 +189,8 @@ impl TeamDevServers for AppDevServers {
         Box::pin(async move { dev_servers().stop(id).await.map_err(ServiceFailure::Failed) })
     }
 
-    fn restart<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
-        Box::pin(async move { dev_servers().restart(id).await.map_err(ServiceFailure::Failed) })
+    fn restart<'a>(&'a self, id: &'a str, person: Option<String>) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
+        Box::pin(async move { dev_servers().restart_for(id, person).await.map_err(ServiceFailure::Failed) })
     }
 
     fn remove<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), ServiceFailure>> {
@@ -210,6 +213,21 @@ impl TeamDevServers for AppDevServers {
     fn save_scripts<'a>(&'a self, folder: &'a str, scripts: Value) -> BoxFuture<'a, Result<Value, ServiceFailure>> {
         let folder = folder.to_string();
         Box::pin(async move { blocking(move || project_scripts::save(&folder, &scripts)).await })
+    }
+
+    fn starters(&self) -> Vec<String> {
+        dev_servers().starters()
+    }
+
+    fn stop_started_by(&self, member_id: &str) {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        for id in dev_servers().started_by(member_id) {
+            runtime.spawn(async move {
+                if let Err(error) = dev_servers().stop(&id).await {
+                    tracing::warn!(%error, "A dev server of a person without access did not stop.");
+                }
+            });
+        }
     }
 }
 

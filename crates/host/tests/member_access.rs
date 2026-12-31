@@ -13,16 +13,16 @@ use codebot_host::api_routes::agents::{AttachmentOwners, Caller, TeamAgentApi};
 use codebot_host::api_routes::app_calls::TeamAppCalls;
 use codebot_host::api_routes::browser::{ControlEnded, StartedView, TabAction, TabHolder, TeamBrowser, ViewEvent, ViewOptions};
 use codebot_host::api_routes::live_voice::TeamLiveVoice;
+use codebot_host::api_routes::remote_tools::{DEV_SERVERS_CAPABILITY, StartedServer, TERMINALS_CAPABILITY, TeamDevServers};
 use codebot_host::api_routes::voice_server::TeamVoiceServer;
-use codebot_host::api_routes::remote_tools::{DEV_SERVERS_CAPABILITY, TERMINALS_CAPABILITY, TeamDevServers};
 use codebot_host::api_server::LoopbackTeamApi;
 use codebot_host::browser_view::TeamBrowserControl;
-use codebot_host::ports::{BoxFuture, IdleRemoteScreen, NoBrowser, NoMemberStores, TeamApi};
-use codebot_host::remote_tools::{RemoteTools, parse_policy};
+use codebot_host::ports::{BoxFuture, HostResult, IdleRemoteScreen, NoBrowser, NoMemberStores, TeamApi, WebRtcGateway};
+use codebot_host::remote_tools::{RemoteTools, ToolRecord, parse_policy};
 use codebot_host::service::{HostConfig, HostOptions, HostPorts, HostService};
 use codebot_host_admin::access::{AgentAccessStore, Change, Levels, SetFailure};
 use codebot_team::auth::TeamRole;
-use codebot_team::store::{SharedTeamStore, TeamStore};
+use codebot_team::store::{RemoteSessionInput, SharedTeamStore, TeamStore};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -340,6 +340,9 @@ impl TeamBrowser for Browser {
 #[derive(Default)]
 struct DevServers {
     calls: Mutex<Vec<String>>,
+    starters: Mutex<Vec<String>>,
+    stopped: Mutex<Vec<String>>,
+    before_the_answer: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 fn dev_server() -> Value {
@@ -360,14 +363,19 @@ impl TeamDevServers for DevServers {
     fn list(&self) -> Vec<Value> {
         vec![dev_server()]
     }
-    fn start(&self, _: Value) -> Answer<'_, Value> {
-        self.answer("start", dev_server())
+    fn start(&self, _: Value, person: Option<String>) -> Answer<'_, StartedServer> {
+        self.calls.lock().unwrap().push("start".into());
+        self.starters.lock().unwrap().extend(person);
+        if let Some(work) = self.before_the_answer.lock().unwrap().take() {
+            work();
+        }
+        Box::pin(async { Ok(StartedServer { server: dev_server(), new: true }) })
     }
     fn stop<'a>(&'a self, _: &'a str) -> Answer<'a, Value> {
         self.answer("stop", json!({ "id": "dev-1", "name": "Site", "command": "bun run dev", "cwd": "/w", "status": "failed", "pid": null,
             "ports": [], "startedAt": 1, "exitCode": -1, "agentId": null, "scriptId": null, "path": null }))
     }
-    fn restart<'a>(&'a self, _: &'a str) -> Answer<'a, Value> {
+    fn restart<'a>(&'a self, _: &'a str, _: Option<String>) -> Answer<'a, Value> {
         self.answer("restart", dev_server())
     }
     fn remove<'a>(&'a self, _: &'a str) -> Answer<'a, ()> {
@@ -386,6 +394,13 @@ impl TeamDevServers for DevServers {
     fn save_scripts<'a>(&'a self, _: &'a str, scripts: Value) -> Answer<'a, Value> {
         self.answer("save-scripts", scripts)
     }
+    fn starters(&self) -> Vec<String> {
+        self.starters.lock().unwrap().clone()
+    }
+    fn stop_started_by(&self, member_id: &str) {
+        self.starters.lock().unwrap().retain(|person| person != member_id);
+        self.stopped.lock().unwrap().push(member_id.to_string());
+    }
 }
 
 /// The people of the server: the owner, an admin, and three members with `chat`, `view` and no level on [`CLOSED`].
@@ -402,6 +417,7 @@ struct Setup {
     agents: Arc<Agents>,
     tools: Arc<RemoteTools>,
     dev_servers: Arc<DevServers>,
+    records: Arc<Mutex<Vec<ToolRecord>>>,
     _folder: tempfile::TempDir,
 }
 
@@ -459,6 +475,10 @@ async fn setup() -> Setup {
     let tools = RemoteTools::new(folder.path());
     tools.set_members(store.clone());
     let dev_servers = Arc::new(DevServers::default());
+    tools.set_dev_servers(dev_servers.clone());
+    let records = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&records);
+    tools.set_recorder(Box::new(move |record| kept.lock().unwrap().push(record)));
     let (set_tools, set_dev_servers) = (Arc::clone(&tools), Arc::clone(&dev_servers));
     agents.levels.lock().unwrap().extend([(ids["chatter"].clone(), "chat"), (ids["viewer"].clone(), "view")]);
     let control = Arc::new(TeamBrowserControl::default());
@@ -485,7 +505,7 @@ async fn setup() -> Setup {
         routes.set_dev_servers(set_dev_servers);
     });
     let port = api.start().await.expect("start").expect("a port");
-    Setup { api, port, tokens, ids, chat, app, browser, agents, tools, dev_servers, _folder: folder }
+    Setup { api, port, tokens, ids, chat, app, browser, agents, tools, dev_servers, records, _folder: folder }
 }
 
 impl Setup {
@@ -1180,6 +1200,215 @@ async fn a_member_talks_by_voice_to_an_agent_until_the_connection_or_the_access_
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_terminals_and_the_dev_servers_are_for_the_owner_until_the_owner_allows_more() {
+    let setup = setup().await;
+    let calls = [
+        ("/v1/terminals/list", json!({})),
+        ("/v1/dev-servers/list", json!({})),
+        ("/v1/dev-servers/start", json!({ "cwd": "/w", "command": "bun run dev" })),
+        ("/v1/dev-servers/stop", json!({ "id": "dev-1" })),
+        ("/v1/dev-servers/restart", json!({ "id": "dev-1" })),
+        ("/v1/dev-servers/remove", json!({ "id": "dev-1" })),
+        ("/v1/dev-servers/logs", json!({ "id": "dev-1" })),
+        ("/v1/dev-servers/set-path", json!({ "id": "dev-1", "path": "/plan" })),
+        ("/v1/dev-servers/open", json!({ "id": "dev-1", "port": 5173 })),
+        ("/v1/dev-servers/scripts", json!({ "folder": "/w" })),
+        ("/v1/dev-servers/scripts/save", json!({ "folder": "/w", "scripts": { "scripts": [], "setupScriptId": null, "runSetupOnNewChat": false } })),
+    ];
+    for (route, body) in &calls {
+        assert_eq!(setup.statuses("POST", route, Some(body.clone())).await, [200, 403, 403, 403, 403], "{route}");
+    }
+    assert_eq!(setup.dev_servers.calls.lock().unwrap().as_slice(), ["start", "stop", "restart", "remove", "scripts", "save-scripts"]);
+    for (route, body) in [
+        ("/v1/terminals/open", json!({ "key": "k", "cwd": null, "cols": 80, "rows": 24 })),
+        ("/v1/terminals/output", json!({ "id": "t", "after": 0, "waitMs": 0 })),
+        ("/v1/terminals/input", json!({ "id": "t", "sequence": 1, "data": "ls" })),
+        ("/v1/terminals/resize", json!({ "id": "t", "cols": 80, "rows": 24 })),
+        ("/v1/terminals/close", json!({ "id": "t" })),
+    ] {
+        assert_eq!(setup.send("admin", "POST", route, Some(body)).await.0, 403, "{route}");
+    }
+    setup.tools.set_policy(parse_policy(&json!({ "access": "admins" })).unwrap()).unwrap();
+    assert_eq!(setup.statuses("POST", "/v1/terminals/list", Some(json!({}))).await, [200, 200, 403, 403, 403]);
+    assert_eq!(setup.statuses("POST", "/v1/dev-servers/list", Some(json!({}))).await, [200, 200, 403, 403, 403]);
+    setup.tools.set_policy(parse_policy(&json!({ "access": "members" })).unwrap()).unwrap();
+    assert_eq!(setup.statuses("POST", "/v1/dev-servers/list", Some(json!({}))).await, [200, 403, 403, 403, 403]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_page_opens_only_for_a_port_of_the_dev_server() {
+    let setup = setup().await;
+    let open = |body: Value| setup.send("owner", "POST", "/v1/dev-servers/open", Some(body));
+    let (status, answer) = open(json!({ "id": "dev-1", "port": 5173 })).await;
+    assert_eq!((status, serde_json::from_str::<Value>(&answer).unwrap()), (200, json!({ "tabId": "tab-new" })));
+    assert_eq!(open(json!({ "id": "dev-1", "port": 22 })).await.0, 400);
+    assert_eq!(open(json!({ "id": "dev-2", "port": 5173 })).await.0, 400);
+    assert_eq!(setup.browser.opened.lock().unwrap().len(), 1);
+    assert_eq!(open(json!({ "id": "dev-1", "port": 5173, "agentId": OPEN, "threadId": "thread-open" })).await.0, 200);
+    assert_eq!(setup.browser.opened.lock().unwrap().last().cloned().unwrap(), (Some("thread-open".into()), Some(OPEN.into())));
+    let (_, stopped) = setup.send("owner", "POST", "/v1/dev-servers/stop", Some(json!({ "id": "dev-1" }))).await;
+    assert_eq!(serde_json::from_str::<Value>(&stopped).unwrap()["exitCode"], 4_294_967_295_u32);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_client_that_does_not_know_the_tools_gets_a_refusal() {
+    let setup = setup().await;
+    let unknown = [TERMINALS_CAPABILITY, DEV_SERVERS_CAPABILITY];
+    for route in ["/v1/terminals/list", "/v1/dev-servers/list"] {
+        assert_eq!(setup.send_without("owner", "POST", route, Some(json!({})), &unknown).await.0, 400, "{route}");
+    }
+}
+
+#[derive(Default)]
+struct Link(Mutex<Vec<String>>);
+
+impl WebRtcGateway for Link {
+    fn prepare(&self) -> BoxFuture<'_, HostResult<()>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn start(&self, _: String, _: String, _: String, _: Option<u16>) -> BoxFuture<'_, HostResult<()>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn stop(&self) -> BoxFuture<'_, HostResult<()>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn revoke_session(&self, session_id: String) -> BoxFuture<'_, HostResult<()>> {
+        self.0.lock().unwrap().push(session_id);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[cfg(unix)]
+impl Setup {
+    fn let_admins_use_the_tools(&self) {
+        self.tools.set_policy(parse_policy(&json!({ "access": "admins" })).unwrap()).unwrap();
+    }
+
+    async fn open_terminal(&self, who: &str) {
+        let input = json!({ "key": "k", "cwd": null, "cols": 80, "rows": 24 });
+        let opened = self.send(who, "POST", "/v1/terminals/open", Some(input)).await;
+        assert_eq!(opened.0, 200, "{}", opened.1);
+    }
+
+    fn records_of(&self, who: &str) -> Vec<&'static str> {
+        let records = self.records.lock().unwrap();
+        records.iter().filter(|record| record.member_id == self.ids[who]).map(|record| record.action.kind()).collect()
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_without_the_right_loses_the_terminal_and_the_dev_servers_at_once() {
+    for (method, body) in [("DELETE", None), ("PATCH", Some(json!({ "role": "member" }))), ("PATCH", Some(json!({ "disabled": true })))] {
+        let setup = setup().await;
+        setup.let_admins_use_the_tools();
+        setup.open_terminal("admin").await;
+        let start = json!({ "cwd": "/w", "command": "bun run dev" });
+        for who in ["admin", "owner"] {
+            assert_eq!(setup.send(who, "POST", "/v1/dev-servers/start", Some(start.clone())).await.0, 200);
+        }
+        assert_eq!(setup.dev_servers.starters(), [setup.ids["admin"].clone()], "the servers of the owner have no mark");
+        assert_eq!(setup.records_of("admin"), ["terminal-opened", "dev-server-started"]);
+        let target = format!("/v1/team/members/{}", setup.ids["admin"]);
+        let changed = setup.send("owner", method, &target, body).await;
+        assert!(changed.0 < 300, "{changed:?}");
+        assert_eq!(setup.records_of("admin"), ["terminal-opened", "dev-server-started", "terminal-closed"]);
+        assert_eq!(setup.dev_servers.stopped.lock().unwrap().first(), Some(&setup.ids["admin"]));
+        assert_ne!(setup.send("admin", "POST", "/v1/terminals/list", Some(json!({}))).await.0, 200);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_out_and_a_closed_session_end_the_terminal() {
+    let setup = setup().await;
+    setup.let_admins_use_the_tools();
+    setup.open_terminal("admin").await;
+    assert_eq!(setup.send("admin", "POST", "/v1/auth/logout", None).await.0, 204);
+    assert_eq!(setup.records_of("admin"), ["terminal-opened", "terminal-closed"]);
+
+    setup.open_terminal("owner").await;
+    let (_, sessions) = setup.send("owner", "GET", "/v1/team/sessions", None).await;
+    let sessions: Value = serde_json::from_str(&sessions).unwrap();
+    let of_owner = |session: &&Value| session["memberId"] == setup.ids["owner"].as_str();
+    for session in sessions.as_array().unwrap().iter().filter(of_owner) {
+        setup.send("owner", "DELETE", &format!("/v1/team/sessions/{}", session["id"].as_str().unwrap()), None).await;
+    }
+    assert_eq!(setup.records_of("owner"), ["terminal-opened", "terminal-closed"]);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_who_is_removed_while_a_dev_server_starts_leaves_none() {
+    let setup = setup().await;
+    setup.let_admins_use_the_tools();
+    let (store, admin) = (setup.api.store(), setup.ids["admin"].clone());
+    *setup.dev_servers.before_the_answer.lock().unwrap() = Some(Box::new(move || {
+        store.lock().remove_member(&admin).expect("removed");
+    }));
+    let start = json!({ "cwd": "/w", "command": "bun run dev" });
+    assert_eq!(setup.send("admin", "POST", "/v1/dev-servers/start", Some(start)).await.0, 403);
+    assert_eq!(setup.dev_servers.stopped.lock().unwrap().as_slice(), [setup.ids["admin"].clone()]);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_folder_that_does_not_exist_opens_no_terminal() {
+    let setup = setup().await;
+    let input = json!({ "key": "k", "cwd": "/no/such/folder", "cols": 80, "rows": 24 });
+    let (status, answer) = setup.send("owner", "POST", "/v1/terminals/open", Some(input)).await;
+    assert_eq!(status, 400);
+    assert_eq!(serde_json::from_str::<Value>(&answer).unwrap()["error"], codebot_host::texts::text("error.team.terminalNoFolder"));
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_on_a_host_with_its_own_people_closes_the_connection_of_the_person() {
+    for remove in [false, true] {
+        let setup = setup().await;
+        setup.let_admins_use_the_tools();
+        let store = setup.api.store();
+        let link = Arc::new(Link::default());
+        let service = HostService::new(HostConfig {
+            store: store.clone(),
+            services: codebot_app_services::AppServices::not_ready(),
+            policy: None,
+            ports: HostPorts {
+                screen: Arc::new(IdleRemoteScreen::new("darwin", false, false, None)),
+                api: setup.api.clone(),
+                webrtc: Some(link.clone()),
+                browser: Arc::new(NoBrowser),
+                locked: None,
+                members: Arc::new(NoMemberStores),
+            },
+            options: HostOptions { local_development_host: true, ..HostOptions::default() },
+            on_status: None,
+        });
+        let connected = store
+            .lock()
+            .open_remote_session(RemoteSessionInput {
+                session_id: "session-remote".into(),
+                membership_id: setup.ids["admin"].clone(),
+                user_id: "user-admin".into(),
+                role: TeamRole::Admin,
+                expires_at: None,
+            })
+            .expect("a session");
+        let input = codebot_host::remote_tools::OpenTerminal { key: "k".into(), cwd: None, cols: 80, rows: 24 };
+        setup.tools.open(&connected.member, "session-remote", &input).expect("a terminal");
+        if remove {
+            service.remove_member(&setup.ids["admin"], None).await.expect("removed");
+        } else {
+            service.update_member(&setup.ids["admin"], Some(TeamRole::Member), None, None).await.expect("changed");
+        }
+        assert_eq!(link.0.lock().unwrap().as_slice(), ["session-remote"]);
+        assert!(store.lock().authenticate(&connected.session_token).is_none());
+        assert!(setup.tools.open(&connected.member, "session-remote", &input).is_err());
+        assert_eq!(setup.records_of("admin"), ["terminal-opened", "terminal-closed"]);
+    }
+}
+
 #[derive(Default)]
 struct OwnVoiceServer(Mutex<Vec<String>>);
 
@@ -1218,83 +1447,4 @@ async fn only_an_owner_or_an_admin_uses_the_voice_server_of_this_computer() {
     assert_eq!(setup.send("owner", "POST", "/v1/voice-server/speak", Some(speak)).await, (200, "RIFF".to_string()));
     assert_eq!(setup.send("owner", "POST", "/v1/voice-server/speak", Some(json!({ "text": " " }))).await.0, 400);
     assert_eq!(*voice.0.lock().unwrap(), ["transcribe 2 tr", "speak Good morning"]);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_terminals_and_the_dev_servers_are_for_the_owner_until_the_owner_allows_more() {
-    let setup = setup().await;
-    let calls = [
-        ("/v1/terminals/list", json!({})),
-        ("/v1/dev-servers/list", json!({})),
-        ("/v1/dev-servers/start", json!({ "cwd": "/w", "command": "bun run dev" })),
-        ("/v1/dev-servers/stop", json!({ "id": "dev-1" })),
-        ("/v1/dev-servers/restart", json!({ "id": "dev-1" })),
-        ("/v1/dev-servers/remove", json!({ "id": "dev-1" })),
-        ("/v1/dev-servers/logs", json!({ "id": "dev-1" })),
-        ("/v1/dev-servers/set-path", json!({ "id": "dev-1", "path": "/plan" })),
-        ("/v1/dev-servers/open", json!({ "id": "dev-1", "port": 5173 })),
-        ("/v1/dev-servers/scripts", json!({ "folder": "/w" })),
-        ("/v1/dev-servers/scripts/save", json!({ "folder": "/w", "scripts": { "scripts": [], "setupScriptId": null, "runSetupOnNewChat": false } })),
-    ];
-    for (route, body) in &calls {
-        assert_eq!(setup.statuses("POST", route, Some(body.clone())).await, [200, 403, 403, 403, 403], "{route}");
-    }
-    assert_eq!(setup.dev_servers.calls.lock().unwrap().as_slice(), ["start", "stop", "restart", "remove", "scripts", "save-scripts"]);
-    for (route, body) in [
-        ("/v1/terminals/open", json!({ "key": "k", "cwd": null, "cols": 80, "rows": 24 })),
-        ("/v1/terminals/output", json!({ "id": "t", "after": 0, "waitMs": 0 })),
-        ("/v1/terminals/input", json!({ "id": "t", "sequence": 1, "data": "ls" })),
-        ("/v1/terminals/resize", json!({ "id": "t", "cols": 80, "rows": 24 })),
-        ("/v1/terminals/close", json!({ "id": "t" })),
-    ] {
-        assert_eq!(setup.send("admin", "POST", route, Some(body)).await.0, 403, "{route}");
-    }
-    setup.tools.set_policy(parse_policy(&json!({ "access": "admins" })).unwrap()).unwrap();
-    assert_eq!(setup.statuses("POST", "/v1/terminals/list", Some(json!({}))).await, [200, 200, 403, 403, 403]);
-    setup.tools.set_policy(parse_policy(&json!({ "access": "members" })).unwrap()).unwrap();
-    assert_eq!(setup.statuses("POST", "/v1/dev-servers/list", Some(json!({}))).await, [200; 5]);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_page_opens_only_for_a_port_of_the_dev_server() {
-    let setup = setup().await;
-    let open = |body: Value| setup.send("owner", "POST", "/v1/dev-servers/open", Some(body));
-    let (status, answer) = open(json!({ "id": "dev-1", "port": 5173 })).await;
-    assert_eq!((status, serde_json::from_str::<Value>(&answer).unwrap()), (200, json!({ "tabId": "tab-new" })));
-    assert_eq!(open(json!({ "id": "dev-1", "port": 22 })).await.0, 400);
-    assert_eq!(open(json!({ "id": "dev-2", "port": 5173 })).await.0, 400);
-    assert_eq!(setup.browser.opened.lock().unwrap().len(), 1);
-    assert_eq!(open(json!({ "id": "dev-1", "port": 5173, "agentId": OPEN, "threadId": "thread-open" })).await.0, 200);
-    assert_eq!(setup.browser.opened.lock().unwrap().last().cloned().unwrap(), (Some("thread-open".into()), Some(OPEN.into())));
-    let (_, stopped) = setup.send("owner", "POST", "/v1/dev-servers/stop", Some(json!({ "id": "dev-1" }))).await;
-    assert_eq!(serde_json::from_str::<Value>(&stopped).unwrap()["exitCode"], 4_294_967_295_u32);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_client_that_does_not_know_the_tools_gets_a_refusal() {
-    let setup = setup().await;
-    let unknown = [TERMINALS_CAPABILITY, DEV_SERVERS_CAPABILITY];
-    for route in ["/v1/terminals/list", "/v1/dev-servers/list"] {
-        assert_eq!(setup.send_without("owner", "POST", route, Some(json!({})), &unknown).await.0, 400, "{route}");
-    }
-}
-
-#[cfg(unix)]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_removed_member_loses_the_terminal_at_once() {
-    let setup = setup().await;
-    setup.tools.set_policy(parse_policy(&json!({ "access": "admins" })).unwrap()).unwrap();
-    let opened = setup.send("admin", "POST", "/v1/terminals/open", Some(json!({ "key": "k", "cwd": null, "cols": 80, "rows": 24 }))).await;
-    assert_eq!(opened.0, 200, "{}", opened.1);
-    let (_, sessions) = setup.send("owner", "GET", "/v1/team/sessions", None).await;
-    let sessions: Value = serde_json::from_str(&sessions).unwrap();
-    let session = sessions.as_array().unwrap().iter().find(|session| session["memberId"] == setup.ids["admin"].as_str()).unwrap()["id"].as_str().unwrap().to_string();
-    let (_, members) = setup.send("owner", "GET", "/v1/team/members", None).await;
-    let members: Vec<codebot_team::store::MemberSummary> = serde_json::from_str(&members).unwrap();
-    let admin = members.into_iter().find(|member| member.id == setup.ids["admin"]).unwrap();
-    assert_eq!(setup.tools.list(&admin, &session).unwrap()["terminals"].as_array().unwrap().len(), 1);
-    let target = format!("/v1/team/members/{}", setup.ids["admin"]);
-    let removed = setup.send("owner", "DELETE", &target, None).await;
-    assert!(removed.0 < 300, "{removed:?}");
-    assert_eq!(setup.tools.list(&admin, &session).unwrap(), json!({ "terminals": [] }));
 }

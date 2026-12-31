@@ -227,6 +227,7 @@ export const messages = defineMessages("error.team", {
   "error.team.terminalLimit": "Too many terminals of this computer are open. Close one and try again.",
   "error.team.terminalInputOrder": "Some typed text did not arrive. Open a new terminal.",
   "error.team.terminalInputFull": "The program in this terminal does not read its input.",
+  "error.team.terminalNoFolder": "The folder of this terminal does not exist on the server.",
   "error.team.terminalFailed": "The terminal could not start.",
   "error.team.devServerPortUnknown": "This dev server does not use that port.",
   "error.team.devServerNoBrowser": "CodeBot on this computer has no browser, so it cannot show the page.",

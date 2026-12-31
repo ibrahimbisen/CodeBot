@@ -711,12 +711,12 @@ impl HostService {
         let previous_server_id = self.state().status.server_id.clone();
         if bound.is_some() {
             self.state().runtime_generation += 1;
-            self.attempt_teardown(self.stop_runtime().await);
+            self.attempt_teardown(self.stop_serving().await);
             let pending = self.state().start_operation.as_ref().map(|(_, operation)| operation.clone());
             if let Some(pending) = pending {
                 self.attempt_teardown(pending.await.map(|_| ()));
             }
-            self.attempt_teardown(self.stop_runtime().await);
+            self.attempt_teardown(self.stop_serving().await);
         }
         let mut activated = false;
         let outcome = async {
@@ -1375,10 +1375,20 @@ impl HostService {
             }
             state.web_rtc_online = false;
         }
-        match &self.ports.webrtc {
+        self.ports.api.end_all_tools();
+        let stopped = match &self.ports.webrtc {
             Some(gateway) => gateway.stop().await,
             None => Ok(()),
-        }
+        };
+        self.ports.api.end_all_tools();
+        stopped
+    }
+
+    async fn stop_serving(&self) -> HostResult<()> {
+        self.ports.api.end_all_tools();
+        let stopped = self.stop_runtime().await;
+        self.ports.api.end_all_tools();
+        stopped
     }
 
     /// `#stopRuntime()`: the WebRTC gateway, then the Team API.
@@ -1409,12 +1419,12 @@ impl HostService {
             message: Some(Some(text("status.host.stopping"))),
             ..StatusPatch::default()
         });
-        self.stop_runtime().await?;
+        self.stop_serving().await?;
         let pending = self.state().start_operation.as_ref().map(|(_, operation)| operation.clone());
         if let Some(pending) = pending {
             pending.await?;
         }
-        self.stop_runtime().await?;
+        self.stop_serving().await?;
         if self.identity().map(|identity| identity.server_id) != server_id {
             return Ok(self.status_value());
         }
@@ -1656,6 +1666,7 @@ impl HostService {
             return Self::remote_member_value(&updated, false);
         }
         let before = self.stored_members();
+        let connected = self.store.lock().remote_sessions_of(member_id);
         let member = self.store.lock().update_member(member_id, role, disabled)?;
         if let Some(host_id) = &host_id {
             self.audit_members(host_id, &before, Some(&by));
@@ -1663,6 +1674,7 @@ impl HostService {
         let role_changed = before.iter().any(|known| known.id == member.id && known.role != member.role);
         if member.disabled || role_changed {
             self.ports.api.end_member_tools(&member.id);
+            self.disconnect_sessions(&connected).await;
             self.ports.screen.revoke_member(member.id.clone()).await?;
         }
         if member.disabled {
@@ -1704,8 +1716,10 @@ impl HostService {
             return Ok(());
         }
         let before = self.stored_members();
+        let connected = self.store.lock().remote_sessions_of(member_id);
         self.store.lock().remove_member(member_id)?;
         self.ports.api.end_member_tools(member_id);
+        self.disconnect_sessions(&connected).await;
         if let Some(host_id) = &host_id {
             self.audit_members(host_id, &before, Some(&by));
         }
@@ -1756,6 +1770,14 @@ impl HostService {
         self.ports.browser.release_user_control_held_by(ControlHolder::Member(member_id.to_string()));
         self.ports.api.refresh_presence();
         Ok(())
+    }
+
+    async fn disconnect_sessions(&self, session_ids: &[String]) {
+        for session_id in session_ids {
+            if let Err(error) = self.close_local_session(session_id).await {
+                tracing::warn!(error = %error.message, "A connection of a member did not close.");
+            }
+        }
     }
 
     /// `#closeLocalSession(sessionId)`.
