@@ -14,13 +14,17 @@ fn digest(v: &Value) -> Value {
     json!({ "len": text.encode_utf16().count(), "sha": sha })
 }
 
+const VELM_CHILD: &str = "TOOL_CATALOG_VELM_CHILD";
+
 fn velm_is_on_or_run_again(test: &str) -> bool {
     if codebot_velm_tools::enabled() {
         return true;
     }
+    assert!(std::env::var_os(VELM_CHILD).is_none(), "{test}: Velm is off also with CODEBOT_VELM=1");
     let status = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test])
         .env("CODEBOT_VELM", "1")
+        .env(VELM_CHILD, "1")
         .status()
         .unwrap();
     assert!(status.success(), "{test} with CODEBOT_VELM=1");
@@ -77,7 +81,6 @@ fn gates_and_visible_sets_match_ts() {
     }
 }
 
-#[cfg_attr(target_os = "linux", ignore = "Velm does not run on Linux and the recording has its tools")]
 #[test]
 fn the_task_tools_follow_the_choice_for_opening_threads() {
     let texts = |on_request: bool| {
@@ -110,6 +113,7 @@ fn the_task_tools_follow_the_choice_for_opening_threads() {
     }
 }
 
+#[cfg_attr(target_os = "linux", ignore = "Velm does not run on Linux and the recording has its tools")]
 #[test]
 fn discovery_matches_ts() {
     if !velm_is_on_or_run_again("discovery_matches_ts") {
