@@ -1733,6 +1733,27 @@ async fn a_bad_host_cannot_raise_the_limit_or_get_more_than_the_owner_wrote() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_owner_takes_an_agent_back_also_when_it_left_the_chat_a_moment_before() {
+    let w = world().await;
+    w.chat("trip", "Trip", json!([]), json!([])).await;
+    let ann = w.join("trip", ANN, "Ann", true).await;
+    w.trust(&ann, true).await;
+    let home = Home::new(&ann).await;
+    let nova = home.bring(2).await.unwrap()["agents"][0]["agentId"].as_str().unwrap().to_string();
+    let remove = json!({ "channelId": "trip", "action": "remove", "agentId": nova });
+
+    home.line.1.store(true, Ordering::SeqCst);
+    assert!(home.act(remove.clone()).await.is_err(), "the computer of the chat does not answer");
+    home.line.1.store(false, Ordering::SeqCst);
+    w.at(&ann, remove.clone()).await;
+    let listed = w.visiting(json!({ "channelId": "trip", "action": "list" })).await.unwrap();
+    assert_eq!(listed["agents"], json!([]), "the agent is out before the owner asks again");
+    let left = home.act(remove).await.expect("the owner takes it back");
+    assert_eq!(left["agents"], json!([]));
+    assert!(!std::fs::read_to_string(home.data.join("codebot-visiting-home-v1.json")).unwrap().contains("visiting:"), "the home forgets it");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_agent_of_the_chat_owner_is_told_about_the_agent_of_a_guest_on_another_computer() {
     let w = world().await;
     w.chat("trip", "Trip", json!([{ "agentId": "max" }]), json!([])).await;

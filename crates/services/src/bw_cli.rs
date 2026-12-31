@@ -267,7 +267,7 @@ impl CliRunner for SystemRunner {
         if abort.aborted() {
             return Err(RunError::Failed);
         }
-        let mut child = command.spawn().map_err(|_| RunError::Failed)?;
+        let mut child = codebot_catalog::password::start_installed(|| command.spawn()).map_err(|_| RunError::Failed)?;
         let over = Arc::new(AtomicBool::new(false));
         let stdout = Collected::start(child.stdout.take().expect("piped"), MAX_OUTPUT, over.clone());
         let stderr = Collected::start(child.stderr.take().expect("piped"), MAX_OUTPUT, over.clone());
@@ -932,15 +932,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_system_runner_keeps_the_rules_of_run_bitwarden_cli() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("bw");
-        std::fs::write(
-            &script,
-            "#!/bin/sh\ncase \"$1\" in\n  env) env | sort ;;\n  fail) echo 'KeyIdBackfillError: x' >&2; exit 1 ;;\n  plain-fail) echo nope >&2; exit 3 ;;\n  sleep) sleep 30 ;;\n  big) head -c 9000000 /dev/zero ;;\n  *) printf '%s|' \"$@\" ;;\nesac\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_executable::write(&script, "#!/bin/sh\ncase \"$1\" in\n  env) env | sort ;;\n  fail) echo 'KeyIdBackfillError: x' >&2; exit 1 ;;\n  plain-fail) echo nope >&2; exit 3 ;;\n  sleep) sleep 30 ;;\n  big) head -c 9000000 /dev/zero ;;\n  *) printf '%s|' \"$@\" ;;\nesac\n");
         let exe = script.to_string_lossy().into_owned();
         let runner = SystemRunner;
         let warn = |_: &str, _: Value| {};

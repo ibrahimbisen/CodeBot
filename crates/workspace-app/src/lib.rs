@@ -13,6 +13,9 @@ pub mod mac_automation;
 pub use codebot_bridge::node_path;
 pub mod ports;
 pub mod remote;
+#[cfg(all(test, unix))]
+#[path = "../../bridge/tests/support/executable.rs"]
+mod test_executable;
 pub mod serial;
 pub mod texts;
 

@@ -6,10 +6,11 @@
 //! Unix only: the fake is a shell script.
 #![cfg(unix)]
 
+#[path = "../../bridge/tests/support/executable.rs"]
+mod executable;
 use codebot_app_services::ServiceError;
 use codebot_workspace_app::mac_automation::MacAutomation;
 use serde_json::Value;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
@@ -46,8 +47,7 @@ async fn the_requests_answer_as_electron() {
     let fixture: Value = serde_json::from_str(&text).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let (program, log) = (dir.path().join("osascript"), dir.path().join("calls.log"));
-    std::fs::write(&program, fixture["program"].as_str().unwrap().replace("<log>", log.to_str().unwrap())).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&program, fixture["program"].as_str().unwrap().replace("<log>", log.to_str().unwrap()));
     let cases = fixture["cases"].as_array().unwrap();
     assert!(cases.len() >= 15);
     for case in cases {

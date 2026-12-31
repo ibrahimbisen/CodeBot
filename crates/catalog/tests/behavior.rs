@@ -1,5 +1,8 @@
 //! Behavior tests: skill folders on disk, memory search on an in-memory SQLite, and the CLI wrappers
 //! against fake CLI scripts. No real vault, no real `op` or `pass-cli` is ever started.
+#[cfg(unix)]
+#[path = "../../bridge/tests/support/executable.rs"]
+mod executable;
 use codebot_catalog::{memory, password, plugins, skills};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -176,12 +179,10 @@ fn memory_save_plan_dedupes_limits_and_bumps_time() {
 #[cfg(unix)]
 mod cli {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn script(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
         let path = dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::executable::write(&path, format!("#!/bin/sh\n{body}\n"));
         path
     }
 
