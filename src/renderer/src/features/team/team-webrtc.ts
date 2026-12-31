@@ -38,7 +38,7 @@ export interface BridgeCommand {
     | "prepare-signal"
     | "disconnect"
     | "disconnect-peer"
-    | "keep-peer"
+    | "release-peer"
     | "close-connection"
     | "send"
     | "restart-ice"
@@ -57,7 +57,8 @@ export interface BridgeCommand {
   privateNetwork?: boolean;
   lanAddress?: string;
   waitForHost?: boolean;
-  keep?: boolean;
+  pathId?: string;
+  connection?: string;
   channel?: DataChannelKind;
   data?: string | ArrayBuffer;
 }
@@ -126,7 +127,8 @@ interface PathRepair {
 interface PeerState {
   id: string;
   signalHost: PeerState | null;
-  kept: boolean;
+  pathId: string | null;
+  connectedAs: string;
   clients: Map<string, PeerState>;
   role: "host" | "client";
   signalUrl: string;
@@ -302,7 +304,8 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
       const state: PeerState = {
         id: command.peerId,
         signalHost: null,
-        kept: false,
+        pathId: null,
+        connectedAs: "",
         clients: new Map(),
         role: command.peer,
         signalUrl: command.signalUrl,
@@ -363,13 +366,14 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
       const state = requirePeer(command.peerId);
       if (state.signalHost) disconnect(state.id, "this-side");
       else disconnectPeerConnection(state);
-    } else if (command.type === "keep-peer") {
-      keepPeer(command.peerId, command.keep === true);
+    } else if (command.type === "release-peer") {
+      releasePeer(command.peerId, command.pathId);
     } else if (command.type === "close-connection") {
       const state = peers.get(command.peerId);
-      if (state) closeKeptConnection(state, "this-side");
+      if (state && isConnectedAs(state, command.connection)) endConnection(state, "this-side");
     } else if (command.type === "send") {
       const state = requirePeer(command.peerId);
+      if (!isConnectedAs(state, command.connection)) throw new Error(sourceText("error.remote.channelNotOpen"));
       // Input goes on its own lane when the other peer has one; else on the desktop lane (an older app).
       const lane =
         command.channel === "input" && !(state.inputReady && state.channels.input?.readyState === "open")
@@ -693,7 +697,8 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
         ...state,
         id: crypto.randomUUID(),
         signalHost: state,
-        kept: false,
+        pathId: null,
+        connectedAs: "",
         clients: new Map(),
         socket: null,
         connectionId: null,
@@ -758,7 +763,7 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
   }
   if (message.type === "web-path-offer") {
     if (!state.signalHost || state.privateNetwork) return;
-    state.kept = true;
+    state.pathId = message.pathId;
     post({
       type: "web-path-offer",
       peerId: state.id,
@@ -798,17 +803,18 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
   if (message.channel !== "team" || message.connectionId !== state.connectionId) return;
   if (message.type === "offer") {
     const known = sdpFingerprint(state.peerConnection?.remoteDescription?.sdp);
-    if (state.kept && known && known !== sdpFingerprint(message.sdp)) closeKeptConnection(state, "identity-changed");
+    const offered = sdpFingerprint(message.sdp);
+    if (state.signalHost && known && offered && known !== offered) endConnection(state, "identity-changed");
     const connection = state.peerConnection ?? createPeerConnection(state, state.iceServers);
     if (restartsIce(connection, message.sdp) && !countIceRestart(state, connection)) {
       dropConnection(state, "ice-restarts");
       return;
     }
     const offersVideo = supportsVideoTrack() && /^m=video /mu.test(message.sdp);
-    const offered = state.privateNetwork ? privateNetworkSdp(message.sdp) : message.sdp;
+    const offerSdp = state.privateNetwork ? privateNetworkSdp(message.sdp) : message.sdp;
     await connection.setRemoteDescription({
       type: "offer",
-      sdp: offersVideo ? offerSdpForVideoTrack(offered) : offered,
+      sdp: offersVideo ? offerSdpForVideoTrack(offerSdp) : offerSdp,
     });
     const videoTrack = offersVideo ? openVideoTrack(state) : null;
     await videoTrack?.answer(connection).catch(() => undefined);
@@ -935,7 +941,7 @@ function createPeerConnection(state: PeerState, iceServers: RTCIceServer[]): RTC
       post({ type: "peer-path-lost", peerId: state.id });
     }
     if (connection.connectionState !== "closed") return;
-    if (state.kept) closeKeptConnection(state, "connection-closed");
+    if (state.pathId) endConnection(state, "connection-closed");
     else postDropped(state.id, "connection-closed");
   };
   return connection;
@@ -968,12 +974,15 @@ function bindDataChannel(state: PeerState, kind: DataChannelKind, channel: RTCDa
     announceInputLane();
     if (dataChannelNames.every((name) => state.channels[name]?.readyState === "open")) {
       try {
+        const localFingerprint = descriptionFingerprint(state.peerConnection?.localDescription ?? null);
+        const remoteFingerprint = descriptionFingerprint(state.peerConnection?.remoteDescription ?? null);
+        state.connectedAs = remoteFingerprint;
         post({
           type: "peer-connected",
           peerId: state.id,
           connectionId: state.connectionId,
-          localFingerprint: descriptionFingerprint(state.peerConnection?.localDescription ?? null),
-          remoteFingerprint: descriptionFingerprint(state.peerConnection?.remoteDescription ?? null),
+          localFingerprint,
+          remoteFingerprint,
         });
       } catch {
         failPeer(state);
@@ -994,7 +1003,7 @@ function bindDataChannel(state: PeerState, kind: DataChannelKind, channel: RTCDa
       if (data !== undefined) post({ type: "data", peerId: state.id, channel: kind, data });
     } catch {
       failPeer(state);
-      if (state.kept) return closeKeptConnection(state, "bad-data");
+      if (state.pathId) return endConnection(state, "bad-data");
       disconnectPeerConnection(state);
       postDropped(state.id, "bad-data");
     }
@@ -1537,8 +1546,8 @@ function disconnect(peerId: string, reason: DropReason = "this-side"): void {
   dropPreparedSignal(peerId);
   const state = peers.get(peerId);
   if (!state) return;
-  if (state.kept && LOSSES.has(reason)) {
-    closeKeptConnection(state, reason);
+  if (state.pathId && LOSSES.has(reason)) {
+    endConnection(state, reason);
     return;
   }
   state.closed = true;
@@ -1557,14 +1566,18 @@ function disconnect(peerId: string, reason: DropReason = "this-side"): void {
   if (state.signalHost) postDropped(peerId, reason);
 }
 
-function keepPeer(peerId: string, keep: boolean): void {
-  const state = peers.get(peerId);
-  if (!state?.signalHost) return;
-  state.kept = keep;
-  if (!keep && !state.peerConnection) disconnect(peerId, "no-path");
+function isConnectedAs(state: PeerState, connection: string | undefined): boolean {
+  return connection === undefined || connection === state.connectedAs;
 }
 
-function closeKeptConnection(state: PeerState, reason: DropReason): void {
+function releasePeer(peerId: string, pathId: string | undefined): void {
+  const state = peers.get(peerId);
+  if (!state?.pathId || state.pathId !== pathId) return;
+  state.pathId = null;
+  if (!state.peerConnection) disconnect(peerId, "no-path");
+}
+
+function endConnection(state: PeerState, reason: DropReason): void {
   if (!state.peerConnection) return;
   state.pathLost = false;
   closePeerConnection(state);
@@ -1593,6 +1606,7 @@ function closePeerConnection(state: PeerState): void {
   if (egress && !state.closed) post({ type: "egress-closed", peerId: state.id });
   state.peerConnection?.close();
   state.peerConnection = null;
+  state.connectedAs = "";
   state.channels = {};
   state.inputReady = false;
   closeVideoTrack(state);

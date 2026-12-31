@@ -268,24 +268,29 @@ impl Bridge {
         self.command(Command::DisconnectPeer { peer_id: peer_id.into() }).await
     }
 
-    pub async fn keep_peer(&self, peer_id: &str, keep: bool) -> RtcResult<()> {
+    pub async fn release_peer(&self, peer_id: &str, path_id: &str) -> RtcResult<()> {
         if !self.is_open() {
             return Ok(());
         }
-        self.command(Command::KeepPeer { peer_id: peer_id.into(), keep }).await
+        self.command(Command::ReleasePeer { peer_id: peer_id.into(), path_id: path_id.into() }).await
     }
 
-    pub async fn close_connection(&self, peer_id: &str) -> RtcResult<()> {
+    pub async fn close_connection(&self, peer_id: &str, connection: &str) -> RtcResult<()> {
         if !self.is_open() {
             return Ok(());
         }
-        self.command(Command::CloseConnection { peer_id: peer_id.into() }).await
+        self.command(Command::CloseConnection { peer_id: peer_id.into(), connection: connection.into() }).await
     }
 
     /// `send(peerId, channel, data)`.
     pub async fn send(&self, peer_id: &str, channel: Channel, data: Payload) -> RtcResult<()> {
         self.start().await?;
-        self.command(Command::Send { peer_id: peer_id.into(), channel, data }).await
+        self.command(Command::Send { peer_id: peer_id.into(), connection: None, channel, data }).await
+    }
+
+    pub async fn send_on(&self, peer_id: &str, connection: String, channel: Channel, data: Payload) -> RtcResult<()> {
+        self.start().await?;
+        self.command(Command::Send { peer_id: peer_id.into(), connection: Some(connection), channel, data }).await
     }
 
     /// `openEgress(peerId)`.
@@ -601,7 +606,20 @@ impl Bridge {
     /// another reach the page in that order (TS posts in the first step of the command). Without an open page it is
     /// `send` (which starts the page).
     pub fn send_ordered(&self, peer_id: &str, channel: Channel, data: Payload) -> BoxFuture<'static, RtcResult<()>> {
-        let command = Command::Send { peer_id: peer_id.into(), channel, data };
+        self.send_in_order(Command::Send { peer_id: peer_id.into(), connection: None, channel, data })
+    }
+
+    pub fn send_ordered_on(
+        &self,
+        peer_id: &str,
+        connection: String,
+        channel: Channel,
+        data: Payload,
+    ) -> BoxFuture<'static, RtcResult<()>> {
+        self.send_in_order(Command::Send { peer_id: peer_id.into(), connection: Some(connection), channel, data })
+    }
+
+    fn send_in_order(&self, command: Command) -> BoxFuture<'static, RtcResult<()>> {
         let started = {
             let state = self.state();
             state.page.is_some() && matches!(state.ready.as_ref().and_then(|(_, ready)| ready.peek()), Some(Ok(())))

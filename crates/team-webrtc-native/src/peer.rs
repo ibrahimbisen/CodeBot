@@ -172,7 +172,8 @@ struct Connection {
 struct Peer {
     id: String,
     parent: Option<String>,
-    kept: bool,
+    path_id: Option<String>,
+    connected_as: String,
     clients: HashMap<String, String>,
     role: Role,
     signal_url: String,
@@ -217,7 +218,8 @@ impl Peer {
         Self {
             id,
             parent: None,
-            kept: false,
+            path_id: None,
+            connected_as: String::new(),
             clients: HashMap::new(),
             role,
             signal_url,
@@ -465,13 +467,18 @@ impl Actor {
                 }
                 None => Err("The WebRTC peer does not exist.".to_string()),
             },
-            "keep-peer" => {
-                self.keep(&peer_id, flag("keep"));
+            "release-peer" => {
+                self.release(&peer_id, text("pathId"));
                 Ok(true)
             }
             "close-connection" => {
-                self.close_kept_connection(&peer_id, "this-side");
+                if text("connection").is_none_or(|connection| self.is_connected_as(&peer_id, &connection)) {
+                    self.end_connection(&peer_id, "this-side");
+                }
                 Ok(true)
+            }
+            "send" if text("connection").is_some_and(|connection| !self.is_connected_as(&peer_id, &connection)) => {
+                Err(failure(NOT_OPEN))
             }
             "send" => self.send(&peer_id, text("channel").as_deref(), data, &command_id),
             "open-egress" => self.open_egress(&peer_id).await.map(|()| true),
@@ -1220,7 +1227,7 @@ impl Actor {
         match message {
             ServerMessage::WebPathOffer(offer) => {
                 if state.parent.is_some() && !state.private_network {
-                    state.kept = true;
+                    state.path_id = Some(offer.path_id.clone());
                     self.post(json!({
                         "type": "web-path-offer",
                         "peerId": peer,
@@ -1245,10 +1252,15 @@ impl Actor {
             ServerMessage::Description { offer: true, connection_id, channel, sdp }
                 if channel == "team" && state.connection_id.as_deref() == Some(&connection_id) =>
             {
-                let known = state.connection.as_ref().and_then(|connection| connection.remote_sdp.as_deref());
-                let other_device = known.is_some_and(|known| network::fingerprint(known) != network::fingerprint(&sdp));
-                if state.kept && other_device {
-                    self.close_kept_connection(peer, "identity-changed");
+                let known = state
+                    .connection
+                    .as_ref()
+                    .and_then(|connection| connection.remote_sdp.as_deref())
+                    .and_then(network::fingerprint);
+                let other_identity =
+                    known.zip(network::fingerprint(&sdp)).is_some_and(|(known, offered)| known != offered);
+                if state.parent.is_some() && other_identity {
+                    self.end_connection(peer, "identity-changed");
                 }
                 let Some(state) = self.peers.get_mut(peer) else { return Ok(()) };
                 let current = state.connection.as_ref().and_then(|connection| connection.remote_sdp.as_deref());
@@ -1627,6 +1639,7 @@ impl Actor {
                 let remote = connection.remote_sdp.as_deref().and_then(network::fingerprint);
                 match (local, remote) {
                     (Some(local), Some(remote)) => {
+                        state.connected_as = remote.clone();
                         let connection_id = state.connection_id.clone();
                         self.post(json!({
                             "type": "peer-connected",
@@ -1668,10 +1681,10 @@ impl Actor {
                         return;
                     }
                     Err(error) => {
-                        let kept = state.kept;
+                        let kept = state.path_id.is_some();
                         self.fail_peer(peer, error);
                         if kept {
-                            return self.close_kept_connection(peer, "bad-data");
+                            return self.end_connection(peer, "bad-data");
                         }
                         self.disconnect_connection(peer);
                         self.dropped(peer, "bad-data");
@@ -1751,17 +1764,25 @@ impl Actor {
         state.decoders.clear();
         state.open_channels.clear();
         state.input_ready = false;
+        state.connected_as.clear();
     }
 
-    fn keep(&mut self, peer: &str, keep: bool) {
-        let Some(state) = self.peers.get_mut(peer).filter(|state| state.parent.is_some()) else { return };
-        state.kept = keep;
-        if !keep && state.connection.is_none() {
+    fn is_connected_as(&self, peer: &str, connection: &str) -> bool {
+        self.peers.get(peer).is_some_and(|state| state.connected_as == connection)
+    }
+
+    fn release(&mut self, peer: &str, path_id: Option<String>) {
+        let Some(state) = self.peers.get_mut(peer).filter(|state| state.path_id.is_some() && state.path_id == path_id)
+        else {
+            return;
+        };
+        state.path_id = None;
+        if state.connection.is_none() {
             self.disconnect(peer, "no-path");
         }
     }
 
-    fn close_kept_connection(&mut self, peer: &str, reason: &str) {
+    fn end_connection(&mut self, peer: &str, reason: &str) {
         let Some(state) = self.peers.get_mut(peer).filter(|state| state.connection.is_some()) else { return };
         let connection_id = state.connection_id.clone();
         state.path_lost = false;
@@ -1779,8 +1800,8 @@ impl Actor {
 
     fn disconnect(&mut self, peer: &str, reason: &str) {
         let Some(state) = self.peers.get(peer) else { return };
-        if state.kept && LOSSES.contains(&reason) {
-            return self.close_kept_connection(peer, reason);
+        if state.path_id.is_some() && LOSSES.contains(&reason) {
+            return self.end_connection(peer, reason);
         }
         let parent = state.parent.clone();
         for child in state.clients.values().cloned().collect::<Vec<_>>() {

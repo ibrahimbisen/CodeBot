@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use tokio::sync::{Semaphore, mpsc, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
@@ -19,6 +19,8 @@ use crate::web_link::{
 };
 
 const FINISH_LIMIT: Duration = Duration::from_secs(10);
+const LONGEST_FINISH: Duration = Duration::from_secs(120);
+const INBOUND_BYTES_LIMIT: usize = 16 * 1024 * 1024;
 
 const LOG: &str = "team-web-path";
 const JOIN_LIMIT: Duration = Duration::from_secs(30);
@@ -55,17 +57,17 @@ pub fn address(signal_url: &str) -> Option<String> {
 
 pub enum LinkEvent {
     Open(Binding),
-    Data(Channel, Payload),
+    Data(Channel, Payload, Option<OwnedSemaphorePermit>),
     Line(bool),
     Ended,
 }
 
 enum Command {
     Attach { line: LineId, greeting: Greeting, out: mpsc::UnboundedSender<LineCommand> },
-    Received { line: LineId, message: Bytes },
+    Received { line: LineId, message: Bytes, room: OwnedSemaphorePermit },
     LineClosed { line: LineId },
     Send { channel: LinkChannel, data: Payload, reply: oneshot::Sender<oneshot::Receiver<Result<(), LinkError>>> },
-    SignedIn,
+    SignedIn(bool),
     Finish { reply: oneshot::Sender<Result<(), LinkError>> },
     End,
 }
@@ -79,12 +81,17 @@ pub enum LineCommand {
 pub struct LinkHandle {
     commands: mpsc::UnboundedSender<Command>,
     room: Arc<Semaphore>,
+    inbound: Arc<Semaphore>,
 }
 
 impl LinkHandle {
     pub fn start(link: Link, notify: impl Fn(LinkEvent) + Send + 'static) -> Self {
         let (commands, receiver) = mpsc::unbounded_channel();
-        let handle = Self { commands, room: Arc::new(Semaphore::new(QUEUE_BYTES_LIMIT)) };
+        let handle = Self {
+            commands,
+            room: Arc::new(Semaphore::new(QUEUE_BYTES_LIMIT)),
+            inbound: Arc::new(Semaphore::new(INBOUND_BYTES_LIMIT)),
+        };
         let runner = Runner {
             link,
             id: NEXT_LINK.fetch_add(1, Ordering::Relaxed),
@@ -94,7 +101,10 @@ impl LinkHandle {
             finished: false,
             other_ended: false,
             sign_in_until: Some(now() + SIGN_IN_LIMIT),
+            finish_started_at: None,
             closes_at: None,
+            progress: (0, 0),
+            inbound: None,
             lost_at: None,
             held: false,
         };
@@ -109,10 +119,7 @@ impl LinkHandle {
     }
 
     pub async fn send(&self, channel: LinkChannel, data: Payload) -> Result<(), LinkError> {
-        let bytes = match &data {
-            Payload::Text(text) => text.len(),
-            Payload::Binary(bytes) => bytes.len(),
-        };
+        let bytes = payload_bytes(&data);
         if bytes > PAYLOAD_BYTES_LIMIT {
             return Err(LinkError::PayloadTooLarge);
         }
@@ -123,21 +130,31 @@ impl LinkHandle {
         sent.await.unwrap_or(Err(LinkError::Closed))
     }
 
-    pub fn signed_in(&self) {
-        let _ = self.commands.send(Command::SignedIn);
+    pub fn set_signed_in(&self, signed_in: bool) {
+        let _ = self.commands.send(Command::SignedIn(signed_in));
+    }
+
+    async fn receive(&self, line: LineId, message: Bytes) {
+        if let Ok(room) = Arc::clone(&self.inbound).acquire_many_owned(message.len() as u32).await {
+            let _ = self.commands.send(Command::Received { line, message, room });
+        }
     }
 
     pub async fn finish(&self) -> Result<(), LinkError> {
         let (reply, confirmed) = oneshot::channel();
         self.commands.send(Command::Finish { reply }).map_err(|_| LinkError::Closed)?;
-        match tokio::time::timeout(FINISH_LIMIT, confirmed).await {
-            Ok(confirmed) => confirmed.unwrap_or(Err(LinkError::Closed)),
-            Err(_) => Err(LinkError::Closed),
-        }
+        confirmed.await.unwrap_or(Err(LinkError::Closed))
     }
 
     pub fn end(&self) {
         let _ = self.commands.send(Command::End);
+    }
+}
+
+fn payload_bytes(payload: &Payload) -> usize {
+    match payload {
+        Payload::Text(text) => text.len(),
+        Payload::Binary(bytes) => bytes.len(),
     }
 }
 
@@ -166,7 +183,10 @@ struct Runner {
     finished: bool,
     other_ended: bool,
     sign_in_until: Option<Instant>,
+    finish_started_at: Option<Instant>,
     closes_at: Option<Instant>,
+    progress: (u64, u64),
+    inbound: Option<OwnedSemaphorePermit>,
     lost_at: Option<Instant>,
     held: bool,
 }
@@ -203,7 +223,13 @@ impl Runner {
                 self.lines.insert(line, out);
                 self.link.attach_host(line, greeting, now);
             }
-            Command::Received { line, message } => self.link.receive(line, &message, now),
+            Command::Received { line, message, room } => {
+                match &mut self.inbound {
+                    Some(inbound) => inbound.merge(room),
+                    None => self.inbound = Some(room),
+                }
+                self.link.receive(line, &message, now);
+            }
             Command::LineClosed { line } => {
                 self.lines.remove(&line);
                 self.link.line_closed(line);
@@ -211,13 +237,27 @@ impl Runner {
             Command::Send { channel, data, reply } => {
                 let _ = reply.send(self.link.send(channel, data, now));
             }
-            Command::SignedIn => self.sign_in_until = None,
+            Command::SignedIn(signed_in) => {
+                self.sign_in_until = if signed_in { None } else { Some(now + SIGN_IN_LIMIT) };
+            }
             Command::Finish { reply } => {
                 self.finishing = Some((self.link.finish(now), reply));
-                self.closes_at = Some(now + FINISH_LIMIT);
+                self.limit_finish(now);
             }
             Command::End => self.link.close(),
         }
+        let progress = self.link.progress();
+        if progress != self.progress {
+            self.progress = progress;
+            if self.closes_at.is_some() {
+                self.limit_finish(now);
+            }
+        }
+    }
+
+    fn limit_finish(&mut self, now: Instant) {
+        let started_at = *self.finish_started_at.get_or_insert(now);
+        self.closes_at = Some((now + FINISH_LIMIT).min(started_at + LONGEST_FINISH));
     }
 
     fn deliver(&mut self, notify: &impl Fn(LinkEvent)) -> bool {
@@ -236,14 +276,17 @@ impl Runner {
                 Output::Open { binding } => {
                     notify(LinkEvent::Open(Binding { local_fingerprint: binding.clone(), remote_fingerprint: binding }))
                 }
-                Output::Data { channel, payload } => notify(LinkEvent::Data(
-                    match channel {
+                Output::Data { channel, payload } => {
+                    let bytes = payload_bytes(&payload);
+                    let room =
+                        self.inbound.as_mut().and_then(|inbound| inbound.split(bytes.min(inbound.num_permits())));
+                    let channel = match channel {
                         LinkChannel::Rpc => Channel::Rpc,
                         LinkChannel::Events => Channel::Events,
                         LinkChannel::Files => Channel::Files,
-                    },
-                    payload,
-                )),
+                    };
+                    notify(LinkEvent::Data(channel, payload, room));
+                }
                 Output::LineChanged { connected } => {
                     self.lost_at = if connected { None } else { Some(now()) };
                     self.release();
@@ -251,11 +294,15 @@ impl Runner {
                 }
                 Output::Ended => {
                     self.other_ended = true;
-                    self.closes_at.get_or_insert(now() + FINISH_LIMIT);
+                    self.limit_finish(now());
                 }
                 Output::Failed(reason) => tracing::warn!(target: LOG, "{reason}"),
                 Output::AttachFailed => {}
             }
+        }
+        if let Some(inbound) = &mut self.inbound {
+            let used = inbound.num_permits().saturating_sub(self.link.partial_bytes());
+            drop(inbound.split(used));
         }
         if let Some((confirmed, _)) = &mut self.finishing
             && let Ok(result) = confirmed.try_recv()
@@ -368,9 +415,7 @@ pub async fn carry(
     let reads = async {
         while let Some(Ok(message)) = read.next().await {
             match message {
-                Message::Binary(message) => {
-                    let _ = link.commands.send(Command::Received { line, message });
-                }
+                Message::Binary(message) => link.receive(line, message).await,
                 Message::Text(_) | Message::Close(_) => return,
                 _ => {}
             }
@@ -390,4 +435,76 @@ pub async fn carry(
         () = writes => {}
     }
     let _ = link.commands.send(Command::LineClosed { line });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_line_finishes_while_confirmations_come() {
+        let started_at = now();
+        let mut device = Link::device("host-1", "session-1", started_at);
+        device.attach_device(1, started_at);
+        let Some(Output::Send { message, .. }) = device.next_output() else { panic!("no first message") };
+        let greeting = Greeting::read(&message).unwrap();
+        let handle = LinkHandle::start(Link::host("host-1", "session-1", *greeting.link_id(), started_at), |_| {});
+        handle.set_signed_in(true);
+        let mut out = handle.attach(1, greeting);
+        let sender = handle.clone();
+        let mut finished = tokio::spawn(async move {
+            sender.send(LinkChannel::Files, Payload::Binary(vec![7; 3 * 1024 * 1024])).await?;
+            sender.finish().await
+        });
+        let mut received = 0;
+        let result = loop {
+            tokio::select! {
+                result = &mut finished => break result.unwrap(),
+                Some(LineCommand::Send(message)) = out.recv() => {
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    device.receive(1, &message, now());
+                }
+                () = tokio::time::sleep(Duration::from_millis(200)) => device.tick(now()),
+            }
+            while let Some(output) = device.next_output() {
+                match output {
+                    Output::Send { message, .. } => handle.receive(1, message).await,
+                    Output::Data { payload, .. } => received += payload_bytes(&payload),
+                    _ => {}
+                }
+            }
+        };
+        assert_eq!((result, received), (Ok(()), 3 * 1024 * 1024));
+        assert!(now() - started_at > 2 * FINISH_LIMIT);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_line_without_confirmations_does_not_finish() {
+        let started_at = now();
+        let mut device = Link::device("host-1", "session-1", started_at);
+        device.attach_device(1, started_at);
+        let Some(Output::Send { message, .. }) = device.next_output() else { panic!("no first message") };
+        let greeting = Greeting::read(&message).unwrap();
+        let handle = LinkHandle::start(Link::host("host-1", "session-1", *greeting.link_id(), started_at), |_| {});
+        handle.set_signed_in(true);
+        let _out = handle.attach(1, greeting);
+        assert_eq!(handle.finish().await, Err(LinkError::Closed));
+        assert!(now() - started_at < 2 * FINISH_LIMIT);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_link_that_lost_its_sign_in_ends_in_time() {
+        let started_at = now();
+        let link = Link::host("host-1", "session-1", [7; 16], started_at);
+        let (ended, mut end) = mpsc::unbounded_channel();
+        let handle = LinkHandle::start(link, move |event| {
+            if matches!(event, LinkEvent::Ended) {
+                let _ = ended.send(());
+            }
+        });
+        handle.set_signed_in(true);
+        assert!(tokio::time::timeout(2 * SIGN_IN_LIMIT, end.recv()).await.is_err());
+        handle.set_signed_in(false);
+        assert_eq!(tokio::time::timeout(2 * SIGN_IN_LIMIT, end.recv()).await, Ok(Some(())));
+    }
 }

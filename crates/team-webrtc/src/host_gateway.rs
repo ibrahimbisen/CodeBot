@@ -596,15 +596,18 @@ impl HostGateway {
     }
 
     fn on_web_path_offer(&self, peer_id: &str, offer: WebPathOffer) {
-        if self.hooks().private_network() {
-            return;
-        }
         let (peer, address) = {
             let state = self.state();
             (state.peers.get(peer_id).cloned(), state.signal_url.as_deref().and_then(web_path::address))
         };
-        if let (Some(peer), Some(address)) = (peer, address) {
-            peer.open_web_path(address, offer);
+        match (peer, address) {
+            (Some(peer), Some(address)) if !self.hooks().private_network() => peer.open_web_path(address, offer),
+            _ => {
+                let (bridge, peer_id) = (self.bridge().clone(), peer_id.to_string());
+                tokio::spawn(async move {
+                    let _ = bridge.release_peer(&peer_id, &offer.path_id).await;
+                });
+            }
         }
     }
 

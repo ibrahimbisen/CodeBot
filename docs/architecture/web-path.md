@@ -47,15 +47,17 @@ sign-in, is ready. So the two are never mixed:
 | 1 | The link works. The device makes a normal WebRTC connection for the same Signal session, with the normal channels |
 | 2 | The device gets a new ticket and does the full sign-in on the `rpc` channel of that connection. The signed text has the DTLS fingerprints of that connection, not the web path text |
 | 3 | The host checks the ticket and the signature. It keeps the open session, with its event numbers and answers, because the session is the same |
-| 4 | After `auth-confirmed`, each side sends what still waits, then the end record on the link (`finish()`). A file that is being sent finishes on the link |
+| 4 | After `auth-confirmed`, each side sends what still waits, then the end record on the link (`finish()`). A file that is being sent continues on WebRTC from its last confirmed part |
 | 5 | When the other side confirmed the end record, this side sends on the normal channels. So the other side already has all earlier data, and nothing changes its order |
 | 6 | When both ends are confirmed, the device closes the WebSocket. Remote desktop, the live browser view and large files are available again |
 
 The state stays `online`, open requests get their answer on the new channels, and the event numbers continue. So the workspace does
 not load again. The two sides exchange the end records in about one round trip.
 
-When the sign-in fails or the connection breaks before step 4, the device closes that WebRTC connection and stays on the link. When an end
-record is not confirmed in 10 s, the device closes both and makes a new connection, as after each break.
+When the sign-in fails or the connection breaks before step 4, the device closes that WebRTC connection and stays on the link. A side
+waits for the end record as long as confirmations or records arrive: at most 10 s without one, and at most 120 s in all. When the link ends before
+that, the host keeps the session on the WebRTC connection that is signed in, and sends `event-reset` there. The device does the same: it keeps that
+connection, sends its open requests again with the same request IDs, and closes both connections only when WebRTC does not work.
 
 ### Rules for the two connections
 
@@ -101,6 +103,11 @@ connection number, binding and `signed_in`. `Route` says which connection carrie
   again. Only a resume and the move back to WebRTC keep the session.
 - A file that is being sent when the move starts continues on WebRTC from the last confirmed part. A file above the limit that was already
   being sent waits for WebRTC. A new one is refused, and the message gives the reason.
+- Data that waits for a route belongs to one local session. It is never sent in another session or on a connection that is not signed in.
+- One sign-in check runs at a time for each connection. A newer `auth-init` waits, and only the newest one is used.
+- The host reads at most 16 MiB from a link that it did not use yet. Then it stops reading, so the flow control stops the device.
+- An offer with another DTLS fingerprint is always another connection. The page closes the old one and makes a new one, also without a web path.
+  An ICE restart keeps the fingerprint, so it keeps the connection.
 - Signal keeps one connection ID for the WebRTC connection and the web path. So the end of the WebRTC connection must not end the peer of the page
   while a web path is open. These page messages do that:
 
@@ -108,8 +115,11 @@ connection number, binding and `signed_in`. `Route` says which connection carrie
 | --- | --- | --- |
 | `web-path-offer` | Page to Rust | The offer from Signal. The page then keeps the peer |
 | `peer-connection-closed` | Page to Rust | The WebRTC connection of a kept peer ended. The peer stays |
-| `keep-peer` | Rust to page | `keep: false` when no web path is open. A peer without a WebRTC connection then ends |
-| `close-connection` | Rust to page | Closes only the WebRTC connection of the peer |
+| `release-peer` | Rust to page | No web path is open. It names the path ID of the last offer, so it does nothing after a newer offer. A peer without a WebRTC connection then ends |
+| `close-connection` | Rust to page | Closes only the WebRTC connection of the peer. It names the connection |
+| `send` | Rust to page | As before. The host also names the connection, and the page refuses it for another one |
+
+The name of a WebRTC connection is the DTLS fingerprint of the device in `peer-connected`. It is empty before that message.
 
 ## Parts
 

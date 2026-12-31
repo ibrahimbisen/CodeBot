@@ -211,7 +211,7 @@ async fn a_link_without_a_sign_in_carries_no_data() {
         device.closed().await;
         assert!(host.requests.lock().unwrap().is_empty(), "{channel:?}");
         let command = host.next_command().await;
-        assert_eq!((&command.fields["type"], &command.fields["keep"]), (&json!("keep-peer"), &json!(false)));
+        assert_eq!((&command.fields["type"], &command.fields["pathId"]), (&json!("release-peer"), &json!("path-1")));
         host.peer.dispose().await;
     }
 }
@@ -318,8 +318,62 @@ async fn the_return_to_webrtc_keeps_the_session_and_the_event_numbers() {
     assert_eq!(host.next_send().await.1["requestId"], "request-after");
     device.socket = None;
     let command = host.next_command().await;
-    assert_eq!((&command.fields["type"], &command.fields["keep"]), (&json!("keep-peer"), &json!(false)));
+    assert_eq!((&command.fields["type"], &command.fields["pathId"]), (&json!("release-peer"), &json!("path-1")));
     assert!(host.hooks.closed.lock().unwrap().is_empty());
+    host.peer.dispose().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn data_that_waits_for_a_move_never_goes_to_an_unsigned_connection() {
+    let (mut host, _signal, mut device) = signed_in("web-path-waiting-data").await;
+    device.send(LinkChannel::Events, &event_ack());
+    device.next(LinkChannel::Events).await;
+    host.sign_in("webrtc").await;
+    host.events.send(r#"{"type":"vault-changed"}"#.into()).unwrap();
+    host.no_command().await;
+    host.post(json!({ "type": "peer-connection-closed", "peerId": PEER, "reason": "identity-changed" }));
+    host.connect("other");
+    host.no_command().await;
+    host.peer.end_web_path();
+    assert_eq!(host.next_command().await.fields["type"], "release-peer");
+    host.no_command().await;
+    host.peer.dispose().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn webrtc_continues_when_the_link_ends_during_the_move() {
+    for ends_early in [true, false] {
+        let (mut host, _signal, mut device) = signed_in(&format!("web-path-lost-move-{ends_early}")).await;
+        device.send(LinkChannel::Events, &event_ack());
+        device.next(LinkChannel::Events).await;
+        host.sign_in("webrtc").await;
+        if ends_early {
+            host.peer.end_web_path();
+        }
+        let mut commands = vec![host.next_command_in(3 * WAIT).await, host.next_command().await];
+        commands.sort_by_key(|command| command.fields["type"] == "send");
+        assert_eq!(commands[0].fields["type"], "release-peer");
+        let reset: Value = serde_json::from_str(commands[1].fields["data"].as_str().unwrap()).unwrap();
+        assert_eq!((&reset["type"], &reset["nextSequence"]), (&json!("event-reset"), &json!(2)));
+        assert_eq!(commands[1].fields["connection"], "client-webrtc");
+        host.data("rpc", request("request-after", "/v1/missing"));
+        assert_eq!(host.next_send().await.1["requestId"], "request-after");
+        host.events.send(r#"{"type":"vault-changed"}"#.into()).unwrap();
+        assert_eq!(host.next_send().await.1["sequence"], 2);
+        assert_eq!(host.member(), host.session_member());
+        assert!(host.hooks.closed.lock().unwrap().is_empty());
+        host.peer.dispose().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_directly_after_the_sign_in_is_taken() {
+    let (mut host, mut signal) = open("web-path-first-file").await;
+    let mut device = Device::open(&host, &mut signal).await;
+    device.sign_in(&mut host).await;
+    device.send(LinkChannel::Files, &file_open(FILE_ID, 5));
+    let ack = device.next(LinkChannel::Files).await;
+    assert_eq!((&ack["type"], &ack["transferId"]), (&json!("file-ack"), &json!(FILE_ID)));
     host.peer.dispose().await;
 }
 
@@ -332,7 +386,7 @@ async fn a_revoked_session_and_the_private_network_route_end_the_link() {
     let (mut host, _signal, mut device) = signed_in("web-path-private").await;
     host.peer.end_web_path();
     device.closed().await;
-    assert_eq!(host.next_command().await.fields["type"], "keep-peer");
+    assert_eq!(host.next_command().await.fields["type"], "release-peer");
     host.peer.dispose().await;
 }
 

@@ -238,8 +238,8 @@ pub enum Command {
     SetPrivateNetwork { peer_id: String, private_network: bool },
     Disconnect { peer_id: String },
     DisconnectPeer { peer_id: String },
-    KeepPeer { peer_id: String, keep: bool },
-    CloseConnection { peer_id: String },
+    ReleasePeer { peer_id: String, path_id: String },
+    CloseConnection { peer_id: String, connection: String },
     RestartIce { peer_id: String },
     /// `peerId: "all"`.
     RenewSignals,
@@ -250,7 +250,7 @@ pub enum Command {
     /// `peerId: "all"`.
     Ping,
     SendEgress { peer_id: String, data: Payload },
-    Send { peer_id: String, channel: Channel, data: Payload },
+    Send { peer_id: String, connection: Option<String>, channel: Channel, data: Payload },
 }
 
 impl Command {
@@ -262,7 +262,7 @@ impl Command {
             Command::SetPrivateNetwork { .. } => "set-private-network",
             Command::Disconnect { .. } => "disconnect",
             Command::DisconnectPeer { .. } => "disconnect-peer",
-            Command::KeepPeer { .. } => "keep-peer",
+            Command::ReleasePeer { .. } => "release-peer",
             Command::CloseConnection { .. } => "close-connection",
             Command::RestartIce { .. } => "restart-ice",
             Command::RenewSignals => "renew-signals",
@@ -305,13 +305,16 @@ impl Command {
                 map.insert("peerId".into(), json!(peer_id));
                 map.insert("privateNetwork".into(), json!(private_network));
             }
-            Command::KeepPeer { peer_id, keep } => {
+            Command::ReleasePeer { peer_id, path_id } => {
                 map.insert("peerId".into(), json!(peer_id));
-                map.insert("keep".into(), json!(keep));
+                map.insert("pathId".into(), json!(path_id));
+            }
+            Command::CloseConnection { peer_id, connection } => {
+                map.insert("peerId".into(), json!(peer_id));
+                map.insert("connection".into(), json!(connection));
             }
             Command::Disconnect { peer_id }
             | Command::DisconnectPeer { peer_id }
-            | Command::CloseConnection { peer_id }
             | Command::RestartIce { peer_id }
             | Command::OpenEgress { peer_id }
             | Command::CloseEgress { peer_id } => {
@@ -324,8 +327,11 @@ impl Command {
                 map.insert("peerId".into(), json!(peer_id));
                 data = Some(payload.clone());
             }
-            Command::Send { peer_id, channel, data: payload } => {
+            Command::Send { peer_id, connection, channel, data: payload } => {
                 map.insert("peerId".into(), json!(peer_id));
+                if let Some(connection) = connection {
+                    map.insert("connection".into(), json!(connection));
+                }
                 map.insert("channel".into(), json!(channel.as_str()));
                 data = Some(payload.clone());
             }

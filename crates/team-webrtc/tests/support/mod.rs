@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -30,6 +31,8 @@ pub const QUIET: Duration = Duration::from_millis(200);
 
 pub struct Hooks {
     ticket: VerifiedTicket,
+    checks: Arc<AtomicUsize>,
+    pub checks_at_once: Arc<AtomicUsize>,
     pub members: Mutex<Vec<Option<String>>>,
     pub paths: Mutex<Vec<bool>>,
     pub closed: Mutex<Vec<String>>,
@@ -41,8 +44,13 @@ impl HostHooks for Hooks {
     }
 
     fn verify_client_ticket(&self, _ticket: String) -> BoxFuture<'static, RtcResult<VerifiedTicket>> {
-        let claims = self.ticket.clone();
-        Box::pin(async move { Ok(claims) })
+        let (claims, checks, most) = (self.ticket.clone(), self.checks.clone(), self.checks_at_once.clone());
+        Box::pin(async move {
+            most.fetch_max(checks.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            checks.fetch_sub(1, Ordering::SeqCst);
+            Ok(claims)
+        })
     }
 
     fn close_session(&self, session_id: String) -> BoxFuture<'static, RtcResult<()>> {
@@ -91,6 +99,8 @@ impl Host {
                 session_expires_at: expires as f64,
                 client_public_key: client_public.clone(),
             },
+            checks: Arc::default(),
+            checks_at_once: Arc::default(),
             members: Mutex::default(),
             paths: Mutex::default(),
             closed: Mutex::default(),
@@ -169,7 +179,11 @@ impl Host {
 
     pub async fn sign_in(&mut self, name: &str) {
         let binding = self.connect(name);
-        let init = self.auth_init(&binding);
+        self.sign_in_on(&binding).await;
+    }
+
+    pub async fn sign_in_on(&mut self, binding: &Binding) {
+        let init = self.auth_init(binding);
         self.data("rpc", init);
         let (_, ready) = self.next_send().await;
         self.data("rpc", auth_complete(&ready));
@@ -178,7 +192,11 @@ impl Host {
     }
 
     pub async fn next_command(&mut self) -> PageMessage {
-        tokio::time::timeout(WAIT, self.commands.recv()).await.expect("no command came").unwrap()
+        self.next_command_in(WAIT).await
+    }
+
+    pub async fn next_command_in(&mut self, wait: Duration) -> PageMessage {
+        tokio::time::timeout(wait, self.commands.recv()).await.expect("no command came").unwrap()
     }
 
     pub async fn next_send(&mut self) -> (String, Value) {

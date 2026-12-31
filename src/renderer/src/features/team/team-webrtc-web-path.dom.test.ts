@@ -18,7 +18,7 @@ let connections: FakeConnection[] = [];
 let posted: PageMessage[] = [];
 let page: FakePort;
 
-const sdp = (device: string) => `v=0\r\na=ice-ufrag:${device}\r\na=fingerprint:sha-256 ${device}\r\n`;
+const sdp = (device: string, ice = device) => `v=0\r\na=ice-ufrag:${ice}\r\na=fingerprint:sha-256 ${device}\r\n`;
 
 class FakeSocket extends EventTarget {
   static readonly CONNECTING = 0;
@@ -117,7 +117,7 @@ async function connect(peer: "host" | "client", privateNetwork = false): Promise
   });
 }
 
-async function offerWebPath(): Promise<string> {
+async function announceDevice(): Promise<string> {
   await receive({
     type: "peer-ready",
     connectionId: CONNECTION,
@@ -128,6 +128,11 @@ async function offerWebPath(): Promise<string> {
     sessionExpiresAt: 4_000_000_000,
     resumed: false,
   });
+  return posts("incoming-peer")[0]?.peerId ?? "";
+}
+
+async function offerWebPath(): Promise<string> {
+  const peerId = await announceDevice();
   await receive({
     type: "web-path-offer",
     connectionId: CONNECTION,
@@ -135,11 +140,11 @@ async function offerWebPath(): Promise<string> {
     token: TOKEN,
     expiresInMs: 30_000,
   });
-  return posts("incoming-peer")[0]?.peerId ?? "";
+  return peerId;
 }
 
-const offer = (device: string) =>
-  receive({ type: "offer", connectionId: CONNECTION, channel: "team", sdp: sdp(device) });
+const offer = (device: string, ice = device) =>
+  receive({ type: "offer", connectionId: CONNECTION, channel: "team", sdp: sdp(device, ice) });
 
 describe("the web path of a host", () => {
   beforeEach(async () => {
@@ -214,12 +219,50 @@ describe("the web path of a host", () => {
     expect(sent("disconnect")).toEqual([]);
   });
 
+  it("makes a new WebRTC connection for another identity, also without a web path", async () => {
+    await connect("host");
+    const peerId = await announceDevice();
+    await offer("BB");
+    await offer("BB", "restart");
+    expect(posts("peer-connection-closed")).toEqual([]);
+    expect(connections).toHaveLength(1);
+    await offer("CC");
+    expect(posts("peer-connection-closed")).toMatchObject([{ peerId, reason: "identity-changed" }]);
+    expect(connections).toHaveLength(2);
+    expect(sent("answer")).toHaveLength(3);
+    expect(sent("disconnect")).toEqual([]);
+    expect(posts("peer-disconnected")).toEqual([]);
+  });
+
+  it("does nothing for a command that names an earlier WebRTC connection", async () => {
+    await connect("host");
+    const peerId = await offerWebPath();
+    await offer("BB");
+    await command({ type: "close-connection", peerId, connection: "AN EARLIER ONE" });
+    expect(posts("peer-connection-closed")).toEqual([]);
+    await command({ type: "send", peerId, channel: "rpc", data: "{}", connection: "AN EARLIER ONE" });
+    expect(posts("command-error")).toHaveLength(1);
+    await command({ type: "close-connection", peerId, connection: "" });
+    expect(posts("peer-connection-closed")).toMatchObject([{ peerId, reason: "this-side" }]);
+  });
+
+  it("ignores an offer of a web path that is not valid", async () => {
+    await connect("host");
+    await announceDevice();
+    await receive({ type: "web-path-offer", connectionId: CONNECTION, pathId: "short" });
+    expect(posts("web-path-offer")).toEqual([]);
+    expect(posts("peer-error")).toEqual([]);
+    expect(posts("peer-disconnected")).toEqual([]);
+  });
+
   it("lets the device go when the web path ended and no WebRTC connection is left", async () => {
     await connect("host");
     const peerId = await offerWebPath();
     await command({ type: "close-connection", peerId });
     expect(posts("peer-disconnected")).toEqual([]);
-    await command({ type: "keep-peer", peerId, keep: false });
+    await command({ type: "release-peer", peerId, pathId: "an-earlier-path" });
+    expect(posts("peer-disconnected")).toEqual([]);
+    await command({ type: "release-peer", peerId, pathId: PATH_ID });
     expect(posts("peer-disconnected")).toMatchObject([{ peerId, reason: "no-path" }]);
     expect(sent("disconnect")).toHaveLength(1);
   });

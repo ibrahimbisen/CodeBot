@@ -145,6 +145,14 @@ impl Link {
         self.failure
     }
 
+    pub fn progress(&self) -> (u64, u64) {
+        (self.confirmed_through, self.received_through)
+    }
+
+    pub fn partial_bytes(&self) -> usize {
+        self.partial.values().map(|partial| partial.bytes.len()).sum()
+    }
+
     pub fn next_output(&mut self) -> Option<Output> {
         self.outputs.pop_front()
     }

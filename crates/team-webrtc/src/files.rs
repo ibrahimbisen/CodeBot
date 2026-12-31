@@ -23,7 +23,7 @@ use futures_util::stream::BoxStream;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{Notify, OwnedSemaphorePermit, mpsc, oneshot};
 use tokio::time::Instant;
 
 use crate::bridge::{Bridge, ListenerId};
@@ -59,6 +59,8 @@ pub trait FileLane: Send + Sync {
     fn fail(&self, peer_id: &str) -> BoxFuture<'static, ()>;
     fn check(&self, size: u64) -> RtcResult<()>;
 }
+
+type QueuedFrame = (String, Payload, Option<OwnedSemaphorePermit>);
 
 struct BridgeLane(Bridge);
 
@@ -163,7 +165,7 @@ struct Inner {
     operations: AtomicUsize,
     idle: Notify,
     listeners: Mutex<Vec<ListenerId>>,
-    queue: mpsc::UnboundedSender<(String, Payload)>,
+    queue: mpsc::UnboundedSender<QueuedFrame>,
 }
 
 /// `TeamWebRtcFileTransfer`. Cheap to clone.
@@ -305,7 +307,7 @@ impl FileTransfer {
         accept_peer: Box<dyn Fn(&str) -> bool + Send + Sync>,
         activity: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Self {
-        let (queue, mut frames) = mpsc::unbounded_channel::<(String, Payload)>();
+        let (queue, mut frames) = mpsc::unbounded_channel::<QueuedFrame>();
         let transfer = Self(Arc::new(Inner {
             bridge: bridge.clone(),
             lane,
@@ -331,7 +333,7 @@ impl FileTransfer {
                 BridgeEvent::Disconnected { peer_id } => transfer.set_peer_authenticated(peer_id, false),
                 BridgeEvent::Data { peer_id, channel: Channel::Files, data } => {
                     if (transfer.0.accept_peer)(peer_id) {
-                        transfer.take(peer_id, data.clone());
+                        transfer.take(peer_id, data.clone(), None);
                     }
                 }
                 _ => {}
@@ -340,7 +342,7 @@ impl FileTransfer {
         transfer.0.listeners.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(listener);
         let weak = Arc::downgrade(&transfer.0);
         tokio::spawn(async move {
-            while let Some((peer_id, data)) = frames.recv().await {
+            while let Some((peer_id, data, _room)) = frames.recv().await {
                 let Some(inner) = weak.upgrade() else { return };
                 let transfer = FileTransfer(inner);
                 let _owned = transfer.own();
@@ -377,9 +379,9 @@ impl FileTransfer {
         }
     }
 
-    pub fn take(&self, peer_id: &str, data: Payload) {
+    pub fn take(&self, peer_id: &str, data: Payload, room: Option<OwnedSemaphorePermit>) {
         if self.connection(peer_id).is_some() {
-            let _ = self.0.queue.send((peer_id.to_string(), data));
+            let _ = self.0.queue.send((peer_id.to_string(), data, room));
         }
     }
 

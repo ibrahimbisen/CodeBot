@@ -188,12 +188,15 @@ pub fn decode(text: &str) -> Result<ServerMessage, ()> {
         },
         "ice-restart" => ServerMessage::IceRestart { connection_id: identifier("connectionId")?, channel: channel()? },
         "disconnect" => ServerMessage::Disconnect { connection_id: identifier("connectionId")? },
-        "web-path-offer" => ServerMessage::WebPathOffer(WebPathOffer {
-            connection_id: identifier("connectionId")?,
-            path_id: identifier("pathId")?,
-            token: identifier("token")?,
-            expires_in: value.get("expiresInMs").and_then(Value::as_u64).map(Duration::from_millis).ok_or(())?,
-        }),
+        "web-path-offer" => {
+            let expires_in = value.get("expiresInMs").and_then(Value::as_u64).map(Duration::from_millis);
+            match (identifier("connectionId"), identifier("pathId"), identifier("token"), expires_in) {
+                (Ok(connection_id), Ok(path_id), Ok(token), Some(expires_in)) => {
+                    ServerMessage::WebPathOffer(WebPathOffer { connection_id, path_id, token, expires_in })
+                }
+                _ => ServerMessage::Ignored,
+            }
+        }
         _ => ServerMessage::Ignored,
     })
 }
@@ -209,6 +212,7 @@ mod tests {
         assert_eq!((offer.connection_id.as_str(), offer.path_id.as_str()), ("connection-1", "path-1"));
         assert_eq!((offer.token.as_str(), offer.expires_in), ("token-1", Duration::from_secs(30)));
         assert!(!format!("{offer:?}").contains("token-1"));
-        assert!(decode(r#"{"type":"web-path-offer","version":1,"connectionId":"connection-1"}"#).is_err());
+        let incomplete = r#"{"type":"web-path-offer","version":1,"connectionId":"connection-1"}"#;
+        assert!(matches!(decode(incomplete), Ok(ServerMessage::Ignored)));
     }
 }

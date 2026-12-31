@@ -1,4 +1,4 @@
-import { isBoolean, isDynamicRecord, isNumber, isString } from "../runtime-values";
+import { type DynamicRecord, isBoolean, isDynamicRecord, isNumber, isString } from "../runtime-values";
 import { decodeDiscordDelivery } from "./discord-api";
 import { DISCORD_ROUTE_GUILDS_LIMIT } from "./discord-route";
 import { GITHUB_DELIVERY_BODY_BYTES_LIMIT, GITHUB_DELIVERY_ID_PATTERN, GITHUB_EVENT_PATTERN } from "./github-route";
@@ -28,6 +28,22 @@ import {
   WEBHOOK_TIMESTAMP_PATTERN,
 } from "./webhook-route";
 
+function webPathOffer(value: DynamicRecord): SignalServerMessage | null {
+  if (!webPathId(value.pathId) || !webPathToken(value.token)) return null;
+  try {
+    return {
+      type: "web-path-offer",
+      version: SIGNAL_PROTOCOL_VERSION,
+      connectionId: identifier(value.connectionId),
+      pathId: value.pathId,
+      token: value.token,
+      expiresInMs: duration(value.expiresInMs),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function decodeSignalServerMessage(value: unknown): SignalServerMessage | null {
   if (!isDynamicRecord(value) || value.version !== SIGNAL_PROTOCOL_VERSION || !isString(value.type)) invalid();
   const version = SIGNAL_PROTOCOL_VERSION;
@@ -49,15 +65,7 @@ export function decodeSignalServerMessage(value: unknown): SignalServerMessage |
     case "host-waiting":
       return { type: kind, version, resumeToken: identifier(value.resumeToken) };
     case "web-path-offer":
-      if (!webPathId(value.pathId) || !webPathToken(value.token)) invalid();
-      return {
-        type: kind,
-        version,
-        connectionId: identifier(value.connectionId),
-        pathId: value.pathId,
-        token: value.token,
-        expiresInMs: duration(value.expiresInMs),
-      };
+      return webPathOffer(value);
     case "web-path-refused":
       return {
         type: kind,
