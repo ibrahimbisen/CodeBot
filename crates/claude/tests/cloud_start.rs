@@ -1,11 +1,12 @@
 #![cfg(unix)]
 
+#[path = "../../bridge/tests/support/executable.rs"]
+mod executable;
 use async_trait::async_trait;
 use codebot_claude::agent::{AgentEvent, ClaudeAgentClient, ClaudeCli, ClaudeHost, CliSource, IdleRelease};
 use codebot_claude::cloud_config::{CloudFiles, Limits, SetupFile, StartFolders, online_only_files};
 use serde_json::{Value, json};
 use std::collections::HashSet;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -86,8 +87,7 @@ impl Setup {
         }
         let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../e2e/fixtures/fake-claude.cjs");
         let launcher = folder.path().join("claude");
-        std::fs::write(&launcher, format!("#!/bin/sh\nexec node \"{}\" \"$@\"\n", fake.display())).unwrap();
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        executable::write(&launcher, format!("#!/bin/sh\nexec node \"{}\" \"$@\"\n", fake.display()));
         let cloud = Arc::new(Cloud::default());
         cloud.online_only.lock().unwrap().insert(folder.path().join("project/.claude").join(online_only));
         let cli = ClaudeCli {

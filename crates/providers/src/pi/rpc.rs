@@ -271,7 +271,7 @@ impl PiRpc {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         codebot_bridge::process::leave_out_own_variables(command.as_std_mut());
-        let mut child = match command.spawn() {
+        let mut child = match codebot_bridge::process::start_installed(|| command.spawn()) {
             Ok(child) => child,
             Err(error) => {
                 lock(&self.shared.state).doomed = Some(spawn_error_text(&target.command, &error));

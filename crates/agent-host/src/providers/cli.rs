@@ -567,7 +567,8 @@ async fn read_cli_version(
         command.env("PATH", path);
     }
     let run = async {
-        let output = command.output().await.map_err(|error| error.to_string())?;
+        let child = codebot_bridge::process::start_installed(|| command.spawn()).map_err(|error| error.to_string())?;
+        let output = child.wait_with_output().await.map_err(|error| error.to_string())?;
         if output.stdout.len() > VERSION_OUTPUT_LIMIT || output.stderr.len() > VERSION_OUTPUT_LIMIT {
             return Err("stdout maxBuffer length exceeded".to_string());
         }
@@ -940,10 +941,8 @@ mod tests {
 
     #[cfg(unix)]
     fn fake_claude(folder: &Path, name: &str, script: &str) -> String {
-        use std::os::unix::fs::PermissionsExt;
         let path = folder.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_executable::write(&path, format!("#!/bin/sh\n{script}\n"));
         path.display().to_string()
     }
 
