@@ -117,6 +117,17 @@ async fn a_cut_connection_is_an_error_and_not_a_stop() {
     assert_eq!(world.notified("turn/completed").await["turn"]["status"], "failed");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_that_names_an_earlier_turn_is_not_an_error() {
+    let mut world = World::new();
+    let thread = world.start(json!({})).await;
+    let stopped = json!({"subtype": "error_during_execution", "is_error": true, "errors": ["Request was aborted."]});
+    world.play(&thread, json!([{"wait": 600}, {"end": stopped}])).await;
+    let answer = world.request("turn/interrupt", json!({"threadId": thread, "turnId": "an-earlier-turn"})).await.expect("interrupt");
+    assert_eq!(answer, json!({"turnActive": false}));
+    assert_eq!(world.notified("turn/completed").await["turn"]["status"], "interrupted");
+}
+
 /// Claude stopped its own wait for an app tool (its time limit): the CLI tells it with an MCP notification.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_app_tool_that_claude_gave_up_is_cancelled() {

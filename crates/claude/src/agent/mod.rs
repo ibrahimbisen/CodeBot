@@ -319,6 +319,7 @@ pub(crate) struct ActiveTurn {
     pub host_requests: u64,
     pub person_requests: u64,
     pub stop_requested: bool,
+    pub stop_sent: bool,
 }
 
 impl ActiveTurn {
@@ -1802,7 +1803,11 @@ impl ClaudeAgentClient {
                     turn.stop_requested = true;
                     Some(turn.id.clone())
                 }
-                _ => None,
+                Some(turn) => {
+                    turn.stop_sent = true;
+                    None
+                }
+                None => None,
             };
             (runtime.query.clone(), stopped, runtime.serial)
         };

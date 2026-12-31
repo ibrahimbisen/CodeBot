@@ -1421,7 +1421,7 @@ fn handle_result(inner: &Arc<Inner>, state: &mut State, thread_id: &str, message
         message.get("errors").and_then(Value::as_array).map(|e| e.iter().map(|x| x.as_str().map_or_else(|| x.to_string(), str::to_string)).collect()).unwrap_or_default();
     static INTERRUPT: OnceLock<Regex> = OnceLock::new();
     let interrupt_rx = rx(&INTERRUPT, "interrupt|abort", true);
-    let expects_a_stop = rt.active_turn.as_ref().is_none_or(|turn| turn.stop_requested || !turn.untaken_steer_ids.is_empty());
+    let expects_a_stop = rt.active_turn.as_ref().is_none_or(|turn| turn.stop_requested || turn.stop_sent || !turn.untaken_steer_ids.is_empty());
     let interrupted = matches!(s(message, "terminal_reason"), Some("aborted_streaming" | "aborted_tools"))
         || (expects_a_stop && errors.iter().any(|error| is_match(interrupt_rx, error)));
     let taken = taken_message_ids(message);
