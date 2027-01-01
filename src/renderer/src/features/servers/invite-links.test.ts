@@ -72,6 +72,8 @@ describe("invitation links", () => {
       permanent: false,
       devicePublicKey: publicKey,
       keyHandovers: [],
+      chatName: "Design",
+      fromName: "Robin",
     };
     const accepted = { hostId: payload.serverId, membershipId: "m-1", role: "member" };
     const directory = new RemoteTeamDirectoryClient({
@@ -80,6 +82,10 @@ describe("invitation links", () => {
       inviteLinks: options,
       verifyHostKeySignature: () => Effect.succeed(false),
       fetch: async (input) => Response.json(String(input).endsWith("/preview") ? preview : accepted),
+    });
+    expect(await Effect.runPromise(directory.previewInvite(link))).toMatchObject({
+      chatName: "Design",
+      fromName: "Robin",
     });
     const host = await Effect.runPromise(directory.acceptInvite(link));
     expect(host).toMatchObject({ hostId: payload.serverId, role: "member" });

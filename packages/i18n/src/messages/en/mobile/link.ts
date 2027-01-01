@@ -3,8 +3,7 @@ import { defineMessages } from "../../../message";
 export const messages = defineMessages("mobile.link", {
   "mobile.link.connectFailed": "CodeBot could not connect. Try again.",
   "mobile.link.invite.signInTitle": "Sign in to join this server",
-  "mobile.link.invite.signInDescription":
-    "Scan the QR code in CodeBot on your computer. Then you can review the invitation.",
+  "mobile.link.invite.signInDescription": "Sign in or create a CodeBot account. Then you can review the invitation.",
   "mobile.link.invite.cancel": "Cancel invitation",
   "mobile.link.pairing.title": "Connect this phone",
   "mobile.link.pairing.alreadySignedIn":

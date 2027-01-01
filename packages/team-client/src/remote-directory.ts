@@ -93,6 +93,8 @@ export interface RemoteInvitePreview {
   permanent: boolean;
   devicePublicKey: string | null;
   keyHandovers: HostKeyHandover[];
+  chatName?: string;
+  fromName?: string;
 }
 
 export interface RemoteHostKeyStore {
@@ -736,6 +738,8 @@ function decodeInvitePreview(value: unknown, expectedHostId: string): RemoteInvi
     permanent: isPermanentInvite(value.permanent, value.expiresAt),
     devicePublicKey: value.devicePublicKey,
     keyHandovers: optionalHostKeyHandovers(value.keyHandovers),
+    ...(isString(value.chatName) ? { chatName: value.chatName } : {}),
+    ...(isString(value.fromName) ? { fromName: value.fromName } : {}),
   };
 }
 
