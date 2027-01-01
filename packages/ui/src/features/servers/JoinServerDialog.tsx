@@ -22,7 +22,7 @@ import {
 } from "@codebot/ui";
 import { motionDuration, prefersReducedMotion } from "@codebot/ui/utils";
 import type { UserErrorDetails } from "@codebot/user-errors";
-import { createSignal, onCleanup, onSettled, Show, untrack } from "solid-js";
+import { createEffect, createSignal, onCleanup, onSettled, Show, untrack } from "solid-js";
 import { useText } from "../../text";
 
 interface JoinServerDialogProps {
@@ -53,6 +53,7 @@ export function JoinServerDialog(props: JoinServerDialogProps) {
   const [closing, setClosing] = createSignal(false);
   const [inputShaking, setInputShaking] = createSignal(false);
   const [joinErrorShaking, setJoinErrorShaking] = createSignal(false);
+  let shownInviteUrl = untrack(() => props.inviteUrl);
   let inviteInput: HTMLInputElement | undefined;
   let joinErrorAlert: HTMLDivElement | undefined;
   let openFrame: number | undefined;
@@ -79,6 +80,18 @@ export function JoinServerDialog(props: JoinServerDialogProps) {
     return item ? t("server.join.verifiedFrom", { hostname: item.apiHostname }) : t("server.join.pasteToContinue");
   };
 
+  createEffect(
+    () => ({ next: props.inviteUrl, waiting: busy() }),
+    ({ next, waiting }) => {
+      if (waiting || !next || next === shownInviteUrl) return;
+      shownInviteUrl = next;
+      clearJoinErrorMotion();
+      setPreview(null);
+      setInviteUrl(next);
+      void reviewInvite(next);
+    },
+  );
+
   onSettled(() => {
     openFrame = window.requestAnimationFrame(() => {
       openFrame = undefined;
@@ -94,8 +107,8 @@ export function JoinServerDialog(props: JoinServerDialogProps) {
     if (joinErrorShakeTimer !== undefined) window.clearTimeout(joinErrorShakeTimer);
   });
 
-  async function reviewInvite(): Promise<void> {
-    const normalizedInviteUrl = inviteUrl().trim();
+  async function reviewInvite(value = inviteUrl()): Promise<void> {
+    const normalizedInviteUrl = value.trim();
     if (busy() || !normalizedInviteUrl) return;
     clearInputMotion();
     setPhase("previewing");

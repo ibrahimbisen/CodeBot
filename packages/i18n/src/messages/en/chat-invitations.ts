@@ -120,11 +120,13 @@ export const messages = defineMessages("chat-invitations", {
   "chat-invitations.blocks.empty": "Nobody is blocked.",
   "chat-invitations.blocks.failed": "The list of blocked people did not load.",
   "chat-invitations.blocks.retry": "Try again",
-  "chat-invitations.page.title": "Invitation to a chat",
+  "chat-invitations.page.title": "Invitation to CodeBot",
   "chat-invitations.page.invites": "{name} invites you to {chat}.",
+  "chat-invitations.page.server": "You are invited to the server {server}.",
   "chat-invitations.page.open": "Open in CodeBot",
-  "chat-invitations.page.get": "Get CodeBot for Mac",
+  "chat-invitations.page.get": "Get CodeBot",
   "chat-invitations.page.comeBack": "Then come back to this page and press Open in CodeBot.",
-  "chat-invitations.page.phone": "Open this link on your Mac.",
+  "chat-invitations.page.phone":
+    "This button needs the CodeBot app on this device. No app? Open this link on your computer.",
   "chat-invitations.page.dead": "This invitation does not work any more. Ask for a new one.",
 });

@@ -123,7 +123,7 @@ async fn the_owner_reads_the_list_and_sends_an_invitation_with_a_role_and_a_link
     let sent = w.manager.server_invitations(HOST, &json!({ "action": "invite", "role": "admin", "userId": "bob" })).await.unwrap();
     assert_eq!(sent["sent"]["inviteId"], "i-2");
     let link = sent["inviteUrl"].as_str().unwrap();
-    assert!(link.starts_with("codebot://join") && link.contains("invite=") && !link.contains("bob"), "{link}");
+    assert!(link.starts_with("https://account.example.test/join#server=") && link.contains("invite=") && !link.contains("bob"), "{link}");
     let calls = w.account.calls.lock().unwrap().clone();
     assert!(calls.contains(&format!(r#"POST /v2/remote/hosts/{HOST}/server-invitations {{"role":"admin","userId":"bob"}}"#)), "{calls:?}");
 }
@@ -161,7 +161,7 @@ async fn the_owner_invites_from_the_computer_that_runs_the_server() {
     let sent = w.manager.server_invitations("local", &json!({ "action": "invite", "role": "member", "userId": "bob" })).await.unwrap();
     assert_eq!(sent["sent"]["inviteId"], "i-2");
     let link = sent["inviteUrl"].as_str().unwrap();
-    assert!(link.starts_with("codebot://join") && link.contains(&host_id) && link.contains("invite="), "{link}");
+    assert!(link.starts_with("https://account.example.test/join#server=") && link.contains(&host_id) && link.contains("invite="), "{link}");
     let calls = w.account.calls.lock().unwrap().clone();
     assert!(calls.contains(&format!(r#"POST /v2/remote/hosts/{host_id}/server-invitations {{"role":"member","userId":"bob"}}"#)), "{calls:?}");
 }

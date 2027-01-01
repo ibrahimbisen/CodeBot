@@ -24,6 +24,10 @@ export function inviteUseCount(value: unknown): number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 }
 
+const INVALID_LINK = "The CodeBot invitation link is invalid.";
+const WEB_INVITE_FIELDS = ["fingerprint", "invite", "server"] as const;
+const LINK_PATTERN = /(?:codebot:\/\/join|https:\/\/)[A-Za-z0-9:/?#&=%._~-]*/gu;
+const LINK_END_PATTERN = /[.:?~&#/%]+$/u;
 const INVITE_FIELDS = ["api", "fingerprint", "invite", "server"] as const;
 const BASE64URL_SECRET_PATTERN = /^[A-Za-z0-9_-]{32,64}$/u;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -55,9 +59,20 @@ export function selfHostedApiOrigin(apiUrl: string | undefined): string | undefi
 
 export function createInviteUrl(payload: InviteLinkPayload, options: InviteLinkOptions = {}): string {
   validatePayload(payload, options);
-  if (isSelfHostedApiUrl(new URL(payload.apiUrl), options)) return createCodeBotInviteUrl(payload, options);
+  if (isSelfHostedApiUrl(new URL(payload.apiUrl), options)) return createWebInviteUrl(payload, options);
   const url = new URL(CODEBOT_INVITE_PATH, CODEBOT_INVITE_ORIGIN);
   writePayload(url, payload);
+  return url.toString();
+}
+
+export function createWebInviteUrl(payload: InviteLinkPayload, options: InviteLinkOptions = {}): string {
+  validatePayload(payload, options);
+  const url = new URL(CODEBOT_INVITE_PATH, payload.apiUrl);
+  url.hash = new URLSearchParams({
+    server: payload.serverId,
+    fingerprint: payload.fingerprint,
+    invite: payload.token,
+  }).toString();
   return url.toString();
 }
 
@@ -70,6 +85,15 @@ export function createCodeBotInviteUrl(payload: InviteLinkPayload, options: Invi
 
 export function toCodeBotInviteUrl(value: string, options: InviteLinkOptions = {}): string {
   return createCodeBotInviteUrl(parseInviteUrl(value, options), options);
+}
+
+export function inviteUrlForQrCode(value: string): string {
+  try {
+    const { hash, origin } = new URL(value);
+    return hash === "" ? value : toCodeBotInviteUrl(value, { selfHostedApiOrigin: origin });
+  } catch {
+    return value;
+  }
 }
 
 export function createWebAppInvitePath(value: string, options: InviteLinkOptions = {}): string {
@@ -110,6 +134,9 @@ export function parseInviteUrl(value: string, options: InviteLinkOptions = {}): 
     throw new Error("Enter a valid CodeBot invitation link.");
   }
 
+  if (url.protocol !== "codebot:" && url.pathname === CODEBOT_INVITE_PATH && url.search === "" && url.hash !== "")
+    return parseWebInvite(url, options);
+
   const canonical =
     url.protocol === "https:" && url.origin === CODEBOT_INVITE_ORIGIN && url.pathname === CODEBOT_INVITE_PATH;
   const customScheme =
@@ -120,9 +147,9 @@ export function parseInviteUrl(value: string, options: InviteLinkOptions = {}): 
     url.password !== "" ||
     url.port !== "" ||
     url.hash !== "" ||
-    !hasOnlyInviteFields(url.searchParams)
+    !hasOnlyFields(url.searchParams, INVITE_FIELDS)
   ) {
-    throw new Error("The CodeBot invitation link is invalid.");
+    throw new Error(INVALID_LINK);
   }
 
   const payload: InviteLinkPayload = {
@@ -130,6 +157,34 @@ export function parseInviteUrl(value: string, options: InviteLinkOptions = {}): 
     serverId: url.searchParams.get("server") ?? "",
     fingerprint: url.searchParams.get("fingerprint") ?? "",
     token: url.searchParams.get("invite") ?? "",
+  };
+  validatePayload(payload, options);
+  return payload;
+}
+
+export function parsePastedInvite(text: string, options: InviteLinkOptions = {}): InviteLinkPayload {
+  try {
+    return parseInviteUrl(text.trim(), options);
+  } catch (error) {
+    const links = text.replaceAll("&amp;", "&").match(LINK_PATTERN) ?? [];
+    for (const link of links) {
+      try {
+        return parseInviteUrl(link.replace(LINK_END_PATTERN, ""), options);
+      } catch {}
+    }
+    throw links.length > 0 ? new Error(INVALID_LINK) : error;
+  }
+}
+
+function parseWebInvite(url: URL, options: InviteLinkOptions): InviteLinkPayload {
+  const fields = new URLSearchParams(url.hash.slice(1));
+  if (url.username !== "" || url.password !== "" || !hasOnlyFields(fields, WEB_INVITE_FIELDS))
+    throw new Error(INVALID_LINK);
+  const payload: InviteLinkPayload = {
+    apiUrl: `${url.origin}/`,
+    serverId: fields.get("server") ?? "",
+    fingerprint: fields.get("fingerprint") ?? "",
+    token: fields.get("invite") ?? "",
   };
   validatePayload(payload, options);
   return payload;
@@ -173,7 +228,7 @@ function validatePayload(payload: InviteLinkPayload, options: InviteLinkOptions)
     !BASE64URL_SECRET_PATTERN.test(payload.fingerprint) ||
     !BASE64URL_SECRET_PATTERN.test(payload.token)
   ) {
-    throw new Error("The CodeBot invitation link is invalid.");
+    throw new Error(INVALID_LINK);
   }
 }
 
@@ -184,10 +239,10 @@ function writePayload(url: URL, payload: InviteLinkPayload): void {
   url.searchParams.set("invite", payload.token);
 }
 
-function hasOnlyInviteFields(search: URLSearchParams): boolean {
+function hasOnlyFields(search: URLSearchParams, fields: readonly string[]): boolean {
   const keys = [...search.keys()].sort();
   return (
-    keys.length === INVITE_FIELDS.length &&
-    INVITE_FIELDS.every((field, index) => keys[index] === field && search.getAll(field).length === 1)
+    keys.length === fields.length &&
+    fields.every((field, index) => keys[index] === field && search.getAll(field).length === 1)
   );
 }

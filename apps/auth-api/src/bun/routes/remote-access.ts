@@ -12,6 +12,7 @@ import type { AccountServices } from "../services";
 const ROUTES_DIRECTORY = resolve(import.meta.dirname, "../../routes");
 
 const ROUTE_FILES = [
+  "[.]well-known/apple-app-site-association.ts",
   "v1/me.ts",
   "v1/me/profile.ts",
   "v1/me/avatar.ts",

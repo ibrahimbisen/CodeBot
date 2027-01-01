@@ -1,6 +1,23 @@
 import type { SentChatInvitation } from "@codebot/contracts/chat-invitations";
 import { errorReference } from "@codebot/user-errors";
 
+const INVITE_MODES = ["app", "link", "email", "perma"] as const;
+export type InviteMode = (typeof INVITE_MODES)[number];
+
+export function isInviteMode(value: string): value is InviteMode {
+  return INVITE_MODES.some((mode) => mode === value);
+}
+
+export interface OfferedInviteMode {
+  mode: InviteMode;
+  appOffered: boolean;
+}
+
+export function offeredInviteMode(now: OfferedInviteMode, appSupported: boolean): OfferedInviteMode {
+  if (appSupported && !now.appOffered && now.mode === "link") return { mode: "app", appOffered: true };
+  return !appSupported && now.mode === "app" ? { mode: "link", appOffered: false } : now;
+}
+
 export function knownMemberLimit(server: { memberLimit?: number | null | undefined }, limited: boolean): number | null {
   return limited ? (server.memberLimit ?? null) : null;
 }

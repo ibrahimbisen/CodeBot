@@ -76,6 +76,15 @@ fn follows_handovers(host_id: &str, trusted_fingerprint: &str, advertised: &str,
         )
 }
 
+fn trusted_host_fingerprint(invite: &crate::invite::InvitePayload, preview: &Value) -> Outcome<String> {
+    let key = preview.get("devicePublicKey").and_then(Value::as_str).filter(|key| !key.is_empty());
+    let fingerprint = key.map(crate::client::fingerprint).unwrap_or_default();
+    let trusted = key.is_some_and(|key| {
+        fingerprint == invite.fingerprint || follows_handovers(&invite.server_id, &invite.fingerprint, key, preview.get("keyHandovers"))
+    });
+    if trusted { Ok(fingerprint) } else { Err(Failure::text("error.remote.inviteIdentityMismatch")) }
+}
+
 impl Inner {
     /// The listener of the transport events (set at the manager's creation).
     pub(crate) fn on_transport_event(self: &Arc<Self>, event: TransportEvent) {
@@ -641,10 +650,7 @@ impl Inner {
         if preview.get("hostId").and_then(Value::as_str) != Some(invite.server_id.as_str()) {
             return Err(Failure::text("error.remote.inviteHostMismatch"));
         }
-        let public_key = preview.get("devicePublicKey").and_then(Value::as_str).filter(|key| !key.is_empty());
-        if public_key.is_none_or(|key| crate::client::fingerprint(key) != invite.fingerprint) {
-            return Err(Failure::text("error.remote.inviteIdentityMismatch"));
-        }
+        trusted_host_fingerprint(invite, &preview)?;
         let hostname = url::Url::parse(&invite.api_url).ok().and_then(|url| url.host_str().map(str::to_string));
         let expires_at = preview.get("expiresAt").and_then(Value::as_f64).and_then(crate::js::iso_string);
         Ok(json!({
@@ -668,18 +674,7 @@ impl Inner {
         if preview.get("hostId").and_then(Value::as_str) != Some(invite.server_id.as_str()) {
             return Err(Failure::text("error.remote.inviteHostMismatch"));
         }
-        let public_key = preview.get("devicePublicKey").and_then(Value::as_str).filter(|key| !key.is_empty());
-        let host_fingerprint = public_key.map(crate::client::fingerprint).unwrap_or_default();
-        let trusted = match public_key {
-            None => false,
-            Some(key) => {
-                host_fingerprint == invite.fingerprint
-                    || follows_handovers(&invite.server_id, &invite.fingerprint, key, preview.get("keyHandovers"))
-            }
-        };
-        if !trusted {
-            return Err(Failure::text("error.remote.inviteIdentityMismatch"));
-        }
+        let host_fingerprint = trusted_host_fingerprint(invite, &preview)?;
         let accepted_host = match account.accept_remote_invite(&invite.token).await {
             Ok(accepted) => accepted.get("hostId").and_then(Value::as_str).unwrap_or_default().to_string(),
             Err(error) if error.reference.as_deref().is_some_and(|reference| reference.ends_with("/owner_membership_protected")) => {

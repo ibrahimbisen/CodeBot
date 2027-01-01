@@ -260,9 +260,9 @@ export function joinPage(): string {
   return page(
     translate("chat-invitations.page.title"),
     `<h1>${title}</h1>
-<p id="invites" data-text="${escapeHtml(en["chat-invitations.page.invites"])}" hidden></p>
-<div id="mac" hidden>
-<p><a class="button" id="open">${escapeHtml(translate("chat-invitations.page.open"))}</a></p>
+<p id="invites" data-text="${escapeHtml(en["chat-invitations.page.invites"])}" data-server="${escapeHtml(en["chat-invitations.page.server"])}" hidden></p>
+<p id="app" hidden><a class="button" id="open">${escapeHtml(translate("chat-invitations.page.open"))}</a></p>
+<div id="computer" hidden>
 <p><a href="${GET_CODEBOT_URL}" target="_blank" rel="noopener noreferrer">${escapeHtml(translate("chat-invitations.page.get"))}</a></p>
 <p>${escapeHtml(translate("chat-invitations.page.comeBack"))}</p>
 </div>

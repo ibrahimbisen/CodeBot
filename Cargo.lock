@@ -1911,6 +1911,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "block2",
+ "codebot-account",
  "codebot-app-services",
  "codebot-bridge",
  "codebot-browser",

@@ -322,7 +322,7 @@
    "role": "member",
    "expiresAt": "2027-01-15T08:00:00.000Z",
    "usedAt": null,
-   "inviteUrl": "codebot://join?api=https%3A%2F%2Fapi.example.test%2F&server=<server>&fingerprint=<fingerprint>&invite=tok_abcdefghijklmnopqrstuvwxyz012345",
+   "inviteUrl": "https://api.example.test/join#server=<server>&fingerprint=<fingerprint>&invite=tok_abcdefghijklmnopqrstuvwxyz012345",
    "email": null,
    "permanent": false,
    "useCount": 0
@@ -337,7 +337,7 @@
    "role": "admin",
    "expiresAt": "2027-01-15T08:00:00.000Z",
    "usedAt": null,
-   "inviteUrl": "codebot://join?api=https%3A%2F%2Fapi.example.test%2F&server=<server>&fingerprint=<fingerprint>&invite=tok_abcdefghijklmnopqrstuvwxyz012345",
+   "inviteUrl": "https://api.example.test/join#server=<server>&fingerprint=<fingerprint>&invite=tok_abcdefghijklmnopqrstuvwxyz012345",
    "email": "new@example.test",
    "permanent": false,
    "useCount": 0

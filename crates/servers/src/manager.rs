@@ -1799,7 +1799,7 @@ impl Inner {
     }
 
     fn parse_invite(&self, invite_url: &str) -> Outcome<invite::InvitePayload> {
-        let invite = invite::parse_invite_url(invite_url, &self.config.invites).map_err(Failure::plain)?;
+        let invite = invite::parse_pasted_invite(invite_url, &self.config.invites).map_err(Failure::plain)?;
         if let Some(service) = &self.config.invites.self_hosted_api_origin
             && url::Url::parse(&invite.api_url).map(|url| url.origin().ascii_serialization()).ok().as_deref()
                 != Some(service.as_str())

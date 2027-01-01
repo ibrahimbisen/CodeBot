@@ -1,4 +1,5 @@
 import { DEFAULT_TEAM_MEMBER_LIMIT } from "@codebot/contracts/input-limits";
+import { inviteUrlForQrCode } from "@codebot/contracts/invite-links";
 import type {
   InviteSummary,
   ServerGuest,
@@ -74,10 +75,15 @@ import { ServerGuestsSection } from "./ServerGuestsSection";
 import { ServerInvitesEmpty } from "./ServerInvitesEmpty";
 import type { ServerRolesSection } from "./ServerRolesSection";
 import { serverRoleCanAdminister } from "./server-capabilities";
-import { knownMemberLimit, memberContact } from "./server-members-view";
+import {
+  type InviteMode,
+  isInviteMode,
+  knownMemberLimit,
+  memberContact,
+  offeredInviteMode,
+} from "./server-members-view";
 import type { ServerSettingsSectionHost } from "./server-settings-section";
 
-type InviteMode = "app" | "link" | "email" | "perma";
 type InviteRole = Exclude<TeamRole, "owner">;
 
 const ROLE_OPTIONS: InviteRole[] = ["member", "admin"];
@@ -282,17 +288,13 @@ export function createServerMembersSection(
   // The new way is the first choice when it works. When it stops working, the link comes back.
   let appOffered = false;
   createEffect(appSupported, (supported) => {
-    const mode = untrack(() => panels.invite.mode);
-    if (supported && !appOffered && mode === "link") {
-      appOffered = true;
-      setPanels((state) => {
-        state.invite.mode = "app";
-      });
-    } else if (!supported && mode === "app") {
-      setPanels((state) => {
-        state.invite.mode = "link";
-      });
-    }
+    const now = { mode: untrack(() => panels.invite.mode), appOffered };
+    const next = offeredInviteMode(now, supported);
+    appOffered = next.appOffered;
+    if (next.mode === now.mode) return;
+    setPanels((state) => {
+      state.invite.mode = next.mode;
+    });
   });
 
   createEffect(
@@ -426,7 +428,7 @@ export function createServerMembersSection(
       return panels.invite.mode;
     },
     onChange(value: string) {
-      if (value !== "link" && value !== "email" && value !== "perma") return;
+      if (!isInviteMode(value)) return;
       setPanels((state) => {
         state.invite.mode = value;
         state.invite.result = null;
@@ -785,7 +787,7 @@ export function createServerMembersSection(
             <Show when={panels.invite.showQr && !inviteUsed() && !inviteExpired() && panels.invite.result}>
               {(result) => (
                 <div class="server-settings-invite-qr">
-                  <QrCode value={result().inviteUrl} label={t("server.invite.qrLabel")} />
+                  <QrCode value={inviteUrlForQrCode(result().inviteUrl)} label={t("server.invite.qrLabel")} />
                   <Text variant="caption" tone="muted">
                     {t("server.invite.qrDescription")}
                   </Text>

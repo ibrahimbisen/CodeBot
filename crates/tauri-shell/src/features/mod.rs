@@ -59,7 +59,7 @@ pub mod window_rebuild;
 pub mod window_state;
 pub mod working;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -91,7 +91,7 @@ pub fn read_app_variant(value: Option<&str>, packaged: bool) -> String {
 /// The state from the first moment.
 pub struct Early {
     links: Mutex<deep_links::Router>,
-    pub link_options: deep_links::InviteOptions,
+    user_data: PathBuf,
     pub life: lifecycle::Life,
     /// The main page loads (`webContents.isLoadingMainFrame()`): links wait.
     main_loading: AtomicBool,
@@ -114,6 +114,21 @@ fn non_empty_env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
+fn link_options(user_data: &Path) -> deep_links::InviteOptions {
+    deep_links::InviteOptions::of_app(
+        packaged(),
+        non_empty_env("CODEBOT_DEV_REMOTE_ROLE").as_deref(),
+        user_data,
+        non_empty_env("CODEBOT_AUTH_API_URL").as_deref(),
+    )
+}
+
+impl Early {
+    pub fn link_options(&self) -> deep_links::InviteOptions {
+        link_options(&self.user_data)
+    }
+}
+
 /// `setup`: the link slot (with the link of the launch arguments) and the quit flags; on macOS the `open-url` links.
 pub fn setup(app: &AppHandle) {
     let user_data = crate::user_data_dir(app);
@@ -126,17 +141,13 @@ pub fn setup(app: &AppHandle) {
     restart_guard::read_last_run(&user_data, unclean);
     start_attempts::begin(&user_data, &version);
     notifications::setup(app);
-    let options = deep_links::InviteOptions::from_environment(
-        packaged(),
-        non_empty_env("CODEBOT_DEV_REMOTE_ROLE").as_deref(),
-        non_empty_env("CODEBOT_AUTH_API_URL").as_deref(),
-    );
+    let options = link_options(&user_data);
     let arguments: Vec<String> = std::env::args().collect();
     app.manage(renderer_recovery::Recovery::default());
     page_watch::start(app);
     app.manage(Early {
         links: Mutex::new(deep_links::Router::with_launch_arguments(&arguments, &options)),
-        link_options: options,
+        user_data,
         life: lifecycle::Life::default(),
         main_loading: AtomicBool::new(false),
     });
@@ -164,7 +175,7 @@ pub fn setup(app: &AppHandle) {
 #[cfg(target_os = "macos")]
 fn accept_open_url(app: &AppHandle, url: &str) {
     let Some(early) = app.try_state::<Early>() else { return };
-    if let Some(link) = deep_links::parse_deep_link(url, &early.link_options) {
+    if let Some(link) = deep_links::parse_deep_link(url, &early.link_options()) {
         accept_link(app, link);
     }
 }
@@ -172,7 +183,7 @@ fn accept_open_url(app: &AppHandle, url: &str) {
 /// The first link of a second launch's arguments (`findDeepLink(argv)`).
 pub fn accept_arguments(app: &AppHandle, arguments: &[String]) {
     let Some(early) = app.try_state::<Early>() else { return };
-    if let Some(link) = deep_links::find_deep_link(arguments, &early.link_options) {
+    if let Some(link) = deep_links::find_deep_link(arguments, &early.link_options()) {
         accept_link(app, link);
     }
 }

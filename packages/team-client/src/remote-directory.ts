@@ -8,7 +8,7 @@ import {
   type InviteLinkOptions,
   inviteUseCount,
   isPermanentInvite,
-  parseInviteUrl,
+  parsePastedInvite,
   selfHostedApiOrigin,
 } from "@codebot/contracts/invite-links";
 import type { MobileConnectHostBinding } from "@codebot/contracts/mobile-connect";
@@ -550,7 +550,7 @@ export class RemoteTeamDirectoryClient {
 
   previewInvite(inviteUrl: string): Effect.Effect<RemoteInvitePreview, DirectoryFailure> {
     return Effect.gen({ self: this }, function* (): Effect.fn.Return<RemoteInvitePreview, DirectoryFailure> {
-      const invite = yield* directoryDecode(() => parseInviteUrl(inviteUrl, this.#inviteLinks));
+      const invite = yield* directoryDecode(() => parsePastedInvite(inviteUrl, this.#inviteLinks));
       const inviteOrigin = new URL(invite.apiUrl).origin;
       const origin = new URL(this.#apiUrl).origin;
       const publicWebsiteInvite =
@@ -585,7 +585,7 @@ export class RemoteTeamDirectoryClient {
 
   acceptInvite(inviteUrl: string): Effect.Effect<RemoteTeamHost, DirectoryFailure> {
     return Effect.gen({ self: this }, function* (): Effect.fn.Return<RemoteTeamHost, DirectoryFailure> {
-      const invite = yield* directoryDecode(() => parseInviteUrl(inviteUrl, this.#inviteLinks));
+      const invite = yield* directoryDecode(() => parsePastedInvite(inviteUrl, this.#inviteLinks));
       const preview = yield* this.previewInvite(inviteUrl);
       if (!preview.devicePublicKey) return yield* directoryFailure(sourceText("error.remote.inviteHostKeyMissing"));
       yield* this.#trustedHostKey(invite.serverId, preview.devicePublicKey, preview.keyHandovers);
@@ -599,7 +599,7 @@ export class RemoteTeamDirectoryClient {
         accepted.hostId !== invite.serverId ||
         !isString(accepted.membershipId) ||
         !accepted.membershipId ||
-        accepted.role !== preview.role
+        (accepted.role !== "owner" && accepted.role !== "admin" && accepted.role !== "member")
       )
         return yield* directoryFailure("The account service returned an invalid invitation acceptance.");
       return {
@@ -608,7 +608,7 @@ export class RemoteTeamDirectoryClient {
         logoKey: null,
         devicePublicKey: preview.devicePublicKey,
         membershipId: accepted.membershipId,
-        role: preview.role,
+        role: accepted.role,
       };
     });
   }

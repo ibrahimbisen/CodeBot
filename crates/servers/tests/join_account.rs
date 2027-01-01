@@ -35,6 +35,7 @@ struct Account {
     switches: AtomicBool,
     user: Mutex<String>,
     answer: Mutex<Option<ServiceError>>,
+    preview: Mutex<Option<Value>>,
 }
 
 impl Account {
@@ -70,7 +71,8 @@ impl CentralAuth for Account {
         Ok(if self.joined.load(Ordering::SeqCst) { vec![host] } else { vec![] })
     }
     async fn preview_remote_invite(&self, _: &str) -> Result<Value, ServiceError> {
-        Ok(json!({ "hostId": HOST, "hostName": "Chat: Trip", "devicePublicKey": KEY, "role": "member" }))
+        let changed = self.preview.lock().unwrap().clone();
+        Ok(changed.unwrap_or_else(|| json!({ "hostId": HOST, "hostName": "Chat: Trip", "devicePublicKey": KEY, "role": "member" })))
     }
     async fn accept_remote_invite(&self, token: &str) -> Result<Value, ServiceError> {
         assert_eq!(token, TOKEN);
@@ -185,4 +187,46 @@ async fn a_dead_invitation_an_own_chat_and_another_account_open_nothing() {
     w.manager.hide_servers(vec![HOST.into()]);
     assert!(w.accept().await.unwrap_err().contains("your own"));
     assert_eq!(w.account.accepts.load(Ordering::SeqCst), before, "the own chat is not accepted");
+}
+
+fn host_key() -> (ring::signature::Ed25519KeyPair, String) {
+    use base64::Engine as _;
+    use ring::signature::KeyPair as _;
+    let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
+    let pair = ring::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+    let mut der = vec![0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
+    der.extend_from_slice(pair.public_key().as_ref());
+    let body = base64::engine::general_purpose::STANDARD.encode(der);
+    (pair, format!("-----BEGIN PUBLIC KEY-----\n{body}\n-----END PUBLIC KEY-----\n"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_shows_its_server_after_the_host_changed_its_key() {
+    use base64::Engine as _;
+    use codebot_team::client::host_key_handover::{HostKeyHandover, host_key_handover_statement};
+    let w = world();
+    let (old, new) = (host_key(), host_key());
+    let mut handover = HostKeyHandover {
+        host_id: HOST.into(),
+        issued_at: 1000.0,
+        previous_public_key: old.1.clone(),
+        public_key: new.1.clone(),
+        previous_signature: String::new(),
+        signature: String::new(),
+    };
+    let statement = host_key_handover_statement(&handover);
+    let sign = |pair: &ring::signature::Ed25519KeyPair| {
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(pair.sign(statement.as_bytes()).as_ref())
+    };
+    handover.previous_signature = sign(&old.0);
+    handover.signature = sign(&new.0);
+    let preview = |handovers: Value| json!({ "hostId": HOST, "hostName": "Studio", "devicePublicKey": new.1, "role": "member", "keyHandovers": handovers });
+    let link = w.link(&codebot_servers::client::fingerprint(&old.1));
+
+    *w.account.preview.lock().unwrap() = Some(preview(json!([handover])));
+    let shown = w.manager.preview_invite(&format!("<{link}>")).await.map_err(|failure| failure.message().to_string());
+    assert_eq!(shown.map(|shown| shown["serverName"].clone()), Ok(json!("Studio")));
+
+    *w.account.preview.lock().unwrap() = Some(preview(json!([])));
+    assert!(w.manager.preview_invite(&link).await.is_err(), "a new key without a signed change is refused");
 }

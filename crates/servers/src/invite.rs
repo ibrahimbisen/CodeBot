@@ -7,6 +7,7 @@ pub const INVITE_PATH: &str = "/join";
 pub const CONTROL_PLANE_ORIGIN: &str = "https://api.codebot.example";
 const INVITE_FIELDS: [&str; 4] = ["api", "fingerprint", "invite", "server"];
 const WEB_INVITE_FIELDS: usize = 3;
+const LINK_STARTS: [&str; 2] = ["codebot://join", "https://"];
 const INVALID: &str = "The CodeBot invitation link is invalid.";
 
 /// `InviteLinkPayload`.
@@ -154,6 +155,37 @@ pub fn parse_invite_url(value: &str, options: &InviteOptions) -> Result<InvitePa
     Ok(payload)
 }
 
+fn is_link_character(character: char) -> bool {
+    character.is_ascii_alphanumeric() || ":/?#&=%._~-".contains(character)
+}
+
+fn links_in(text: &str) -> Vec<String> {
+    let text = text.replace("&amp;", "&");
+    let mut starts: Vec<usize> = LINK_STARTS.iter().flat_map(|start| text.match_indices(start).map(|(index, _)| index)).collect();
+    starts.sort_unstable();
+    starts
+        .into_iter()
+        .map(|start| {
+            let rest = &text[start..];
+            let end = rest.find(|character: char| !is_link_character(character)).unwrap_or(rest.len());
+            rest[..end].trim_end_matches(['.', ':', '?', '~', '&', '#', '/', '%']).to_string()
+        })
+        .collect()
+}
+
+pub fn parse_pasted_invite(text: &str, options: &InviteOptions) -> Result<InvitePayload, String> {
+    let exact = parse_invite_url(text.trim(), options);
+    if exact.is_ok() {
+        return exact;
+    }
+    let links = links_in(text);
+    match links.iter().find_map(|link| parse_invite_url(link, options).ok()) {
+        Some(payload) => Ok(payload),
+        None if links.is_empty() => exact,
+        None => Err(INVALID.into()),
+    }
+}
+
 fn parse_web_invite(url: &Url, options: &InviteOptions) -> Result<InvitePayload, String> {
     let pairs: Vec<(String, String)> =
         url::form_urlencoded::parse(url.fragment().unwrap_or_default().as_bytes()).map(|(key, value)| (key.into_owned(), value.into_owned())).collect();
@@ -182,8 +214,10 @@ fn write_payload(mut url: Url, payload: &InvitePayload) -> String {
 pub fn create_invite_url(payload: &InvitePayload, options: &InviteOptions) -> Result<String, String> {
     validate(payload, options)?;
     let api = Url::parse(&payload.api_url).map_err(|_| INVALID.to_string())?;
-    let base = if is_self_hosted(&api, options) { "codebot://join" } else { "https://codebot.example/join" };
-    Ok(write_payload(Url::parse(base).map_err(|_| INVALID.to_string())?, payload))
+    if is_self_hosted(&api, options) {
+        return create_web_invite_url(payload, options);
+    }
+    Ok(write_payload(Url::parse("https://codebot.example/join").map_err(|_| INVALID.to_string())?, payload))
 }
 
 pub fn create_web_invite_url(payload: &InvitePayload, options: &InviteOptions) -> Result<String, String> {
@@ -235,6 +269,7 @@ mod tests {
         };
         let link = create_web_invite_url(&payload, &own).unwrap();
         assert!(link.starts_with("https://account.example.test/join#server=0b6f6d6e"), "{link}");
+        assert_eq!(create_invite_url(&payload, &own).unwrap(), link, "a server link opens the join page");
         assert_eq!(parse_invite_url(&link, &own).unwrap(), payload);
         assert!(parse_invite_url(&link, &InviteOptions::default()).is_err(), "another account service");
         let evil = link.replace("account.example.test", "evil.example.test");
@@ -250,6 +285,37 @@ mod tests {
         ] {
             assert!(parse_invite_url(&bad, &own).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_pasted_link_may_have_other_text_around_it() {
+        let own = InviteOptions { allow_local_development_api_url: false, self_hosted_api_origin: Some("https://account.example.test".into()) };
+        let payload = InvitePayload {
+            api_url: "https://account.example.test/".into(),
+            server_id: "0b6f6d6e-1c1a-4b6f-9a3e-0e8c4c1f2a3b".into(),
+            fingerprint: FINGERPRINT.into(),
+            token: TOKEN.into(),
+        };
+        let web = create_invite_url(&payload, &own).unwrap();
+        let app = write_payload(Url::parse("codebot://join").unwrap(), &payload);
+        for link in [web, app] {
+            for pasted in [
+                format!("  {link}\n"),
+                format!("<{link}>"),
+                format!("\u{201c}{link}\u{201d}"),
+                format!("({link})."),
+                format!("{link}, thanks"),
+                format!("Look at https://example.com first. Join here: {link}\nSee you!"),
+                link.replace('&', "&amp;"),
+                format!("\u{200b}{link}\u{200b}"),
+            ] {
+                assert_eq!(parse_pasted_invite(&pasted, &own).as_ref(), Ok(&payload), "{pasted}");
+            }
+        }
+        assert_eq!(parse_pasted_invite("hello", &own).unwrap_err(), "Enter a valid CodeBot invitation link.");
+        assert_eq!(parse_pasted_invite("see https://example.com/join now", &own).unwrap_err(), INVALID);
+        let evil = create_invite_url(&payload, &own).unwrap().replace("account.example.test", "evil.example.test");
+        assert!(parse_pasted_invite(&format!("<{evil}>"), &own).is_err(), "another account service");
     }
 
     #[test]

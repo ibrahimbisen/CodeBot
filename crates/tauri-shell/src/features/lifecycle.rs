@@ -229,7 +229,7 @@ pub fn on_second_instance(app: &AppHandle, argv: &[String]) {
         SecondLaunch::Relaunch => {
             let own: Vec<String> = std::env::args().skip(1).collect();
             let second: Vec<String> = argv.iter().skip(1).cloned().collect();
-            if early.life.request_relaunch(relaunch_arguments(&own, &second, &early.link_options)) {
+            if early.life.request_relaunch(relaunch_arguments(&own, &second, &early.link_options())) {
                 tracing::info!("a second launch came during the quit: the app starts again after the exit");
             }
         }

@@ -11,6 +11,8 @@
 //! "the receiver is ready") and is not loading, the link goes at once to the main window as its event, and the window
 //! is shown. A page load or a renderer crash makes the receiver not ready again. MCP sign-in codes and Slack or
 //! Discord install grants go to their services, never to the renderer.
+use std::path::Path;
+
 use serde_json::{Value, json};
 use url::Url;
 
@@ -57,6 +59,11 @@ impl InviteOptions {
             allow_local_development_api_url: !packaged && matches!(remote_role, Some("host" | "client")),
             self_hosted_api_origin: self_hosted_api_origin(auth_api_url),
         }
+    }
+
+    pub fn of_app(packaged: bool, remote_role: Option<&str>, user_data: &Path, auth_api_url: Option<&str>) -> Self {
+        let service = codebot_account::settings::SettingsStore::in_folder(user_data, auth_api_url).url().ok().flatten();
+        Self::from_environment(packaged, remote_role, service.as_deref())
     }
 }
 
@@ -522,6 +529,25 @@ mod tests {
         let link = invite("codebot://join", "https%3A%2F%2Fteams.example.org%2F");
         assert!(parse_invite_url(&link, &own).is_ok());
         assert!(parse_invite_url(&link, &options()).is_err());
+    }
+
+    #[test]
+    fn a_link_of_the_account_service_of_the_app_is_taken() {
+        let folder = tempfile::tempdir().unwrap();
+        let link = |service: &str| invite("codebot://join", &format!("{}%2F", service.replace(':', "%3A").replace('/', "%2F")));
+        let built_in = link(codebot_account::settings::DEFAULT_URL);
+        let app = InviteOptions::of_app(true, None, folder.path(), None);
+        assert_eq!(parse_deep_link(&built_in, &app), Some(DeepLink::Invite { url: built_in.clone() }));
+        assert_eq!(parse_deep_link(&link("https://evil.example"), &app), None);
+
+        let store = codebot_account::settings::SettingsStore::in_folder(folder.path(), None);
+        store.write(Some("https://teams.example.org")).unwrap();
+        let saved = InviteOptions::of_app(true, None, folder.path(), None);
+        assert!(parse_deep_link(&link("https://teams.example.org"), &saved).is_some());
+        assert_eq!(parse_deep_link(&built_in, &saved), None);
+        let fixed = InviteOptions::of_app(true, None, folder.path(), Some("https://other.example.org"));
+        assert!(parse_deep_link(&link("https://other.example.org"), &fixed).is_some());
+        assert_eq!(parse_deep_link(&link("https://teams.example.org"), &fixed), None);
     }
 
     #[test]

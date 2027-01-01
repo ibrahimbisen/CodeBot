@@ -24,9 +24,13 @@ const IPHONE =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
 const WINDOWS =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+const ANDROID =
+  "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36";
+const LINUX = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 const GOOD_TEXT = "Open in CodeBot";
 const DEAD_TEXT = "This invitation does not work any more. Ask for a new one.";
-const PHONE_TEXT = "Open this link on your Mac.";
+const PHONE_TEXT = "This button needs the CodeBot app on this device.";
+const COMPUTER_TEXT = "Get CodeBot";
 
 const checks = new Checks();
 const services: AccountService[] = [];
@@ -85,6 +89,15 @@ async function run(): Promise<void> {
       Object.fromEntries(headers.entries()),
     );
   }
+  const association = await fetch(`${origin}/.well-known/apple-app-site-association`);
+  const applinks = (await association.text()).replaceAll(/\s/gu, "");
+  checks.add(
+    "iPhone: the file that lets the app open the link",
+    association.status === 200 &&
+      (association.headers.get("Content-Type") ?? "").startsWith("application/json") &&
+      applinks.includes('"appID":"8A47NKRZSJ.run.codebot.mobile","paths":["/join"'),
+    applinks,
+  );
   const html = await (await fetch(`${origin}/join`)).text();
   checks.add("page: no inline script", !/<script(?![^>]*\bsrc=)/u.test(html) && !/\son\w+=/u.test(html));
 
@@ -114,7 +127,7 @@ async function run(): Promise<void> {
       const seen = {
         text: await page.locator("main").innerText(),
         open: await page.locator("#open").getAttribute("href"),
-        get: await page.locator("#mac a[target]").getAttribute("href"),
+        get: await page.locator("#computer a[target]").getAttribute("href"),
         elements: await page.locator("#invites *").evaluateAll((nodes) => nodes.map((node) => node.tagName)),
         hacked: await page.evaluate("window.hacked === 1"),
         wide: await page.evaluate("document.documentElement.scrollWidth > innerWidth"),
@@ -194,18 +207,36 @@ async function run(): Promise<void> {
       offline.open === address && offline.text.includes(GOOD_TEXT) && !offline.text.includes("{"),
       offline,
     );
-    for (const [name, options] of [
-      ["iphone", { userAgent: IPHONE, hasTouch: true, isMobile: true, viewport: { width: 390, height: 800 } }],
-      ["ipad", { userAgent: MAC, touchPoints: 5 }],
-      ["windows", { userAgent: WINDOWS }],
-    ] satisfies [string, BrowserContextOptions & { touchPoints?: number }][]) {
+    for (const [name, phone, options] of [
+      ["iphone", true, { userAgent: IPHONE, hasTouch: true, isMobile: true, viewport: { width: 390, height: 800 } }],
+      ["android", true, { userAgent: ANDROID, hasTouch: true, isMobile: true, viewport: { width: 390, height: 800 } }],
+      ["ipad", true, { userAgent: MAC, touchPoints: 5 }],
+      ["windows", false, { userAgent: WINDOWS }],
+      ["linux", false, { userAgent: LINUX }],
+    ] satisfies [string, boolean, BrowserContextOptions & { touchPoints?: number }][]) {
       const page = await visit(link(good.token), { ...options, picture: name });
       checks.add(
-        `${name}: open it on the Mac, no button`,
-        page.text.includes(PHONE_TEXT) && !page.text.includes(GOOD_TEXT) && page.open === null,
+        `${name}: the button opens the app`,
+        page.text.includes(GOOD_TEXT) &&
+          page.open === address &&
+          page.text.includes(PHONE_TEXT) === phone &&
+          page.text.includes(COMPUTER_TEXT) === !phone,
         page,
       );
     }
+    const studio = await registerHost(origin, robin, "Robin's server");
+    const serverInvite = await api(origin, `/v2/remote/hosts/${studio.hostId}/invites`, {
+      token: robin,
+      body: { role: "admin" },
+    });
+    const serverPage = await visit(link(textField(serverInvite.body, "token")), { picture: "server" });
+    checks.add(
+      "server link: the page names the server, not a chat",
+      serverPage.text.includes("You are invited to the server Robin's server.") &&
+        !serverPage.text.includes("chat") &&
+        serverPage.text.includes(GOOD_TEXT),
+      serverPage,
+    );
     await api(origin, `/v2/remote/invites/${good.inviteId}`, { token: robin, method: "DELETE" });
     const dead = await visit(link(good.token), { picture: "dead" });
     checks.add(
